@@ -1,7 +1,9 @@
 # Chibi-Agent architecture
 
 Python on Windows 11, all local. Four processes talk over a loopback
-WebSocket. Scope: `scope.md`. Character, rigs and moods: `character.md`.
+WebSocket; the 3D body adds a Godot renderer driven by the overlay over
+local TCP. Two optional Rust modules (`native/`, `overlay3d/native/`) speed
+up hot paths. Scope: `scope.md`. Character, rigs and moods: `character.md`.
 
 ## Processes
 
@@ -9,9 +11,10 @@ WebSocket. Scope: `scope.md`. Character, rigs and moods: `character.md`.
 graph LR
   subgraph dGPU0["RTX 4060 (primary display)"]
     overlay["overlay<br/>PySide6 + live2d-py<br/>body, brain, physics, HUD"]
+    godot["Godot renderer (3D body)<br/>overlay3d/ + chibi_godot (Rust)"]
   end
   subgraph CPU
-    agent["agent (asyncio)<br/>orchestrator, persona, tools,<br/>memory, schedulers, PTT hotkey"]
+    agent["agent (asyncio)<br/>orchestrator, persona, tools,<br/>memory, schedulers, PTT hotkey<br/>+ chibi_native (Rust)"]
   end
   subgraph dGPU["RTX 4060"]
     voice["voice<br/>faster-whisper STT, F5-TTS,<br/>audio I/O, FX, lip-sync RMS"]
@@ -21,14 +24,18 @@ graph LR
   agent <-- "WS /voice" --> voice
   agent -- "HTTP /api/chat (stream, tools, images)" --> ollama
   voice -- "lip-sync RMS 60 Hz (WS /overlay)" --> overlay
+  overlay -- "frame per tick (TCP), fps" --> godot
+  godot -- "hull for hit tests" --> overlay
 ```
 
 | Process | Runtime | Why it's separate |
 |---|---|---|
-| `overlay` | Python 3.12, current PySide6 (6.12; no flicker in spike 1, so the 6.4.3 pin isn't needed), live2d-py 1.0.0, pywin32 | It renders at 60 fps (~0.3 GB VRAM) and never blocks on models |
+| `overlay` | Python 3.12, current PySide6 (6.12; no flicker in spike 1, so the 6.4.3 pin isn't needed), live2d-py 1.0.0, pywin32 | It never blocks on models. It draws at 30 fps while she's calm and every vsync (60 fps) while anything moves (~0.3 GB VRAM); see Overlay internals → Frame pacing |
+| Godot renderer | Godot 4.7.2 (`overlay3d/`), optional GDExtension `chibi_godot` | Only for the 3D body. The overlay starts, places and paces it (30 fps calm, 60 moving, 5 hidden); `overlay3d/README.md` |
 | `agent` | Python 3.12, asyncio, no torch | The brain of the agent stays light. It starts in ~1 s and owns every decision and side effect |
 | `voice` | Python 3.12, torch CUDA, F5-TTS, faster-whisper, sounddevice | Heavy CUDA stack. It can be unloaded or restarted in gaming mode without touching the rest |
 | `ollama` | Ollama service (≥ current 0.40.x) | Model hosting with keep-alive unloading. It's swappable for llama-server (OpenAI API) if spike 3 favours it |
+| Rust modules (in-process) | `chibi_native` (PyO3 wheel in the agent venv), `chibi_godot` (GDExtension DLL in `overlay3d/bin/`) | Not processes: libraries loaded when present, each with a Python/GDScript fallback. Built by `packaging/deploy.ps1`, not shipped in the installer; see Native (Rust) modules |
 
 - **Launcher:** `chibi.py` (or a tray launcher) starts `agent`, which starts and supervises `overlay` and `voice`, restarting them with backoff. Ollama runs as its own service.
 - **Shutdown:** a clean `quit` message, then a kill after 3 s.
@@ -92,6 +99,7 @@ sequenceDiagram
   participant O as overlay
   U->>A: hold PTT (global hook)
   A->>V: ptt down
+  A->>L: warm the chat model (outside gaming mode)
   A->>O: mood listening
   U->>A: release PTT
   A->>V: ptt up
@@ -126,14 +134,14 @@ sequenceDiagram
 | Playback start | ≤ 0.05 s |
 
 - **Holding the target:** keep the model warm while she's talking (keep-alive 120 s), split sentences at `.?!` and at ~120 characters, and render sentence N+1 while N plays *(GS pattern)*.
-- **Cold model load:** about 4 s *(GS)*. She plays the think motion and says a cached "Understood." clip.
+- **Cold model load:** 5.4–5.5 s on the text model `qwen3.5-text:4b` (6.6–7.9 s on `qwen3.5:4b` with vision; 2026-11-08). It starts at push-to-talk down, so it mostly runs while Saber speaks: first word after an unload 11.35 → 5.86 s; warm turns 1.8–2.5 s. She plays the think motion and says a cached "Understood." clip.
 - **Barge-in:** pressing PTT while she speaks sends `stop` and cancels the turn.
 
 ## Agent internals (`agent/`)
 - `orchestrator.py`: one turn at a time, through an asyncio queue for inputs (transcript, text, file drop, scheduler events). It builds the prompt and streams from Ollama.
   - Tool loop: at most 5 tool calls per turn.
   - Thinking mode off by default (latency); on for "think carefully" requests.
-  - Tool selection (`tools/select.py`): the turn's text is embedded once, and that vector also feeds memory recall.
+  - Tool selection (`tools/select.py`): the turn's text is embedded once, and that vector also feeds memory recall. Family scoring uses `chibi_native.CosineIndex` when installed (2.76 → 0.056 ms a turn, 2026-11-08), else unit vectors in Python.
     - Only the top 3 tool *families* go to the model, so mail_list keeps read_mail and search_files keeps move_file.
     - Three tools are always sent: look_at_screen, remember and open_app. The families of tools used in the last 2 turns are sent too.
     - When unsure, or when the embedding fails, she gets every tool.
@@ -169,7 +177,7 @@ sequenceDiagram
     - `reminders.py`, `calendar.py`, `gmail.py` (`mail_list` numbered, `read_mail` by number; `_google.py` reads every account in parallel), `briefing.py`. Windows notifications have no tool in v1 (the prompt budget); `notifywatch.py` feeds them to the briefing.
   - **Audit:** every call goes to `audit.jsonl` (tool, args, confirmed, result status).
 - `memory/`:
-  - SQLite (`%APPDATA%\ChibiAgent\memory.db`) + `sqlite-vec` for embeddings.
+  - SQLite (`%APPDATA%\ChibiAgent\memory.db`) + `sqlite-vec` for embeddings. WAL journal with `synchronous=NORMAL` (`memory/store.py`): a write takes ~1.3 ms on the event loop instead of ~6 ms, 2–3 writes a turn (2026-11-08).
   - Embeddings come from Ollama (`nomic-embed-text`, ~0.34 GB). A warm query embed takes ~17 ms (M4; spike 3's 0.46 s was model-switching contention), so recall runs inline before each turn; 10/10 on the spike's fact set at a 0.5 cosine threshold.
   - Tables:
     - `facts(id, text, kind, source_turn, created, last_used, embedding)`;
@@ -193,7 +201,7 @@ sequenceDiagram
   2. `EmptyWorkingSet` on Kryo's idle apps with a working set ≥ 300 MB, and on her quiet voice process (its working set is mostly cuBLAS/CUDA DLL pages). This is low value: the pages fault back in.
   3. The largest idle app (≥ 700 MB, with a window) is named and offered through the confirmation gate. A yes posts WM_CLOSE (never a kill); a no keeps it quiet for an hour.
 
-  It never touches system processes, other users' processes, the Claude app (and its WebView2), the foreground app or her own processes, and it never purges the standby list. Debug: `python -m chibi_agent.memrelief --once` (a dry run; `--act` acts but only logs its messages).
+  It never touches system processes, other users' processes, the Claude app (and its WebView2), the foreground app or her own processes, and it never purges the standby list. The process list comes from `chibi_native.snapshot` when installed (25–35 ms of CPU for ~320 processes, against psutil's 1.7–1.9 s, which froze the event loop up to three times a pass), else psutil. Either chat model counts as her language model. Debug: `python -m chibi_agent.memrelief --once` (a dry run; `--act` acts but only logs its messages).
 - `reactions.py`: answers the overlay's `react` events with cached voice clips (gates and cooldowns: `character.md` → Sounds).
 - **Restart** (tray → Restart agent, `command restart`): the agent quits cleanly, then starts a fresh agent, which restarts the overlay and voice. It leaves its job object with `CREATE_BREAKAWAY_FROM_JOB`; when the job forbids that, it starts the new agent through WMI (`Win32_Process.Create`), since a process WMI creates belongs to no job of ours (`main.py`).
 - **Fresh memory:** `tools/reset_memory.py` (run with Raphael quit and Ollama up) backs up `memory.db` to `memory.db.bak-<date-time>`, clears facts, conversations and messages, and loads starting facts from `ChibiAgent\profile.txt` (outside git). Reminders, mail/notification labels and settings stay.
@@ -241,8 +249,15 @@ sequenceDiagram
   - **Media playing:** Windows GSMTC through `winsdk`, with the track (title, artist, album, genres, app). Players that publish no media session (classic VLC, MPC-HC/BE, mpv, PotPlayer, SMPlayer, KMPlayer, Windows Media Player) are caught by their sound instead: `audio_sessions.py` reads Windows' per-app audio meters (Core Audio through ctypes); a known player making sound counts as playing, held 5 s through quiet passages, and its window title gives the track.
   - **Dance style:** `body/music.py` calls a track "excited" (whole-word EDM keywords such as house, dubstep, nightcore, remix; known EDM artists/channels; an electronic genre; Saber's extra words from Customize) or "vibe". Excited plays `dancing_excited`, anything else the slow sway. Customize → Behaviour shows a Now playing line.
   - **AC power:** `GetSystemPowerStatus`. On battery: cap at 30 fps.
+- **Frame pacing** (`window.py`, `stage.py`; 2026-11-08):
+  - The primary window ticks the stage once per vsync (`frameSwapped`). While `Stage.calm` (idle, asleep or an idle moment; not walking, falling, held, transforming, talking, thinking or listening; no wheel or particles) `_frame_cap` holds frames to 30 fps; anything else is back to every vsync on the next frame. On battery the cap is 30 fps always.
+  - `_blank`: when the window has nothing to draw (the 3D body is Godot's own window, and no bubble, panel, core, wheel or transform shows), it doesn't repaint; `_tick_only` runs the stage logic on a timer instead. Repainting a cleared full-monitor layered window was 90 % of the overlay's CPU, inside Qt's own loop.
+  - While she's carried, turned, thrown or falling, frames stay vsync-paced (a 16 ms timer against the 16.7 ms refresh made carrying her jittery).
+  - The 3D renderer follows: each frame carries `fps` (30 calm, else 60), and hiding its window sends an `fps` message with `HIDDEN_FPS` = 5 (`godot3d.py`).
+  - Measured live in 3D mode (ms of CPU per second): overlay 296 → 71, Godot 686 → 256; all of her processes ~1,020 → ~360 (`docs/perf-report-2026-11-08.md`).
 
 ## Voice internals (`voice/`)
+- **OpenBLAS:** `chibi_voice/__init__.py` (and the overlay's) sets `OPENBLAS_NUM_THREADS=1` before numpy loads. Otherwise OpenBLAS commits a 32 MB buffer per logical CPU (16 here): −1.1 GB in the voice process, −0.56 GB in the overlay (2026-11-08).
 - **STT:**
   - faster-whisper `small.en` int8_float16 on CUDA (0.19 s, 0.37 GB in spike 2; CPU takes 1.8 s, so gaming mode accepts slower replies).
   - Its cuBLAS/cuDNN DLLs are loaded without importing torch (`env.load_cuda_dlls`): from NVIDIA's wheels (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`, `nvidia-cuda-runtime-cu12`, the shipped voice has no torch), else from torch's wheel. Importing torch maps all of torch's CUDA libraries: measured 2.6 → 2.0 GB private and 1.0 → 0.7 GB working set for Whisper alone. Torch comes in only with F5.
@@ -250,6 +265,8 @@ sequenceDiagram
   - 16 kHz mono capture via `sounddevice` while PTT is held.
 - **TTS:**
   - F5-TTS 1.1.x, NFE 8, reference conditioning computed once at startup *(GS)*.
+  - Imported through `env.import_f5_api`: a placeholder `f5_tts.model.trainer` (kept for good) keeps out wandb, accelerate and datasets, and a placeholder `transformers` stands in only while F5 imports (its Whisper pipeline transcribes references without a transcript; hers has one). F5 load 37.8 → 22.2 s, −125 MB, renders bit-identical (2026-11-08).
+  - Runs without torch's cuDNN (`tts.F5_CUDNN = False`): 1.24–1.43 → 0.81–0.96 s a sentence, −125 MB; renders differ slightly (max 0.03). The voice process went from ~6.2 GB to ~3.9 GB private after four replies, and F5 is ready 32 s after voice connects instead of 48 s.
   - The sentence queue overlaps generation and playback.
   - Clip cache for fixed lines (hash of voice + text → WAV in `%LOCALAPPDATA%\ChibiAgent\clips`).
 - **FX chain:** `pedalboard` (EQ, reverb, chorus, limiter) per `character.md`.
@@ -266,6 +283,7 @@ sequenceDiagram
 | gaming | unloaded (`keep_alive: 0`) | unloaded; STT on CPU | a fullscreen app in front, or a manual toggle |
 | battery saver (not built in v1; only the 30 fps overlay cap on battery is) | loaded on demand | TTS on CPU (Kokoro) | on battery + under 30 % |
 
+- **LLM** means both chat models: `qwen3.5-text:4b` for everyday turns (3.1 GB VRAM) and `qwen3.5:4b` while an image is in play (4.0 GB). Only one is loaded at a time; unloading (idle, gaming, memory relief) unloads whichever is in, and the next turn starts on the text model.
 - **Before loading the LLM:** check free VRAM with NVML (`pynvml`). If less than 4.2 GB is free, she says so ("Warning. Insufficient memory, Sir. Close …") instead of spilling into RAM.
 
 ## Safety and privacy
@@ -279,9 +297,9 @@ sequenceDiagram
 ## Packaging (v0.1.1)
 - `config.toml` is the shipped default: no machine paths. `config.load` expands `%VARS%`, `~` and app-relative paths (`config.path`, `config.rig_path`); Saber's machine settings live in `%APPDATA%\ChibiAgent\config.toml` (a copy is `ChibiAgent\config-saber.toml`).
 - `launcher/raphael.py` → `Raphael.exe` (PyInstaller): runs `packaging/setup.ps1` until `%LOCALAPPDATA%\ChibiAgent\setup-<VERSION>.done` exists, then starts the agent with `pythonw`.
-- `packaging/setup.ps1`: `uv sync --frozen --no-dev` per package, Ollama (winget) + model pulls, Kokoro files, Whisper `small.en`.
-- `packaging/build.ps1`: stages tracked files plus the sprite pack, `bin/uv.exe` and Godot 4.7.2, refuses private files (VRM, Blender, fonts, voice references, Mixamo takes), builds `Raphael.exe`, then `packaging/raphael.iss` (Inno Setup, per-user install to `%LOCALAPPDATA%\Programs\Raphael`) → `dist/Raphael-<version>-setup.exe`.
-- `packaging/deploy.ps1` (not shipped): Saber's own install in `Deployments\Raphael`: the staged app (`build.ps1 -NoInstaller`), both VRMs, the Mixamo motions, `voice\extras.txt` = f5, setup, a Godot `--import` pass and a Start menu shortcut. Re-running updates in place and keeps venvs, Godot's cache, models and motions.
+- `packaging/setup.ps1`: `uv sync --frozen --no-dev` per package, Ollama (winget) + model pulls (`qwen3.5:4b`, `nomic-embed-text`), then `ollama create qwen3.5-text:4b` from `qwen3.5:4b`'s Modelfile without its vision projector, Kokoro files, Whisper `small.en`.
+- `packaging/build.ps1`: stages tracked files (skipping `native/` and `overlay3d/native/`, so the installer has no Rust modules) plus the sprite pack, `bin/uv.exe` and Godot 4.7.2, refuses private files (VRM, Blender, fonts, voice references, Mixamo takes), builds `Raphael.exe`, then `packaging/raphael.iss` (Inno Setup, per-user install to `%LOCALAPPDATA%\Programs\Raphael`) → `dist/Raphael-<version>-setup.exe`.
+- `packaging/deploy.ps1` (not shipped): Saber's own install in `Deployments\Raphael`: the staged app (`build.ps1 -NoInstaller`), both VRMs, the Mixamo motions, `voice\extras.txt` = f5, setup, then the Rust modules when cargo is in `~/.cargo/bin` (the `chibi_native` wheel via maturin into the agent venv, after setup since `uv sync` removes it; `chibi_godot.dll` + its `.gdextension` into `overlay3d\bin\`; without cargo it says so and she uses the fallbacks), a Godot `--import` pass and a Start menu shortcut. Re-running updates in place and keeps venvs, Godot's cache, models and motions.
 - Setup reads a package's `extras.txt` (voice: `f5`) so re-runs keep extras, and puts Kokoro/Whisper where the merged config says.
 - User guides: `README.md`, `docs/custom-voice.md`, `docs/add-3d-model.md`; release notes in `CHANGELOG.md`.
 
@@ -296,13 +314,29 @@ Chibi-Agent/
   assets/rigs/{chibi,serious}/   # Live2D exports (git-ignored if private)
   assets/sfx/
   overlay3d/              # Godot 4.7 renderer for the 3D body (README.md)
+  overlay3d/native/       # Rust GDExtension chibi_godot (CoatQuery), godot-rust
+  native/                 # Rust PyO3 module chibi_native (snapshot, CosineIndex, levels), maturin
   tools/                  # reset_memory.py, make_rig_template.py, prepare_aniya.py
   spikes/                 # brain, notifications, overlay, voice, vrm
+  spikes/perf/            # benches and the CPU sampler (perf reports in docs/)
   tests/                  # brain/physics ports, tool gate, protocol, memory, persona
   docs/                   # scope, character, architecture, spikes
 ```
 - **Python and environments:** uv. One venv per process family if the Qt pin forces it (overlay on 3.11, agent and voice on 3.12).
 - **Models:** they live outside the repo (`D:\Projects\Chibi-Agent-Project\ChibiAgent\models`). Ollama's model dir is set with `OLLAMA_MODELS`; that's your setting to change.
+
+## Native (Rust) modules
+Added 2026-11-08 where profiling found heavy CPU work in a loop (`docs/perf-report-2026-11-08.md`). They save CPU, not memory. Each is optional: without it the Python or GDScript path runs, with the same results. `packaging/deploy.ps1` builds both when cargo is in `~/.cargo/bin`; the release installer ships neither.
+
+| Function | Replaces | Numbers (2026-11-08) | Fallback | Test |
+|---|---|---|---|---|
+| `chibi_native.snapshot()` (`native/`, PyO3) | psutil's process list in `memrelief.snapshot` | 1.7–1.9 s → 25–35 ms of CPU for ~320 processes | psutil (module missing or a native error) | `agent/tests/test_native_snapshot.py`: matches psutil for Saber's processes; falls back without the module |
+| `chibi_native.CosineIndex` | per-pair cosine in `tools/select.py` (`_Index`) | 2.76 → 0.056 ms a turn | unit vectors in Python | `agent/tests/test_native_cosine.py`: Rust and Python both match the old `_cos` |
+| `chibi_native.levels` | `lipsync.levels` | 0.61 → 0.16 ms for 4 s of audio | — | Rust unit tests in `native/src/lib.rs` (`cargo test`) |
+| `CoatQuery` (`overlay3d/native/`, godot-rust GDExtension `chibi_godot`) | the probe-volume query in `coat_clearance.gd` | 1.3–1.6 → 0.30 ms a frame (GDScript was 2.6–2.9 ms before its own rewrite) | GDScript query when the class isn't registered (no DLL in `overlay3d/bin/`), or `--coat-gd` | `--coat-parity`: runs both and prints the largest difference |
+
+- Only `snapshot`, `CosineIndex` and `CoatQuery` are wired in. `levels` is identical but not used: 0.45 ms a sentence isn't worth a native dependency in the voice process.
+- `snapshot` leaves exe path and memory empty for other users' and SYSTEM processes (memory relief skips them anyway), and three Claude-app processes have no command line (memory relief recognises the Claude app by name and exe path).
 
 ## Spikes before building
 1. **Overlay:** PySide6 + live2d-py with a sample model (Hiyori) in a transparent, always-on-top, click-through window on the iGPU, on both monitors.

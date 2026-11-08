@@ -76,14 +76,15 @@ Target machine: Ryzen 7 7840HS; RTX 4060 Laptop 8 GB; 16 GB single-channel RAM.
 | Piece | Choice | VRAM | Notes |
 |---|---|---|---|
 | Desktop baseline | — | ~1.9 GB | measured here (`nvidia-smi`) |
-| LLM + vision | `qwen3.5:4b` Q4 through [Ollama](https://ollama.com/library/qwen3.5) (vision, tools, thinking) | 3.1–3.6 GB at 8–16k ctx *(GS)* | unloads after 120 s idle *(GS)*; `qwen3.5:9b` (6.6 GB) doesn't fit next to voice |
-| TTS | [F5-TTS](https://github.com/SWivid/F5-TTS) 1.1.22, NFE 8 | 0.95 GB peak | ~1.05 s per sentence, 2.5–4.9× real time (spike 2); fixed openers are pre-rendered clips |
+| LLM (everyday turns) | `qwen3.5-text:4b`: `qwen3.5:4b` Q4 without its vision projector, created by setup, through [Ollama](https://ollama.com/library/qwen3.5) (tools, thinking) | 3.1 GB (3,096 MB, 2026-11-08) | cold load 5.4–5.5 s, started at push-to-talk down; unloads after 120 s idle *(GS)* |
+| LLM + vision (on demand) | `qwen3.5:4b` Q4 (vision, tools, thinking) | 4.0 GB (3,966 MB, 2026-11-08) | only for turns with an image (screen reading); the text model is unloaded first, so only one is in VRAM; cold load 6.6–7.9 s. `qwen3.5:9b` (6.6 GB) doesn't fit next to voice |
+| TTS | [F5-TTS](https://github.com/SWivid/F5-TTS) 1.1.22, NFE 8 | 0.95 GB peak | 0.81–0.96 s per sentence without cuDNN (1.24–1.43 s with it, bench 2026-11-08; ~1.05 s, 2.5–4.9× real time in spike 2); fixed openers are pre-rendered clips |
 | STT | faster-whisper small.en, int8_float16 on CUDA | 0.37 GB | 0.19 s on a 3.7 s clip, 6.6 % WER on synthetic speech (spike 2); CPU is too slow (1.8 s) |
-| Overlay | Live2D, renders on the 4060 (it drives the primary monitor) | ~0.3 GB | 60 fps, ~1.3 % CPU (spike 1) |
-| **Peak** | | **≈ 7.4 GB** of 8.19 GB | measured 7.08 GB without the overlay at 8k ctx (spike 3); keep `num_ctx` at 8k |
+| Overlay | Live2D, renders on the 4060 (it drives the primary monitor) | ~0.3 GB | 30 fps calm / 60 fps moving (2026-11-08); ~1.3 % CPU in spike 1 |
+| **Peak** | | **≈ 7.4 GB** of 8.19 GB | measured 7.08 GB without the overlay at 8k ctx with `qwen3.5:4b` (spike 3); the text model is ~0.9 GB less; keep `num_ctx` at 8k |
 
 - **Latency** from the end of speech to the first audio, target ≤ 1.5 s: STT 0.18 s + LLM to its opener 0.64 s = **0.82 s**, with the opener ("Answer.") playing from a cached clip while F5 renders the next sentence (ready at ~2.0 s). Without cached openers it's 2.0 s (spike 3). She shows a thinking pose meanwhile.
-- **Overlay:** 60 fps, ~1.3 % CPU while idle (spike 1).
+- **Overlay:** 30 fps while she's calm, 60 fps (every vsync) while anything moves; the 3D renderer follows (5 fps hidden). Idle CPU measured live in 3D mode on 2026-11-08, in ms of CPU per second: overlay 71, Godot 256, voice 23, agent 3; about 360 in all, a third of one core (was ~1,020; `perf-report-2026-11-08.md`).
 - **Disk:** about 12–16 GB in total for torch, models and voice *(GS: ~16 GB)*. Models live in `D:\Projects\Chibi-Agent-Project\ChibiAgent\`, beside the repo (moved off F:, an external SSD that can disconnect).
 
 ## Success criteria for v1
@@ -91,5 +92,5 @@ Target machine: Ryzen 7 7840HS; RTX 4060 Laptop 8 GB; 16 GB single-channel RAM.
 - **Confirmation:** no side-effect tool ever runs without a yes (checked by a test over the registry and the gate).
 - **Latency:** at or under the target in 8/10 turns, warm.
 - **Memory:** a fact told yesterday is recalled today without prompting, when relevant.
-- **Overlay:** steady 60 fps; clicks next to her reach the app below; she never steals focus.
+- **Overlay:** steady 60 fps while she moves (30 fps while calm); clicks next to her reach the app below; she never steals focus.
 - **Gaming mode:** with a fullscreen game running, VRAM use by Chibi-Agent goes back to ≈ 0 within 5 s.

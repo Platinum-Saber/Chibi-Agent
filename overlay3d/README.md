@@ -6,7 +6,7 @@ The Python overlay (`overlay/`) stays her only connection to the agent, and it k
 - brain and physics;
 - input: poke, long press, drag and throw;
 - her panels: speech, HUD and confirm buttons, and the thinking core;
-- tray, fullscreen hiding, and the 30 fps cap on battery.
+- tray, fullscreen hiding, and the renderer's frame rate (below).
 
 This Godot project only draws her. The agent and its protocol don't change.
 
@@ -34,6 +34,12 @@ agent ──WS (unchanged)── overlay (Python, Qt)                     Godot 
   - it quits by itself if the link drops.
 - **If it can't start:** if the renderer doesn't come up (missing exe, no hello within 30 s), the overlay goes back to the 2D body and tells the agent through `outfit_state`.
 - **Renderer log:** `%LOCALAPPDATA%\ChibiAgent\logs\godot3d.log`.
+
+## Frame rate (2026-11-08)
+The overlay sets it; `main.gd` `_set_fps` applies it as `Engine.max_fps` (clamped to 1–60).
+- **30 fps while she's calm** (`Stage.calm`: idle, asleep or an idle moment, nothing moving faster than her breathing) and **60 fps** while anything moves. Each frame carries it as `fps` (`godot3d.py`), so a change applies on the next frame.
+- **5 fps while hidden:** hiding the window (another form, the tray, a fullscreen app) sends an `fps` message with `HIDDEN_FPS` = 5.
+- **Why:** Godot's CPU follows its frame rate almost linearly (off-screen bench: 502 ms of CPU a second at 60 fps, 253 at 30). Live in 3D mode, together with the coat clearance work below: 686 → 256 ms/s. Bench `spikes/perf/bench_godot_cpu.ps1`; full numbers in `docs/perf-report-2026-11-08.md`.
 
 ## Licence: personal use only
 The model is "Rimuru Tempest (fanmodel)" by rurune, with Kryo's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**. Therefore:
@@ -93,6 +99,11 @@ Godot_v4.7.2-stable_win64.exe --path overlay3d -- --clip=Wave --seconds=2 --scre
   - `--turn=DEG`: 90 shows her side, 180 her back
   - `--seconds=S`: prints the average fps
   - `--screenshot=PATH`: saves a transparent PNG, and reports drawn pixels outside the hull
+- **Measuring switches** (`main.gd`; used by `spikes/perf/bench_godot_cpu.ps1`, which runs the renderer off-screen and samples its CPU and per-part frame costs):
+  - `--max-fps=N`: caps the frame rate;
+  - `--no-springs`: stops the VRM spring bones (hair, scarf);
+  - `--coat-gd`: coat clearance through the GDScript query even when the Rust one is loaded;
+  - `--coat-parity`: runs both queries each frame and prints the largest difference.
 - **Overlay test flags:**
   - `python -m chibi_overlay --outfit rimuru` starts the overlay straight in the 3D body;
   - `--debug-throw=VX,VY` throws her;
@@ -110,6 +121,8 @@ Godot_v4.7.2-stable_win64.exe --path overlay3d -- --clip=Wave --seconds=2 --scre
 - **`mixamo.gd`:** the Mixamo retarget and bake.
 - **`clip_sources.cfg`:** which Mixamo takes play each slot.
 - **`addons/`:** godot-vrm and its MToon shader, vendored (`addons/VENDORED.md`).
+- **`coat_clearance.gd`:** keeps her hands out of the coat (below).
+- **`native/`:** the Rust `CoatQuery` GDExtension; `bin/` holds the built DLL in a deployed copy.
 - **`tools/export_vrm.py`:** the Blender → VRM export and its check.
 
 ## What doesn't carry over from Blender
@@ -127,6 +140,7 @@ The scarf's Blender shader is unlit emission, which exports with no alpha. `raph
   - GPU memory: overlay 126 MiB, Godot 267 MiB, so **393 MiB, over the ~300 MiB overlay budget**.
   - Renderer start: about 3 s.
 - **2D body in the same isolated setup:** overlay about 22% of one core.
+- **After the frame-rate work** (live, 3D body, 60 s samples, 2026-11-08, `spikes/perf/cpu_sample.ps1`): Godot 686 → 256 ms of CPU per second, overlay 296 → 71. Per frame at 30 fps: posing 0.3–0.4 ms, hull 0.5, props 0.2, coat clearance 0.30 (Rust); spring bones within the noise.
 - **For comparison:** the three-vrm spike used 60–97% of a core.
 
 
@@ -135,6 +149,10 @@ The scarf's Blender shader is unlit emission, which exports with no alpha. `raph
 `coat_clearance.gd` fits three hidden convex coat volumes to the loaded torso/hem mesh (sleeves/cuffs excluded), following Hips, Spine and UpperChest. Forty-eight spherical forearm, palm, finger-joint and fingertip probes feed a skeleton-local analytic collision/IK solve. It is called at the end of `raphael.gd` `_pose`, after Mixamo/keyed playback, crossfades and body layers, before spring hair/scarf. It changes upper/lower-arm and compensating wrist rotations only; hand orientation, finger articulation and limb lengths are preserved. It does not deform or simulate the coat.
 
 Smooth release preserves small corrections across frames. The blended arm pose is projected back outside the fitted volumes to prevent smoothing from carrying hands through the coat. Corrections are bounded (`max_offset`, default 0.16 m at this model's scale); unsuitable/missing coat or bone mappings fail closed by leaving original animation alone, and active Godot physical-bone simulation bypasses this animation correction. `--coat-clearance=off` provides baseline comparison. The model, Mixamo files, Blender masters, app protocol and configuration are unchanged.
+
+**Cost per frame (2026-11-08, bench at 30 fps):** the GDScript query took 2.6–2.9 ms; packed arrays, no dictionary per query and no debug Area3D moves brought it to 1.3–1.6 ms. The query now runs in Rust when available: `CoatQuery` in `overlay3d/native/` (godot-rust GDExtension `chibi_godot`), **0.30 ms**, with identical results (`--coat-parity`).
+- **Where it comes from:** `packaging/deploy.ps1` builds it with cargo (`~/.cargo/bin`) and copies `chibi_godot.dll` and `chibi_godot.gdextension` into the deployed `overlay3d/bin/`; the Godot import registers it. The release installer doesn't include it.
+- **Fallback:** `coat_clearance.gd` (`_setup_native`) uses `CoatQuery` only if the class is registered; without the DLL, or with `--coat-gd`, the GDScript query runs.
 
 Verification evidence/backup is in `D:/Character Design/output/godot/coat-clearance-v01/`. Tests enumerate actual configured Mixamo takes sampled at 30 fps, plus 60 fps transitions, missing-bone/disable/T-pose/root-transform checks. Penetration numbers describe the fitted probe boundaries, not a universal triangle-level cloth guarantee. Very different outfits/animations may need refitting/tuning, and this module requires the loaded coat material name `Tops_01_CLOTH_01` and Godot humanoid bone names.
 

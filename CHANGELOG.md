@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
+
+### Chat
+- Everyday turns use `qwen3.5-text:4b`, which setup builds from `qwen3.5:4b` without its vision projector: 5.4 s cold load instead of 6.6–7.9 s, 3.1 GB of VRAM instead of 4.0 GB. A turn with an image (screen reading) switches to `qwen3.5:4b`. Re-run setup to create the new model.
+- The chat model starts loading when you press push-to-talk, so it loads while you speak: her first word after the model unloads came 11.35 s → 5.86 s after you let go.
+
+### Voice
+- F5 loads faster and lighter: imported without its training and transcription stacks (load 37.8 → 22.2 s) and run without cuDNN (0.81–0.96 s per sentence instead of 1.24–1.43 s). F5 is ready 32 s after the voice connects instead of 48 s.
+- numpy's OpenBLAS uses one thread in the voice and overlay processes: about −1.1 GB of RAM in the voice process and −0.56 GB in the overlay. The voice process went from ~6.2 GB to ~3.9 GB after four replies.
+
+### Bodies
+- The overlay and the 3D renderer draw at 30 fps while she's calm and at 60 fps while she moves (5 fps while the 3D window is hidden). The overlay no longer repaints its window while there's nothing in it to draw, and stays vsync-paced while she's carried, turned, thrown or falling.
+- The 3D body's coat clearance costs 0.3 ms a frame instead of 2.6–2.9 ms.
+- Her idle CPU in 3D mode went from about 1,020 to about 360 ms per second (one core to a third of one).
+
+### Agent
+- Memory writes and tool selection take less time on each turn (memory writes ~6 → ~1.3 ms each).
+- Memory relief no longer freezes her for ~1.9 s while it lists processes (25–35 ms with the Rust module).
+- Optional Rust modules (`native/`, `overlay3d/native/`) for the process list, tool scoring and coat clearance. `packaging/deploy.ps1` builds them when a Rust toolchain is installed; the installer doesn't include them yet, and without them the same work runs in Python/GDScript.
+
 ## 0.1.1 (2026-10-27)
 The first installable release.
 

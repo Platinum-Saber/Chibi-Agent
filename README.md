@@ -8,7 +8,7 @@ Current version: **0.1.1** ([changelog](CHANGELOG.md)).
 1. Run `Raphael-0.1.1-setup.exe`. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
 2. Leave **"Download her models now"** ticked. Setup opens a console and:
    - builds her Python environments (uv brings its own Python 3.12);
-   - installs [Ollama](https://ollama.com) with winget if it isn't there, then pulls `qwen3.5:4b` and `nomic-embed-text`;
+   - installs [Ollama](https://ollama.com) with winget if it isn't there, then pulls `qwen3.5:4b` and `nomic-embed-text` and builds `qwen3.5-text:4b` from `qwen3.5:4b` (the same model without its vision part: she uses it for everyday chat, and `qwen3.5:4b` only when she reads the screen or an image);
    - downloads the Kokoro voice and Whisper `small.en`.
 
    That's about 4.5 GB and needs internet once. If it stops, run **Start → Raphael setup (repair)**; every step skips what's already done.
