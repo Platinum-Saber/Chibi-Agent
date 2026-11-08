@@ -114,8 +114,40 @@ func setup(sk: Skeleton3D, model: Node3D) -> bool:
 		arms.append(arm)
 	_ready=true
 	_update_volumes()
+	_setup_native()
 	diagnostics={"fitted_vertices":points.size(),"coat_rings":rings,"volume_count":volumes.size(),"probe_count":arms[0].probes.size()*2}
 	return true
+
+## The Rust query (overlay3d/native, CoatQuery) when its extension is loaded: the same math as
+## _request/_push/_probe_position. parity: also run the GDScript query and track the largest
+## difference (main.gd --coat-parity prints it).
+var _native: RefCounted = null
+var parity := false
+var parity_max := 0.0
+const KINDS := {"forearm": 0, "bone": 1, "palm": 2, "tip": 3}
+
+func _setup_native() -> void:
+	if not ClassDB.class_exists(&"CoatQuery"):
+		return
+	_native = ClassDB.instantiate(&"CoatQuery")
+	_native.set_scale(_scale)
+	for volume in volumes:
+		_native.add_volume(volume.ys, volume.xs, volume.zs, volume.rxs, volume.rzs)
+	for arm in arms:
+		var slot:={}
+		for i in arm.bones.size():slot[arm.bones[i]]=i
+		var kinds:=PackedInt32Array();var bones:=PackedInt32Array();var parents:=PackedInt32Array()
+		var ts:=PackedFloat32Array();var radii:=PackedFloat32Array()
+		for probe in arm.probes:
+			kinds.append(KINDS[probe.type]);bones.append(slot.get(probe.get("bone",-1),0))
+			parents.append(slot.get(probe.get("parent",-1),-1));ts.append(probe.get("t",1.0));radii.append(probe.radius)
+		arm["native"]=_native.add_arm(slot[arm.lower],slot[arm.hand],arm.side=="Left",kinds,bones,parents,ts,radii)
+	_native_transforms()
+
+func _native_transforms() -> void:
+	var transforms: Array[Transform3D] = []
+	for volume in volumes:transforms.append(volume.transform)
+	_native.set_transforms(transforms)
 
 func _relative(node: Node3D, sk: Skeleton3D) -> Transform3D:
 	# setup also runs before the model enters the SceneTree.
@@ -153,6 +185,7 @@ func _update_volumes() -> void:
 		volume["inverse"]=volume.transform.affine_inverse()
 		if debug_nodes:volume.node.transform=volume.transform
 		if not volume.has("ys"):_pack_rings(volume)
+	if _native != null:_native_transforms()
 
 ## The rings as packed arrays, so a query interpolates without building dictionaries (2026-11-08:
 ## the dictionary version was most of coat clearance's ~2.8 ms per frame).
@@ -264,6 +297,17 @@ func apply(delta: float) -> void:
 			for probe in arm.probes:probe.node.position=_probe_position(arm,probe,at)
 
 func _request(arm: Dictionary) -> Dictionary:
+	if _native != null:
+		var origins:=PackedVector3Array()
+		for bone in arm.bones:origins.append(skeleton.get_bone_global_pose(bone).origin)
+		var r:PackedVector3Array=_native.request(arm.native,origins)
+		if parity:
+			var g:=_request_gd(arm)
+			parity_max=maxf(parity_max,maxf((g.push-r[0]).length(),(g.pole-r[1]).length()))
+		return {"push":r[0],"pole":r[1]}
+	return _request_gd(arm)
+
+func _request_gd(arm: Dictionary) -> Dictionary:
 	var best:=Vector3.ZERO;var pole:=Vector3.ZERO
 	var at:=_origins(arm)
 	for probe in arm.probes:

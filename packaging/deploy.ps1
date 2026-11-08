@@ -67,6 +67,15 @@ if (Test-Path (Join-Path $cargo "cargo.exe")) {
         & uv pip install --python $agentPy --reinstall $whl.FullName
         if ($LASTEXITCODE -ne 0) { throw "installing chibi_native failed" }
     } finally { Pop-Location }
+    # The 3D renderer's Rust extension (coat clearance), registered by the Godot import below
+    Write-Host "== Rust Godot extension (chibi_godot)" -ForegroundColor Cyan
+    Push-Location (Join-Path $Root "overlay3d\native")
+    try {
+        & cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "building chibi_godot failed" }
+        New-Item -ItemType Directory -Force "$Dest\overlay3d\bin" | Out-Null
+        Copy-Item target\release\chibi_godot.dll, chibi_godot.gdextension "$Dest\overlay3d\bin\" -Force
+    } finally { Pop-Location }
 } else {
     Write-Host "== No Rust toolchain: the agent uses psutil for its process snapshot" -ForegroundColor Yellow
 }

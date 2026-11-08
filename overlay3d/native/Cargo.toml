@@ -1,0 +1,16 @@
+[package]
+name = "chibi_godot"
+version = "0.1.0"
+edition = "2021"
+description = "Rust (GDExtension) hot paths for Raphael's Godot renderer: coat clearance queries"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+godot = "0.5"
+
+[profile.release]
+lto = true
+codegen-units = 1

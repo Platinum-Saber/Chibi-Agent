@@ -69,6 +69,10 @@ var _cost := {"props": 0, "hull": 0, "process": 0.0, "physics": 0.0}  # --second
 func _bench_switches() -> void:
 	if args.has("max-fps"):
 		Engine.max_fps = int(args["max-fps"])
+	if body.coat_clearance != null:  # --coat-gd: the GDScript query; --coat-parity: compare both
+		if args.has("coat-gd"):
+			body.coat_clearance._native = null
+		body.coat_clearance.parity = args.has("coat-parity")
 	if args.has("no-springs"):
 		var stack: Array[Node] = [model]
 		while stack:
@@ -356,7 +360,9 @@ func _finish() -> void:
 	print("RAPHAEL3D fps_avg=%.1f frames=%d seconds=%.1f clip=%s" % [_frames / _elapsed, _frames, _elapsed, body.clip_name()])
 	if body.coat_clearance != null:
 		var pr: Dictionary = body.coat_clearance.penetration_report()
-		print("RAPHAEL3D coat penetration: %d probes, deepest %.4f m" % [pr["count"], pr["max_m"]])
+		print("RAPHAEL3D coat penetration: %d probes, deepest %.4f m; query %s%s" % [pr["count"], pr["max_m"],
+			"rust" if body.coat_clearance._native != null else "gdscript",
+			(", rust vs gdscript max diff %.6f m" % body.coat_clearance.parity_max) if body.coat_clearance.parity else ""])
 	var n := maxf(_frames, 1)
 	print("RAPHAEL3D cost ms/frame: process %.2f physics %.2f (pose %.2f, of it coat %.2f; face %.2f; props %.2f hull %.2f)" % [
 		_cost["process"] / n / 1000.0, _cost["physics"] / n / 1000.0, body.cost["pose"] / n / 1000.0,

@@ -22,7 +22,7 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage, $Work | Out-Null
 
 # 1. The app: tracked files only (git ls-files), minus what a user doesn't run
-$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude)(/|\.py$)|' +
+$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude|native|overlay3d/native)(/|\.py$)|' +
         '(^|/)tests/|^(CLAUDE|DEVIATION)\.md$|^chibi\.py$|^packaging/(build|deploy)\.ps1$|(^|/)\.git'
 Push-Location $Root
 try {
