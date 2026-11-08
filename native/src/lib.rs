@@ -8,6 +8,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
 mod agent;
+mod sprites;
 mod toasts;
 mod win;
 
@@ -213,6 +214,7 @@ fn chibi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     agent::register(m)?;
     win::register(m)?;
     toasts::register(m)?;
+    sprites::register(m)?;
     Ok(())
 }
 

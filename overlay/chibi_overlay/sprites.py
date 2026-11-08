@@ -135,9 +135,17 @@ class Sprite:
     head: tuple[float, float, float] | None = None      # her hair dome: x0, x1, top row (canvas px)
 
 
+try:  # PNG decode + bounds + head in Rust (native/src/sprites.rs); Qt + numpy otherwise
+    from chibi_native import sprite_decode as _rs_decode
+except ImportError:
+    _rs_decode = None
+
+
 def _alpha(img: QImage) -> np.ndarray:
     img = img.convertToFormat(QImage.Format.Format_ARGB32)
-    return np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine() // 4, 4)[:, :img.width(), 3]
+    # .copy(): the view points into `img`'s buffer, which is freed when this returns (an access
+    # violation in _make when the PNG wasn't already ARGB32; found 2026-11-08)
+    return np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine() // 4, 4)[:, :img.width(), 3].copy()
 
 
 def _bounds(img: QImage) -> tuple[int, int, int, int] | None:
@@ -234,6 +242,17 @@ class Pack:
         self._walk_anchor = 1508.0
         self.dance_dirs: list[Path] = []
         self.use_walk()
+        if background:  # every pose now, off the drawing thread: first use doesn't stall a frame
+            threading.Thread(target=self.preload, name="sprite-preload", daemon=True).start()
+
+    def preload(self) -> None:
+        """Load every pose, expression and state image of the pack (40-90 ms each on first use,
+        inside paintGL, before 2026-11-08). The Rust decode runs outside the GIL."""
+        for sub in ("poses", "expressions", "states", "extras"):
+            for f in sorted((self.root / sub).glob("*.png")):
+                key = f.relative_to(self.root).with_suffix("").as_posix()
+                if key not in self.sprites:
+                    self.sprites[key] = self._load(key)
 
     def _load_dances(self) -> None:
         """DanceVibe / DanceExcited from the newest *dance-cycles* folder in (or beside) the pack,
@@ -404,13 +423,32 @@ class Pack:
                 if self._walk_thread is None or not self._walk_thread.is_alive():
                     self._build_walk()  # (the overlay starts it in the background; tests build here)
                 return self.sprites.get(key)  # None while building: she stands until it's ready
-            img = QImage(str(self.root / f"{key}.png"))
-            if img.isNull():
-                log.warning("sprite pack: missing %s", key)
-                self.sprites[key] = None
-                return None
-            self.sprites[key] = self._make(img, not key.startswith("extras/"))
+            self.sprites[key] = self._load(key)
         return self.sprites[key]
+
+    def _load(self, key: str) -> Sprite | None:
+        """A pose from its PNG. With the Rust module the decode and the bounds/head scan run
+        outside the GIL (93 ms -> ~1/3 of it a pose, 2026-11-08); Qt still scales, so the stored
+        image is the same."""
+        path, figure = self.root / f"{key}.png", not key.startswith("extras/")
+        if _rs_decode is not None:
+            try:
+                w, h, px, b, head, has_alpha = _rs_decode(str(path), figure)
+            except OSError:
+                log.warning("sprite pack: missing %s", key)
+                return None
+            fmt = QImage.Format.Format_ARGB32 if has_alpha else QImage.Format.Format_RGB32  # as Qt loads it
+            img = QImage(px, w, h, w * 4, fmt).copy()  # copy: own the pixels
+            k = STORE_H / h
+            b = b or (0, 0, w, h)
+            small = img.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
+            return Sprite(small.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied), k, b[3], b[1],
+                          tuple(map(float, b)), head)
+        img = QImage(str(path))
+        if img.isNull():
+            log.warning("sprite pack: missing %s", key)
+            return None
+        return self._make(img, figure)
 
     @staticmethod
     def _make(img: QImage, figure: bool = True, canvas_h: float | None = None) -> Sprite:
