@@ -28,3 +28,25 @@ def test_rust_sprites_match_qt(app):
         py = sp.Pack._make(img, not key.startswith("extras/"))
         assert (rs.k, rs.feet, rs.top, rs.box, rs.head) == (py.k, py.feet, py.top, py.box, py.head), key
         assert rs.image == py.image, key  # pixel for pixel
+
+
+def test_rust_walk_matches_numpy(app):
+    from chibi_overlay import sprites as sp
+    rs = sp.Pack(PACK)
+    rs.use_walk()
+    rs._build_walk()
+    saved = sp._rs_walk
+    sp._rs_walk = None
+    try:
+        py = sp.Pack(PACK)
+        py.use_walk()
+        py._build_walk()
+    finally:
+        sp._rs_walk = saved
+    keys = [k for k in rs.sprites if k.startswith(sp.WALK_LOCK)]
+    assert keys and keys == [k for k in py.sprites if k.startswith(sp.WALK_LOCK)]
+    for k in keys:
+        a, b = rs.sprites[k], py.sprites[k]
+        assert (a.k, a.feet, a.top, a.box, a.head) == (b.k, b.feet, b.top, b.box, b.head), k
+        assert a.image == b.image, k
+        assert rs.anchors[k] == py.anchors[k], k

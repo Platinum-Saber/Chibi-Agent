@@ -87,7 +87,107 @@ pub fn sprite_decode(py: Python<'_>, path: String, figure: bool)
     Ok((w, h, PyBytes::new(py, &px).unbind(), bb, hd, alpha))
 }
 
+/// One walk frame of sprites.Pack._build_walk, from "head = np.roll(...)" to the uint8 result:
+/// frame 01's head (rolled by sx, sy, wrapping like np.roll) blended in above the scarf seam,
+/// this frame's cream scarf (grown by `grow`, softened) kept in front. `a`, `rf`: BGRA bytes of
+/// equal size. The float32 operations run in numpy's order, so the bytes match it exactly.
+fn walk_blend_of(a: &[u8], rf: &[u8], w: usize, h: usize, sx: i64, sy: i64, seam: f64, feather: f64, grow: i64) -> Vec<u8> {
+    let idx = |y: usize, x: usize| (y * w + x) * 4;
+    let wrap = |v: i64, n: usize| v.rem_euclid(n as i64) as usize;
+    // m: one value per row, then per pixel (scarf rows lowered below)
+    let s32 = (seam + sy as f64 + feather) as f32;
+    let d32 = (2.0 * feather) as f32;
+    let mut m = vec![0f32; w * h];
+    for y in 0..h {
+        let v = ((s32 - y as f32) / d32).clamp(0.0, 1.0);
+        m[y * w..(y + 1) * w].iter_mut().for_each(|e| *e = v);
+    }
+    let low = (0.41 * h as f64) as usize;
+    let hh = h - low;
+    let mut cream = vec![0f32; hh * w];
+    for y in 0..hh {
+        for x in 0..w {
+            let p = &a[idx(low + y, x)..idx(low + y, x) + 4];
+            let (b, g, r, al) = (p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32);
+            if al > 200.0 && r > 190.0 && g > 160.0 && r - b > 45.0 {
+                cream[y * w + x] = 1.0;
+            }
+        }
+    }
+    // _grow: max over the (2g+1)^2 rolls, then the mean of the 3x3 rolls, clipped (rolls wrap
+    // inside the scarf rows, as np.roll on the slice does). A max over a square is the max over
+    // rows of the max over columns, and the 3x3 sum adds whole numbers (0..9): both are exact
+    // done separably, with wrapped index tables instead of a modulo per pixel.
+    let xs = |d: i64| -> Vec<usize> { (0..w).map(|x| wrap(x as i64 - d, w)).collect() };
+    let ys = |d: i64| -> Vec<usize> { (0..hh).map(|y| wrap(y as i64 - d, hh)).collect() };
+    let mut rowmax = cream.clone();
+    for dx in -grow..=grow {
+        let t = xs(dx);
+        for y in 0..hh {
+            let (src, dst) = (&cream[y * w..(y + 1) * w], y * w);
+            for x in 0..w { let v = src[t[x]]; if v > rowmax[dst + x] { rowmax[dst + x] = v; } }
+        }
+    }
+    let mut out = rowmax.clone();
+    for dy in -grow..=grow {
+        let t = ys(dy);
+        for y in 0..hh {
+            let src = t[y] * w;
+            for x in 0..w { let v = rowmax[src + x]; if v > out[y * w + x] { out[y * w + x] = v; } }
+        }
+    }
+    let mut rows3 = vec![0f32; hh * w];
+    for dx in -1i64..=1 {
+        let t = xs(dx);
+        for y in 0..hh { for x in 0..w { rows3[y * w + x] += out[y * w + t[x]]; } }
+    }
+    let mut soft = vec![0f32; hh * w];
+    for dy in -1i64..=1 {
+        let t = ys(dy);
+        for y in 0..hh { let src = t[y] * w; for x in 0..w { soft[y * w + x] += rows3[src + x]; } }
+    }
+    for y in 0..hh {
+        for x in 0..w {
+            let c = (soft[y * w + x] / 9.0).clamp(0.0, 1.0);
+            m[(low + y) * w + x] *= 1.0 - c;
+        }
+    }
+    let hx = xs(sx);
+    let mut res = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let hy = wrap(y as i64 - sy, h);
+        for x in 0..w {
+            let hp = idx(hy, hx[x]);
+            let ap = idx(y, x);
+            let mm = m[y * w + x];
+            let a1 = rf[hp + 3] as f32 / 255.0;
+            let a2 = a[ap + 3] as f32 / 255.0;
+            let one = 1.0 - mm;
+            let alpha = mm * a1 + one * a2;
+            let den = alpha.max(1e-6);
+            for c in 0..3 {
+                let v = (mm * rf[hp + c] as f32 * a1 + one * a[ap + c] as f32 * a2) / den;
+                res[ap + c] = v.clamp(0.0, 255.0) as u8;
+            }
+            res[ap + 3] = (alpha * 255.0).clamp(0.0, 255.0) as u8;
+        }
+    }
+    res
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn walk_blend(py: Python<'_>, a: Vec<u8>, rf: Vec<u8>, w: usize, h: usize, sx: i64, sy: i64, seam: f64,
+                  feather: f64, grow: i64) -> PyResult<Py<PyBytes>> {
+    if a.len() != w * h * 4 || rf.len() != w * h * 4 {
+        return Err(PyOSError::new_err("walk_blend: buffers don't match w x h x 4"));
+    }
+    let out = py.allow_threads(|| walk_blend_of(&a, &rf, w, h, sx, sy, seam, feather, grow));
+    Ok(PyBytes::new(py, &out).unbind())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sprite_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(walk_blend, m)?)?;
     Ok(())
 }

@@ -135,10 +135,22 @@ class Sprite:
     head: tuple[float, float, float] | None = None      # her hair dome: x0, x1, top row (canvas px)
 
 
-try:  # PNG decode + bounds + head in Rust (native/src/sprites.rs); Qt + numpy otherwise
-    from chibi_native import sprite_decode as _rs_decode
+try:  # PNG decode + bounds + head, and the walk blend, in Rust (native/src/sprites.rs)
+    from chibi_native import sprite_decode as _rs_decode, walk_blend as _rs_walk
 except ImportError:
-    _rs_decode = None
+    _rs_decode = _rs_walk = None
+
+
+def _read_png(path: Path) -> QImage:
+    """QImage(path), decoded by Rust outside the GIL when it's installed (same pixels and format)."""
+    if _rs_decode is not None:
+        try:
+            w, h, px, _, _, has_alpha = _rs_decode(str(path), False)
+        except OSError:
+            return QImage()
+        fmt = QImage.Format.Format_ARGB32 if has_alpha else QImage.Format.Format_RGB32
+        return QImage(px, w, h, w * 4, fmt).copy()
+    return QImage(str(path))
 
 
 def _alpha(img: QImage) -> np.ndarray:
@@ -332,7 +344,7 @@ class Pack:
     def _build_walk(self) -> None:
         """The walk frames with frame 01's head blended in above the scarf, and their anchors.
         Blended at the stored size (canvas rows scaled by kk)."""
-        src_imgs = [QImage(str(path)) for path, *_ in self._walk_src]
+        src_imgs = [_read_png(path) for path, *_ in self._walk_src]
         if not src_imgs or any(im.isNull() for im in src_imgs):
             log.warning("walk set %s: missing frames", self.walk_dir)
             self._walk_src = []
@@ -367,6 +379,15 @@ class Pack:
                 sx = int(round((h[0] + h[1]) / 2 - (rh[0] + rh[1]) / 2))
                 # frame 01's head exactly on the even bob, wherever this frame's body sits
                 sy = int(round((drops[0] - drops[i] + ups[i] - ups[0]) * kk))
+                if _rs_walk is not None:  # the same blend in Rust, outside the GIL (byte-identical)
+                    hh, ww = a.shape[:2]
+                    px = _rs_walk(a.astype(np.uint8).tobytes(), ref.astype(np.uint8).tobytes(), ww, hh, sx, sy,
+                                  float(ref_seam), float(HEAD_FEATHER * kk), SCARF_GROW)
+                    buf = np.frombuffer(px, np.uint8).reshape(hh, ww, 4).copy()
+                    img = QImage(buf.data, ww, hh, ww * 4, QImage.Format.Format_ARGB32).copy()
+                    built[f"{WALK_LOCK}{i}"] = self._make(img, canvas_h=canvas_h)
+                    anchors[f"{WALK_LOCK}{i}"] = (dx, self._walk_anchor - drops[i])
+                    continue
                 head = np.roll(np.roll(ref, sy, 0), sx, 1)
                 y = np.arange(a.shape[0], dtype=np.float32)[:, None]
                 # the whole of frame 01's head, its chin outline included, down to its own scarf...
