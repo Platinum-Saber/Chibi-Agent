@@ -78,6 +78,22 @@ def available_mb() -> float:
 
 
 def snapshot() -> dict[int, Proc]:
+    """Every process. Uses the Rust module (native/, chibi_native) when it's installed: 40 ms
+    instead of psutil's ~1.7 s for ~320 processes, and the same results for Saber's own
+    processes (2026-11-08). This runs on the agent's event loop, so the 1.7 s froze her."""
+    try:
+        import chibi_native
+    except ImportError:
+        return snapshot_psutil()
+    try:
+        return {r[0]: Proc(r[0], r[1], r[2], r[3], r[4], r[5] / MB, r[6] / MB, r[7], r[8])
+                for r in chibi_native.snapshot()}
+    except Exception:
+        log.exception("memrelief: native snapshot failed, using psutil")
+        return snapshot_psutil()
+
+
+def snapshot_psutil() -> dict[int, Proc]:
     try:
         me = psutil.Process().username()
     except psutil.Error:
