@@ -64,8 +64,12 @@ if (Test-Path (Join-Path $cargo "cargo.exe")) {
         & uvx maturin build --release -o target\wheels -i $agentPy
         if ($LASTEXITCODE -ne 0) { throw "building chibi_native failed" }
         $whl = Get-ChildItem target\wheels\chibi_native-*.whl | Sort-Object LastWriteTime | Select-Object -Last 1
-        & uv pip install --python $agentPy --reinstall $whl.FullName
-        if ($LASTEXITCODE -ne 0) { throw "installing chibi_native failed" }
+        foreach ($pkg in "agent", "voice", "overlay") {  # one abi3 wheel serves all three Pythons
+            $py = Join-Path $Dest "$pkg\.venv\Scripts\python.exe"
+            if (-not (Test-Path $py)) { continue }
+            & uv pip install --python $py --reinstall $whl.FullName
+            if ($LASTEXITCODE -ne 0) { throw "installing chibi_native into $pkg failed" }
+        }
     } finally { Pop-Location }
     # The 3D renderer's Rust extension (coat clearance), registered by the Godot import below
     Write-Host "== Rust Godot extension (chibi_godot)" -ForegroundColor Cyan
