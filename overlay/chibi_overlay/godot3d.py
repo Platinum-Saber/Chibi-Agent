@@ -41,6 +41,7 @@ START_TIMEOUT_MS = 30_000  # first import of the VRM can take a while
 QUIT_GRACE_MS = 500
 RENDER_SCALE = 2.0  # [overlay] render_scale: supersampling for a clearer face (overlay3d/README.md: budgets)
 MSAA = 2            # [overlay] msaa: 0, 2, 4 or 8
+HIDDEN_FPS = 5      # the renderer's frame rate while its window is hidden
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
@@ -262,6 +263,8 @@ class Bridge:
     def show(self, on: bool) -> None:
         if self.ready:
             user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE if on else SW_HIDE)
+            if not on:  # hidden (another form, the tray, a fullscreen app): barely tick
+                self.send({"t": "fps", "fps": HIDDEN_FPS})
 
     def send(self, msg: dict) -> None:
         if self.sock is not None and self.ready:
@@ -418,6 +421,8 @@ class GodotModel:
                 "gaze": [round(self.gaze[0], 1), round(self.gaze[1], 1)] if self.gaze else None,
                 "headset": str(getattr(getattr(self.widget, "stage", None), "headset", "")),  # "talk"/"music"/""
                 "yaw": round(float(getattr(getattr(self.widget, "stage", None), "yaw", 0.0)), 1),  # middle-drag turn
+                # the renderer's frame rate: 30 while she's calm (Stage.calm), else 60
+                "fps": 30 if getattr(getattr(self.widget, "stage", None), "calm", False) else 60,
                 "visible": True}
 
     def _sync_window(self) -> None:

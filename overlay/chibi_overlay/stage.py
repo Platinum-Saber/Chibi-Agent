@@ -62,6 +62,8 @@ FLAT_IMPACT_S = 1.6  # after a flat fall: lying on the floor this long ("hard_la
 HIGH_DROP = 0.5
 THROW_SPEED = 1_500.0
 WALL_HURT = 900.0
+CALM_MOODS = frozenset({Mood.IDLE, Mood.SLEEPING, Mood.MOMENT})  # see Stage.calm
+CALM_FRAME_S = 1 / 30
 ANSWER_POINT_S = 2.7  # an answer opens with "answer_point" (Mixamo "Pointing", 2.77 s), then "answer"
 REACT_LIP_S = 4.0  # after a React, her voice moves only her mouth: a reaction doesn't turn a stretch into talking
 
@@ -171,6 +173,17 @@ class Stage:
         if self.transform_t0 is not None and abs(time.monotonic() - self.transform_t0 - TRANSFORM_S / 2) < 0.08:
             return None
         return self.form
+
+    @property
+    def calm(self) -> bool:
+        """Nothing on screen moves faster than her idle breathing: idle, asleep or an idle moment,
+        not walking, falling, dragged, transforming, talking or thinking, no pose wheel or
+        particles. The windows draw at 30 fps then, and the 3D renderer too (2026-11-08: Godot
+        ~500 -> ~250 ms CPU/s); anything else is back to every vsync on the next frame."""
+        return (self.brain.mood in CALM_MOODS and not self.hidden
+                and self.press is None and not self.dragging and not self.physics.airborne
+                and self.transform_t0 is None and not self.particles and not self.wheel.open
+                and not self.core.visible and self.lip < 0.02 and not self.listening)
 
     def clip(self, form: str) -> Clip:
         rig = self.rigs[form]

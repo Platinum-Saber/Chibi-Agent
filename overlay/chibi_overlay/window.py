@@ -23,7 +23,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from . import win32
 from .hud import Painter
 from .puppet import Geom, Puppet, read_bbox
-from .stage import Stage
+from .stage import CALM_FRAME_S, Stage
 from .wheel import paint_wheel
 
 log = logging.getLogger(__name__)
@@ -115,7 +115,8 @@ class MonitorWindow(QOpenGLWidget):
     def _next_frame(self) -> None:
         if self.primary or self.calibrating or self._near_me() or self.drew_last:
             now = time.monotonic()
-            wait = self.min_frame_s - (now - self._t_frame)
+            cap = max(self.min_frame_s, CALM_FRAME_S if self.stage.calm else 0.0)
+            wait = cap - (now - self._t_frame)
             if wait > 0.002:
                 QTimer.singleShot(int(wait * 1000), self.update)  # battery: skip a vsync
             else:

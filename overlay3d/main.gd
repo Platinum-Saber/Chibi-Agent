@@ -231,6 +231,14 @@ func _link_stats(delta: float) -> void:
 		_stats = {"t": 0.0, "frames": 0, "ticks": 0, "none": 0, "multi": 0, "gap": 0, "last": _stats["last"]}
 
 
+## The overlay sets the frame rate: 30 while she's calm, 60 while anything moves, 5 hidden.
+## CPU follows it almost linearly (2026-11-08: ~500 ms/s at 60, ~250 at 30).
+func _set_fps(fps: int) -> void:
+	fps = clampi(fps, 1, 60)
+	if Engine.max_fps != fps:
+		Engine.max_fps = fps
+
+
 func _on_message(msg: Dictionary) -> void:
 	match msg.get("t", ""):
 		"frame":
@@ -242,6 +250,9 @@ func _on_message(msg: Dictionary) -> void:
 			if _stats["last"] > 0:
 				_stats["gap"] = maxi(_stats["gap"], _frame_at - _stats["last"])
 			_stats["last"] = _frame_at
+			_set_fps(int(msg.get("fps", 60)))
+		"fps":  # the overlay hid this window
+			_set_fps(int(msg.get("fps", 60)))
 		"quit":
 			get_tree().quit()
 
