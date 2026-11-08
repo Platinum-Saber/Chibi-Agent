@@ -51,23 +51,47 @@ class Toast:
         return f"{self.id}:{int(self.created)}"
 
 
+try:  # the listing through WinRT from Rust (native/src/toasts.rs); pywinrt is the fallback
+    from chibi_native import toast_access as _rs_access, toast_list as _rs_list
+except ImportError:
+    _rs_access = _rs_list = None
+
+
 class WinToasts:
-    """The WinRT listener, called on a worker thread (each call gets its own event loop there)."""
+    """The WinRT listener, called on a worker thread (each call gets its own event loop there).
+    `skip`: keys NotifyWatch has already settled; the Rust listing doesn't read their text."""
+
+    def __init__(self):
+        self.skip: set[str] = set()
+
+    def _status(self) -> str:
+        if _rs_access is not None:
+            return _ACCESS.get(_rs_access(), "unknown")
+        return _ACCESS.get(int(self._listener().get_access_status()), "unknown")
+
+    def _list(self) -> list[Toast]:
+        if _rs_list is None:
+            return self._list_py()
+        out = []
+        for nid, created, app, texts in _rs_list(self.skip):
+            if app is None:  # seen before: only its key matters
+                out.append(Toast(nid, "", "", "", created))
+            else:
+                out.append(Toast(nid, app, texts[0] if texts else "", " ".join(texts[1:]), created))
+        return out
 
     @staticmethod
     def _listener():
         from winrt.windows.ui.notifications.management import UserNotificationListener
         return UserNotificationListener.current
 
-    def _status(self) -> str:
-        return _ACCESS.get(int(self._listener().get_access_status()), "unknown")
 
     def _request(self) -> str:
         async def ask():
             return await self._listener().request_access_async()
         return _ACCESS.get(int(asyncio.run(ask())), "unknown")
 
-    def _list(self) -> list[Toast]:
+    def _list_py(self) -> list[Toast]:
         from winrt.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
 
         async def get():
@@ -104,6 +128,8 @@ class NotifyWatch:
         self.access = "unknown"  # allowed | denied | unspecified | unknown
         self.on_access: Callable[[], Awaitable[None]] | None = None  # Controller.push_state
         self.seen: set[str] = set()  # keys settled this run: stored, ignored or backlog
+        if hasattr(self.source, "skip"):
+            self.source.skip = self.seen  # shared: the listing skips the text of settled toasts
         self._cloud: list[str] | None = None
         self._task: asyncio.Task | None = None
         hub.on_connect(self._connected)

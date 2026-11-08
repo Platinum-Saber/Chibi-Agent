@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 
 mod agent;
 mod text;
+mod toasts;
 mod win;
 
 /// Mouth openness in [0, 1] per `block` samples of mono float audio: RMS per block (in f64,
@@ -213,6 +214,7 @@ fn chibi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     agent::register(m)?;
     text::register(m)?;
     win::register(m)?;
+    toasts::register(m)?;
     Ok(())
 }
 
