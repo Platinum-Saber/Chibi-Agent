@@ -59,6 +59,12 @@ tts.tune("f5", "", tts.speed, tts.nfe)
 stage("before load")
 import torch  # noqa: E402
 
+# Experiments: BENCH_CUDNN=0 turns cuDNN off, BENCH_CUDNN=bench turns on its autotuner.
+R["cudnn"] = os.environ.get("BENCH_CUDNN", "0")  # Tts.load turns it off; "1" undoes that below
+if R["cudnn"] != "0":
+    import chibi_voice.tts as _t
+    _t.F5_CUDNN = True
+torch.backends.cudnn.benchmark = R["cudnn"] == "bench"
 t0 = time.perf_counter()
 tts.load()
 R["load_s"] = round(time.perf_counter() - t0, 1)

@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 MODEL = "F5TTS_v1_Base"
 RENDER = "tail1"  # how lines are rendered (short-line room below); part of the clip cache key
+F5_CUDNN = False  # torch's cuDNN for F5 (see Tts.load)
 
 # F5 sizes a line by its bytes against the reference's (s/byte), with no slack, so short lines
 # ("Let's dance.", "Hello, Saber.") lost their last sound (Saber, 2026-10-26). Lines under
@@ -172,6 +173,11 @@ class Tts:
         patch_torchaudio()
         F5TTS = import_f5_api()
 
+        # cuDNN off for torch (only F5 uses torch here; Whisper's CTranslate2 has its own):
+        # Vocos' convolutions run on torch's own kernels, ~33% faster per sentence on the 4060
+        # Laptop (1.24-1.43 s -> 0.81-0.96 s) and ~125 MB less RAM (spikes/perf/bench_f5.py,
+        # 2026-11-08). cuDNN's autotuner (benchmark=True) didn't help.
+        torch.backends.cudnn.enabled = F5_CUDNN
         t0 = time.perf_counter()
         self.model = F5TTS(model=MODEL, device="cuda" if torch.cuda.is_available() else "cpu")
         # The first call also computes and caches the reference conditioning.
