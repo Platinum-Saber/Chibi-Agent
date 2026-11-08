@@ -8,7 +8,6 @@ use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
 mod agent;
-mod text;
 mod toasts;
 mod win;
 
@@ -212,7 +211,6 @@ fn chibi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(snapshot, m)?)?;
     m.add_class::<CosineIndex>()?;
     agent::register(m)?;
-    text::register(m)?;
     win::register(m)?;
     toasts::register(m)?;
     Ok(())

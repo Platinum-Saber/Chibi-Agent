@@ -2,7 +2,6 @@
 //! agent/chibi_agent/memrelief.py: RAM status, visible windows by pid, the foreground pid,
 //! working-set trims and sizes, WM_CLOSE, and which processes are hers or protected.
 
-use std::collections::{HashMap, HashSet};
 use std::mem::{size_of, zeroed};
 
 use pyo3::prelude::*;
@@ -92,92 +91,6 @@ pub fn close_windows(hwnds: Vec<isize>) {
     }
 }
 
-/// Every pid under `roots` (roots included), following parent links.
-fn descendants(kids: &HashMap<u32, Vec<u32>>, roots: impl IntoIterator<Item = u32>) -> HashSet<u32> {
-    let mut out: HashSet<u32> = HashSet::new();
-    let mut todo: Vec<u32> = Vec::new();
-    for r in roots {
-        if out.insert(r) {
-            todo.push(r);
-        }
-    }
-    while let Some(p) = todo.pop() {
-        if let Some(ks) = kids.get(&p) {
-            for &k in ks {
-                if out.insert(k) {
-                    todo.push(k);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// (pid, ppid, name, exe, cmd, mine)
-type Row = (u32, u32, String, String, String, bool);
-
-fn kids_of(rows: &[Row]) -> HashMap<u32, Vec<u32>> {
-    let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
-    for r in rows {
-        if r.1 != r.0 {
-            kids.entry(r.1).or_default().push(r.0);
-        }
-    }
-    kids
-}
-
-/// memrelief.own_stack: her processes (this agent, its children, the chibi_* pythons, Ollama,
-/// Godot, the python launchers above her).
-#[pyfunction]
-pub fn own_stack(rows: Vec<Row>, me: u32) -> HashSet<u32> {
-    let by: HashMap<u32, &Row> = rows.iter().map(|r| (r.0, r)).collect();
-    let mut roots: Vec<u32> = vec![me];
-    for r in &rows {
-        let (n, c) = (r.2.to_lowercase(), r.4.to_lowercase());
-        if c.contains("chibi_") || c.contains("chibi.py") || n.starts_with("ollama") || n.starts_with("godot") {
-            roots.push(r.0);
-        }
-    }
-    let mut pid = by.get(&me).map_or(0, |r| r.1);
-    while let Some(r) = by.get(&pid) {
-        if !r.2.to_lowercase().contains("python") {
-            break;
-        }
-        roots.push(pid);
-        pid = r.1;
-    }
-    descendants(&kids_of(&rows), roots)
-}
-
-fn is_claude(r: &Row) -> bool {
-    let e = r.3.to_lowercase();
-    r.2.to_lowercase() == "claude.exe" || e.contains("\\windowsapps\\claude_") || e.contains("anthropicclaude")
-}
-
-/// memrelief.protected: pid -> why it's never trimmed or offered.
-#[pyfunction]
-pub fn protected(rows: Vec<Row>, fg: u32, system: HashSet<String>) -> HashMap<u32, &'static str> {
-    let kids = kids_of(&rows);
-    let mut why: HashMap<u32, &'static str> = HashMap::new();
-    for pid in descendants(&kids, rows.iter().filter(|r| is_claude(r)).map(|r| r.0)) {
-        why.insert(pid, "Claude app");
-    }
-    let fg_name = rows.iter().find(|r| r.0 == fg).map(|r| r.2.to_lowercase());
-    if let Some(name) = fg_name {
-        for pid in descendants(&kids, rows.iter().filter(|r| r.2.to_lowercase() == name).map(|r| r.0)) {
-            why.entry(pid).or_insert("foreground");
-        }
-    }
-    for r in &rows {
-        if system.contains(&r.2.to_lowercase()) || r.0 <= 4 {
-            why.entry(r.0).or_insert("system");
-        } else if !r.5 {
-            why.entry(r.0).or_insert("not Saber's");
-        }
-    }
-    why
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(memory_status, m)?)?;
     m.add_function(wrap_pyfunction!(visible_windows, m)?)?;
@@ -185,7 +98,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trim, m)?)?;
     m.add_function(wrap_pyfunction!(working_set, m)?)?;
     m.add_function(wrap_pyfunction!(close_windows, m)?)?;
-    m.add_function(wrap_pyfunction!(own_stack, m)?)?;
-    m.add_function(wrap_pyfunction!(protected, m)?)?;
     Ok(())
 }

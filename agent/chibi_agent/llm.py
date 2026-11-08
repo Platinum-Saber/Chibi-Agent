@@ -165,7 +165,7 @@ class Ollama:
 _BOUNDARY = re.compile(r"(?<=[.?!])\s+|\n+")
 
 
-class _SentenceSplitterPy:
+class SentenceSplitter:
     """Feeds streamed text, emits whole sentences as soon as they end.
 
     A run-on longer than `max_chars` is cut at its last comma or space so TTS
@@ -197,9 +197,3 @@ class _SentenceSplitterPy:
     def flush(self) -> list[str]:
         s, self.buf = self.buf.strip(), ""
         return [s] if s else []
-
-
-try:  # the same splitter in Rust (native/src/text.rs); the Python one above is the fallback
-    from chibi_native import SentenceSplitter
-except ImportError:
-    SentenceSplitter = _SentenceSplitterPy

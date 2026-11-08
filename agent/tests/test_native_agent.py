@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from chibi_agent import briefing as b, mail_labels as ml, schedulers
+from chibi_agent import mail_labels as ml, schedulers
 
 native = pytest.importorskip("chibi_native")
 RNG = random.Random(11)
@@ -24,36 +24,6 @@ def test_mail_rules_match_python():
         m = ml.MailIn("k", "Name", RNG.choice(SENDERS), _text(RNG.randint(0, 6)), _text(RNG.randint(0, 12)))
         assert ml.rules_before(m.sender_addr) == ml._rules_before_py(m.sender_addr)
         assert ml.rules_fallback(m) == ml._rules_fallback_py(m)
-
-
-TZS = [None, dt.timezone(dt.timedelta(hours=5, minutes=30)), dt.timezone.utc, dt.timezone(dt.timedelta(hours=-7))]
-TITLES = ["EXAM: EN4554 Deep Learning for Vision", "Submission - CS2010 report", "Team sync", "Gym", "Viva EN 4554",
-          "deadline: thesis draft", "Quiz 3", "Presentation on Friday", "Due: lab sheet 2", "Lunch with Ann", ""]
-
-
-def _brief_case(seed):
-    r = random.Random(seed)
-    tz = r.choice(TZS)
-    now = dt.datetime(2026, 11, r.randint(1, 28), r.randint(0, 23), r.randint(0, 59), r.randint(0, 59), tzinfo=tz)
-
-    def t():
-        return now + dt.timedelta(minutes=r.randint(-3000, 6000), microseconds=r.randint(0, 999999))
-    events = [b.Event(f"e{i}", r.choice(TITLES), t(), r.random() < 0.2) for i in range(r.randint(0, 6))]
-    mails = [b.Mail(f"m{i}", r.choice(["Alice", "bob@uni.ac.lk", "Carol <c@x.org>", " "]), r.choice(TITLES + ["Re: hall"]),
-                    r.choice(["urgent", "reply", "bill", "info", "promo"]), t()) for i in range(r.randint(0, 6))]
-    reminders = [b.Reminder(f"r{i}", r.choice(["call mum", "stretch", "water"]), t()) for i in range(r.randint(0, 3))]
-    notices = [b.Notice(f"n{i}", r.choice(["WhatsApp", "Teams", "Discord"]), r.choice(["Ann", "Ben", "", "EN4554 group"]),
-                        r.choice(["urgent", "reply", "info"]), t()) for i in range(r.randint(0, 6))]
-    return now, events, mails, reminders, notices, r.randint(0, 9)
-
-
-def test_briefing_matches_python():
-    for seed in range(2000):
-        now, events, mails, reminders, notices, s = _brief_case(seed)
-        rs = b.compose(now, events, mails, reminders, s, notices)
-        py = b._compose_py(now, events, mails, reminders, s, notices)
-        assert rs == py, seed
-        assert b.urgent_sentences(mails) == b._urgent_py(mails), seed
 
 
 PHRASES = ["in 20 minutes", "in an hour", "in 2 hours", "in 1 min", "in 30 secs", "in 3 days", "in a minute", "in 90 minutes",

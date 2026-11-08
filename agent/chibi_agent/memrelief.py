@@ -186,7 +186,9 @@ def _descendants(procs: dict[int, Proc], roots: set[int]) -> set[int]:
     return out
 
 
-def _own_stack_py(procs: dict[int, Proc], me: int | None = None) -> set[int]:
+def own_stack(procs: dict[int, Proc], me: int | None = None) -> set[int]:
+    """Her own processes (this agent, its children, the chibi_* pythons, Ollama, Godot):
+    stage 1 handles them; stages 2 and 3 never touch them."""
     """Her own processes (this agent, its children, the chibi_* pythons, Ollama, Godot):
     stage 1 handles them; stages 2 and 3 never touch them."""
     me = os.getpid() if me is None else me
@@ -207,7 +209,8 @@ def is_claude(p: Proc) -> bool:
     return p.name.lower() == "claude.exe" or "\\windowsapps\\claude_" in e or "anthropicclaude" in e
 
 
-def _protected_py(procs: dict[int, Proc], fg: int) -> dict[int, str]:
+def protected(procs: dict[int, Proc], fg: int) -> dict[int, str]:
+    """pid -> why it is never trimmed or offered."""
     """pid -> why it is never trimmed or offered."""
     why: dict[int, str] = {}
     for pid in _descendants(procs, {p.pid for p in procs.values() if is_claude(p)}):
@@ -238,10 +241,6 @@ try:
     _rs.memory_status  # an older wheel without these: Python
 except (ImportError, AttributeError):
     _rs = None
-
-
-def _rows(procs: dict[int, Proc]) -> list[tuple]:
-    return [(p.pid, p.ppid, p.name, p.exe, p.cmd, p.mine) for p in procs.values()]
 
 
 def ram_percent() -> float:
@@ -283,18 +282,6 @@ def ws_mb(pid: int) -> float | None:
         return _ws_mb_py(pid)
     b = _rs.working_set(pid)
     return None if b is None else b / MB
-
-
-def own_stack(procs: dict[int, Proc], me: int | None = None) -> set[int]:
-    """Her own processes (this agent, its children, the chibi_* pythons, Ollama, Godot):
-    stage 1 handles them; stages 2 and 3 never touch them."""
-    me = os.getpid() if me is None else me
-    return set(_rs.own_stack(_rows(procs), me)) if _rs else _own_stack_py(procs, me)
-
-
-def protected(procs: dict[int, Proc], fg: int) -> dict[int, str]:
-    """pid -> why it is never trimmed or offered."""
-    return dict(_rs.protected(_rows(procs), fg, set(SYSTEM))) if _rs else _protected_py(procs, fg)
 
 
 class MemoryRelief:
