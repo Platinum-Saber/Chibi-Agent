@@ -15,7 +15,7 @@ graph LR
   end
   subgraph dGPU["RTX 4060"]
     voice["voice<br/>faster-whisper STT, F5-TTS,<br/>audio I/O, FX, lip-sync RMS"]
-    ollama["Ollama<br/>qwen3.5:4b (text + vision)"]
+    ollama["Ollama<br/>qwen3.5-text:4b, qwen3.5:4b for images"]
   end
   agent <-- "WS /overlay" --> overlay
   agent <-- "WS /voice" --> voice
@@ -143,6 +143,8 @@ sequenceDiagram
 - `llm.py`: Ollama client (`/api/chat`, `stream`, `tools`, `images`).
   - `num_ctx`: 8192, or 16384 when an image is attached. 4096 silently broke vision *(GS)*.
   - Errors surface with Ollama's own message.
+  - Two models (2026-11-08): `[ollama] model` = `qwen3.5-text:4b` (qwen3.5:4b without its vision projector; setup creates it) answers everyday turns: 5.4 s cold load, 3.1 GB VRAM. A turn carrying an image switches to `vision_model` = `qwen3.5:4b` (~7 s, 4.0 GB), unloading the text model first, and stays on it for its keep-alive so follow-ups don't reload. A missing text model: the vision model answers everything.
+  - The orchestrator warms the chat model on push-to-talk down (outside gaming mode), so a cold load runs while Saber speaks: 11.35 → 5.86 s to her first word after an unload.
 - `tools/`: the registry. Each tool has:
 
   ```python

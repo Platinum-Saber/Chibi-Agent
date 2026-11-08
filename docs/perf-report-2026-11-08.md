@@ -24,6 +24,18 @@
 - **Measured and left alone:** the Windows notification listing (2.2 s, but 0.14 s of CPU: the rest is Windows' service), the pynput hotkey (no measurable CPU), the voice→overlay lip relay (0.8 ms per second of speech), lip-sync levels (0.45 ms a sentence).
 - Saber checked by eye: idle, walking, talking and bubbles fine; carrying her was jittery with timer-paced frames and is vsync-paced again.
 
+## Chat model
+| | `qwen3.5:4b` (text + vision) | `qwen3.5-text:4b` (no projector) |
+|---|---|---|
+| Cold load | 6.6–7.9 s | 5.4–5.5 s |
+| VRAM | 3,966 MB | 3,096 MB |
+| Runner's reserved RAM | 6.2 GB | 5.2 GB |
+
+- The runner's "private" RAM is mostly Windows' backing for its GPU memory: about 1.1 GB is resident. The 4.4 GB of 64 MB blocks follow the VRAM it holds.
+- The vision projector loads on every load (+870 MB VRAM, plus a 1472×1472 dummy-image warm-up), but only screen reading uses it. Everyday turns now use the text-only model; an image switches to the vision model, unloading the text one (`llm.py`).
+- The model now loads on push-to-talk down. Live: first word after an unload 11.35 s → **5.86 s**; warm turns 1.8–2.5 s. Tool choice: `test_cases_live.py` passes on the text model.
+- `spikes/perf/bench_chat_load.ps1`: cold load, eval and the runner's RAM/VRAM.
+
 ## Voice process (F5 + Whisper)
 | Change | Effect | Commit |
 |---|---|---|
