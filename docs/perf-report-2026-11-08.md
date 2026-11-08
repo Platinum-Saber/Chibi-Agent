@@ -1,0 +1,42 @@
+# Performance report: voice memory, F5, and a Rust experiment (2026-11-08)
+
+**Question:** Discord is rewriting its Electron desktop app in Rust (an early Windows build uses about 290 MB of RAM against up to 4 GB). Would Rust or Go make Raphael faster or lighter?
+
+**Machine:** as in `perf-report-2026-10-27.md` (RTX 4060 Laptop 8 GB, Ryzen 7 7840HS, 16 GB RAM, Windows 11). Branch `perf/f5-rust`, one commit per step.
+
+## Summary
+- **Where her memory goes:** model weights and the CUDA runtime, not Python. Discord's Rust saving comes from dropping Chromium; Raphael has no Chromium to drop. Her Python code itself (the agent) uses about 50 MB.
+- **The biggest wins came from configuration, not a new language:** the voice process went from about 6.2 GB to about 3.9 GB private, starts 16 s sooner and speaks each sentence about 33 % faster.
+- **Rust helps where Python does heavy CPU work in a loop:** the process snapshot in memory relief went from 1.7 s of CPU to 25–35 ms (×50). It doesn't save memory (psutil costs about 5 MB).
+
+## Voice process (F5 + Whisper)
+| Change | Effect | Commit |
+|---|---|---|
+| `OPENBLAS_NUM_THREADS=1` (voice and overlay) | numpy's OpenBLAS committed a 32 MB buffer per logical CPU (16): −1.1 GB voice (scipy's copy too), −0.56 GB overlay | `582bbf9` |
+| F5 imported without its training and transcription stacks (`env.import_f5_api`) | F5 load 37.8 → 22.2 s (transformers alone was 15.6 s and 195 MB); −125 MB; renders bit-identical | `b81fda8` |
+| F5 without torch's cuDNN (`tts.F5_CUDNN`) | 1.24–1.43 → 0.81–0.96 s per sentence, −125 MB; renders differ slightly (max 0.03) | `639f477` |
+| Build F5 on the GPU | dropped: −365 MB right after loading, nothing once she has spoken (later sentences reuse the freed RAM) | — |
+
+Live (deployed): voice connected → F5 ready 48 s → 32 s; voice process 6,237 MB (before the OpenBLAS fix) → 3,863 MB after four replies.
+
+What's left in the voice process (~3.4 GB in the bench): torch + CUDA ≈ 1.4 GB before F5 loads, F5 ≈ 1.4 GB, CUDA kernels loaded by its first sentence ≈ 1 GB (falling back after). The CUDA runtime is the same from any language.
+
+## Rust experiment (`native/`, PyO3 + maturin, Python package `chibi_native`)
+| Hot path | Python | Rust | Results | Wired in |
+|---|---|---|---|---|
+| Lip-sync levels (`lipsync.levels`), 4 s of audio | 0.61 ms | 0.16 ms | identical | no: 0.45 ms a sentence isn't worth a native dependency in the voice |
+| Process snapshot (`memrelief.snapshot`), ~320 processes | 1.7–1.9 s CPU | 25–35 ms | identical for Saber's processes¹ | yes, with psutil as fallback |
+
+¹ Processes of other users and SYSTEM lack exe path/memory (memory relief skips them anyway), and three Claude-app processes lack a command line (memory relief recognises the Claude app by name and exe path).
+
+The snapshot runs on the agent's event loop, up to three times per relief pass, so psutil froze her agent for about 1.9 s each time (relief ran at 16:41 today with RAM at 92 %).
+
+`packaging/deploy.ps1` builds the wheel (needs `~/.cargo/bin`) and installs it into the agent venv after setup; without cargo the agent keeps psutil. The release installer doesn't include it.
+
+## Tools
+- `spikes/perf/bench_f5.py <label> <config.toml> <out_dir>` (deployed voice venv): F5 load memory, VRAM peak, real-time factor and seeded renders through `Tts`. `BENCH_CUDNN=1|bench` re-enables cuDNN / its autotuner. Renders go to `ChibiAgent\voice\bench` (never git).
+- `agent/tests/test_native_snapshot.py`: the Rust snapshot against psutil on this PC, and the fallback.
+
+## Next, if wanted
+- The chat model (`llama-server`, 6.6 GB private) is now the largest user; the 11 s first reply after it unloads is its cold load.
+- A larger Rust piece (the agent or the overlay) would save CPU and some tens of MB, not gigabytes: the models stay the same size.
