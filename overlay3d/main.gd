@@ -61,6 +61,7 @@ var _stats := {"t": 0.0, "frames": 0, "ticks": 0, "none": 0, "multi": 0, "gap": 
 var _yaw := 0.0
 var _elapsed := 0.0
 var _frames := 0
+var _cost := {"props": 0, "hull": 0, "process": 0.0, "physics": 0.0}  # --seconds: per-frame costs (usec)
 
 
 ## Measuring switches (spikes/perf/bench_godot_cpu.ps1): --no-springs stops the VRM spring
@@ -102,6 +103,7 @@ func _ready() -> void:
 	add_child(model)
 	add_child(body)
 	_bench_switches()
+	body.profile = args.has("seconds")
 	_measure()
 	props = Props.new()  # after measuring: props don't count toward her size
 	props.name = "Props"
@@ -160,11 +162,17 @@ func _process(delta: float) -> void:
 		_preview()
 		_headset = "talk" if args.has("listen") and _elapsed < float(args["listen"]) \
 				else "music" if body.clip_name() == "DanceVibe" else ""
+	var t0 := Time.get_ticks_usec()
 	props.update(delta, body.clip_name(), _headset)
+	var t1 := Time.get_ticks_usec()
 	_update_hull()
 	if args.has("seconds"):
 		_elapsed += delta
 		_frames += 1
+		_cost["props"] += t1 - t0
+		_cost["hull"] += Time.get_ticks_usec() - t1
+		_cost["process"] += Performance.get_monitor(Performance.TIME_PROCESS) * 1e6
+		_cost["physics"] += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1e6
 		if _elapsed >= float(args["seconds"]):
 			_finish()
 
@@ -346,6 +354,10 @@ func _finish() -> void:
 	if args.has("pose-report"):
 		_pose_report()
 	print("RAPHAEL3D fps_avg=%.1f frames=%d seconds=%.1f clip=%s" % [_frames / _elapsed, _frames, _elapsed, body.clip_name()])
+	var n := maxf(_frames, 1)
+	print("RAPHAEL3D cost ms/frame: process %.2f physics %.2f (pose %.2f, of it coat %.2f; face %.2f; props %.2f hull %.2f)" % [
+		_cost["process"] / n / 1000.0, _cost["physics"] / n / 1000.0, body.cost["pose"] / n / 1000.0,
+		body.cost["coat"] / n / 1000.0, body.cost["face"] / n / 1000.0, _cost["props"] / n / 1000.0, _cost["hull"] / n / 1000.0])
 	if args.has("screenshot"):
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args["screenshot"])
