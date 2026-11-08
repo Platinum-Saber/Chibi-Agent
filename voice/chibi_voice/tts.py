@@ -168,9 +168,9 @@ class Tts:
             return
         import torch
 
-        from .env import patch_torchaudio
+        from .env import import_f5_api, patch_torchaudio
         patch_torchaudio()
-        from f5_tts.api import F5TTS
+        F5TTS = import_f5_api()
 
         t0 = time.perf_counter()
         self.model = F5TTS(model=MODEL, device="cuda" if torch.cuda.is_available() else "cpu")
