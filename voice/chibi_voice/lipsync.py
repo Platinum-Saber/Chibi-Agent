@@ -13,8 +13,21 @@ def block_size(sr: int, fps: int = FPS) -> int:
     return max(1, round(sr / fps))
 
 
+try:  # the same levels in Rust (native/src/lib.rs levels): ~3x faster, identical values
+    from chibi_native import levels as _rs_levels
+except ImportError:
+    _rs_levels = None
+
+
 def levels(audio: np.ndarray, sr: int, fps: int = FPS) -> np.ndarray:
     """One value in [0, 1] per 1/fps s block of `audio` (mono float)."""
+    if _rs_levels is not None:
+        a = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
+        return np.asarray(_rs_levels(a, block_size(sr, fps), FLOOR), dtype=np.float32)
+    return _levels_py(audio, sr, fps)
+
+
+def _levels_py(audio: np.ndarray, sr: int, fps: int = FPS) -> np.ndarray:
     a = np.asarray(audio, dtype=np.float32).reshape(-1)
     if a.size == 0:
         return np.zeros(0, dtype=np.float32)
