@@ -96,6 +96,11 @@ class Orchestrator:
         if self.turn and not self.turn.done() and not self._confirming:
             self.turn.cancel()  # barge-in (but a pending confirm waits for the spoken answer)
         asyncio.create_task(self._ptt(True))
+        warm = getattr(self.llm, "warm", None)
+        if warm is not None and not (self.vram is not None and self.vram.gaming):
+            # load the chat model while Saber speaks: a cold load is ~5.4 s, and it otherwise
+            # started only when the transcript came (11 s to her first word, 2026-11-08)
+            asyncio.create_task(warm())
         if self.vram is not None:
             asyncio.create_task(self.vram.on_ptt())  # gaming mode: reload while Kryo speaks
         if self.memrelief is not None:
