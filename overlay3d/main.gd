@@ -63,6 +63,23 @@ var _elapsed := 0.0
 var _frames := 0
 
 
+## Measuring switches (spikes/perf/bench_godot_cpu.ps1): --no-springs stops the VRM spring
+## bones (hair, scarf), --max-fps=N caps the frame rate.
+func _bench_switches() -> void:
+	if args.has("max-fps"):
+		Engine.max_fps = int(args["max-fps"])
+	if args.has("no-springs"):
+		var stack: Array[Node] = [model]
+		while stack:
+			var n: Node = stack.pop_back()
+			if n is VRMSecondary:
+				n.set_process(false)
+				n.set_physics_process(false)
+				if n.internal_modifier_node:
+					n.internal_modifier_node.active = false
+			stack.append_array(n.get_children(true))
+
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
@@ -84,6 +101,7 @@ func _ready() -> void:
 	body.attach(model, args.get("source", "") == "keyed", args.get("coat-clearance", "on") != "off")
 	add_child(model)
 	add_child(body)
+	_bench_switches()
 	_measure()
 	props = Props.new()  # after measuring: props don't count toward her size
 	props.name = "Props"
