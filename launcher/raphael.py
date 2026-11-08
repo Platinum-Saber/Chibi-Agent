@@ -55,7 +55,26 @@ def run_setup(root: Path) -> bool:
     return code == 0
 
 
+def agent_kind(root: Path) -> str:
+    """[processes] agent: "python" (default) or "rust" (the agent-rs experiment, bin/raphael-agent.exe),
+    from config.toml with %APPDATA%\\ChibiAgent\\config.toml over it."""
+    import tomllib
+    kind = "python"
+    for f in (root / "config.toml",
+              Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "ChibiAgent" / "config.toml"):
+        try:
+            kind = tomllib.loads(f.read_text(encoding="utf-8")).get("processes", {}).get("agent", kind)
+        except (OSError, ValueError):
+            pass
+    return kind
+
+
 def start_agent(root: Path) -> None:
+    rust = root / "bin" / "raphael-agent.exe"
+    if agent_kind(root) == "rust" and rust.exists():
+        subprocess.Popen([str(rust), "--root", str(root)], cwd=root, creationflags=DETACHED,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     pyw = root / "agent" / ".venv" / "Scripts" / "pythonw.exe"
     subprocess.Popen([str(pyw), "-m", "chibi_agent"], cwd=root / "agent", creationflags=DETACHED,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

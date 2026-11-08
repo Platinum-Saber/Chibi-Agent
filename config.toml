@@ -4,6 +4,7 @@
 [processes]
 overlay = true
 voice = true
+agent = "python"   # "rust": the agent-rs experiment (bin\raphael-agent.exe; core tools only), if deployed
 
 [ollama]
 url = "http://127.0.0.1:11434"
