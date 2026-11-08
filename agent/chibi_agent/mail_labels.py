@@ -49,8 +49,25 @@ class MailIn:
     snippet: str
 
 
+try:  # the same rules in Rust (native/src/agent.rs); these Python ones are the fallback
+    from chibi_native import rules_before as _rs_before, rules_fallback as _rs_fallback
+except ImportError:
+    _rs_before = _rs_fallback = None
+
+
 def rules_before(sender_addr: str) -> str | None:
     """Settles obvious senders without the model (it called a Medium newsletter "info")."""
+    return _rs_before(sender_addr) if _rs_before else _rules_before_py(sender_addr)
+
+
+def rules_fallback(mail: MailIn) -> tuple[str, str]:
+    """Labels a mail when the model can't: a rule hit, else the first matching word."""
+    if _rs_fallback:
+        return tuple(_rs_fallback(mail.sender_addr, mail.subject, mail.snippet))
+    return _rules_fallback_py(mail)
+
+
+def _rules_before_py(sender_addr: str) -> str | None:
     addr = sender_addr.strip()
     if _PROMO_SENDER.search(addr):
         return "promo"
@@ -59,9 +76,8 @@ def rules_before(sender_addr: str) -> str | None:
     return None
 
 
-def rules_fallback(mail: MailIn) -> tuple[str, str]:
-    """Labels a mail when the model can't: a rule hit, else the first matching word."""
-    if (label := rules_before(mail.sender_addr)) is not None:
+def _rules_fallback_py(mail: MailIn) -> tuple[str, str]:
+    if (label := _rules_before_py(mail.sender_addr)) is not None:
         return label, "sender rule"
     text = f"{mail.subject} {mail.snippet}"
     if _REPLY.search(text):

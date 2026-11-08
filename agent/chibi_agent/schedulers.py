@@ -13,8 +13,6 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 
-import dateparser
-
 from .memory.store import Reminder, Store
 
 log = logging.getLogger(__name__)
@@ -22,12 +20,30 @@ LATE_LIMIT_S = 12 * 3600
 _NEXT = re.compile(r"\bnext\s+", re.I)
 
 
+try:  # her phrases in Rust (native/src/agent.rs when_parse); dateparser only for the rest
+    from chibi_native import when_parse as _rs_when
+except ImportError:
+    _rs_when = None
+
+
+def _dateparse(text: str, now: dt.datetime) -> dt.datetime | None:
+    """dateparser.parse as parse_when uses it. Rust answers the phrases it knows exactly as
+    dateparser does (test_native_when.py); dateparser, which took 679 ms to import and 38 ms a
+    phrase (2026-11-08), is imported only for the others."""
+    if _rs_when is not None:
+        known, t = _rs_when(text, (now.year, now.month, now.day, now.hour, now.minute, now.second, now.microsecond))
+        if known:
+            return dt.datetime(*t) if t else None
+    import dateparser
+    settings = {"PREFER_DATES_FROM": "future", "RELATIVE_BASE": now, "RETURN_AS_TIMEZONE_AWARE": False}
+    return dateparser.parse(text, settings=settings)
+
+
 def parse_when(text: str, now: dt.datetime | None = None) -> dt.datetime | None:
     """'in 20 minutes', 'at 6 pm', 'tomorrow 9am', '18:00', 'next monday 10am' -> a future time."""
     now = now or dt.datetime.now()
-    settings = {"PREFER_DATES_FROM": "future", "RELATIVE_BASE": now, "RETURN_AS_TIMEZONE_AWARE": False}
     for candidate in (text, _NEXT.sub("", text)):
-        when = dateparser.parse(candidate, settings=settings)
+        when = _dateparse(candidate, now)
         if when is not None:
             if when <= now and when.date() == now.date() and re.search(r"\d", candidate):
                 when += dt.timedelta(days=1)  # "at 6 am" said at 7 am means tomorrow

@@ -201,8 +201,8 @@ def _reminder(r: Reminder, now: dt.datetime) -> Item | None:
                 f"a reminder at {clock(r.due)}: {r.text}")
 
 
-def compose(now: dt.datetime, events: list[Event] = (), mails: list[Mail] = (),
-            reminders: list[Reminder] = (), seed: int = 0, notices: list[Notice] = ()) -> Briefing:
+def _compose_py(now: dt.datetime, events: list[Event] = (), mails: list[Mail] = (),
+                reminders: list[Reminder] = (), seed: int = 0, notices: list[Notice] = ()) -> Briefing:
     items: list[Item] = []
     for e in events:  # an exam or due date is a deadline (72 h window), never also an event
         item = _deadline(e, now) if _DEADLINE.search(e.title) else _event(e, now)
@@ -235,8 +235,7 @@ def compose(now: dt.datetime, events: list[Event] = (), mails: list[Mail] = (),
     return Briefing(items, sentences + [CLOSER], mail_keys, notice_keys)
 
 
-def urgent_sentences(mails: list[Mail]) -> list[str]:
-    """Unasked, so short: the alarm word, then the pressing mails."""
+def _urgent_py(mails: list[Mail]) -> list[str]:
     sentences, words = ["Warning."], 1
     for m in mails[:SPOKEN_FACTS]:
         item = _mail(m)
@@ -248,3 +247,42 @@ def urgent_sentences(mails: list[Mail]) -> list[str]:
         sentences.append(fact)
         words += _words(fact)
     return sentences if len(sentences) > 1 else []
+
+
+# --- Rust (native/src/agent.rs: compose, urgent_sentences), else the Python above ----------
+try:
+    from chibi_native import compose as _rs_compose, urgent_sentences as _rs_urgent
+except ImportError:
+    _rs_compose = _rs_urgent = None
+
+_EPOCH = dt.datetime(1970, 1, 1)
+
+
+def _t(d: dt.datetime) -> tuple[int, int]:
+    """(wall clock in naive microseconds since 1970, UTC offset in seconds)."""
+    off = d.utcoffset()
+    return (d.replace(tzinfo=None) - _EPOCH) // dt.timedelta(microseconds=1), int(off.total_seconds()) if off else 0
+
+
+def compose(now: dt.datetime, events: list[Event] = (), mails: list[Mail] = (),
+            reminders: list[Reminder] = (), seed: int = 0, notices: list[Notice] = ()) -> Briefing:
+    if _rs_compose is None:
+        return _compose_py(now, events, mails, reminders, seed, notices)
+    events, mails, reminders, notices = list(events), list(mails), list(reminders), list(notices)
+    raw, sentences, mail_keys, notice_keys = _rs_compose(
+        _t(now), [(e.key, e.title, *_t(e.start), e.all_day) for e in events],
+        [(m.key, m.sender, m.subject, m.label, *_t(m.at)) for m in mails],
+        [(r.key, r.text, *_t(r.due)) for r in reminders],
+        [(n.key, n.app, n.title, n.label, *_t(n.at)) for n in notices],
+        random.Random(seed).choice(OPENERS))
+    src = {"e": lambda i: events[i].start, "m": lambda i: mails[i].at,
+           "n": lambda i: notices[i].at, "r": lambda i: reminders[i].due}
+    items = [Item(key, kind, title, Urgency(u), src[s](i), speech) for key, kind, title, u, s, i, speech in raw]
+    return Briefing(items, sentences, mail_keys, notice_keys)
+
+
+def urgent_sentences(mails: list[Mail]) -> list[str]:
+    """Unasked, so short: the alarm word, then the pressing mails."""
+    if _rs_urgent is None:
+        return _urgent_py(mails)
+    return _rs_urgent([(m.key, m.sender, m.subject, m.label) for m in mails])

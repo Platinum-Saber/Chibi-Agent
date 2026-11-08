@@ -7,6 +7,8 @@
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
+mod agent;
+
 /// Mouth openness in [0, 1] per `block` samples of mono float audio: RMS per block (in f64,
 /// zero-padded at the end), divided by the loudest block but never by less than `floor`.
 /// Mirrors chibi_voice.lipsync.levels; `block` comes from its block_size().
@@ -206,6 +208,7 @@ fn chibi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(levels, m)?)?;
     m.add_function(wrap_pyfunction!(snapshot, m)?)?;
     m.add_class::<CosineIndex>()?;
+    agent::register(m)?;
     Ok(())
 }
 

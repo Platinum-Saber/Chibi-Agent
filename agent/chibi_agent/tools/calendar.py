@@ -8,10 +8,10 @@ import datetime as dt
 import re
 from urllib.parse import quote
 
-import dateparser
 import httpx
 
 from ..google_auth import short
+from ..schedulers import _dateparse
 from . import Result, _google, tool
 
 API = "https://www.googleapis.com/calendar/v3"
@@ -47,8 +47,7 @@ def day_range(when: str | None, now: dt.datetime) -> tuple[dt.datetime, dt.datet
     if m:
         n = int(m.group(1)) if m.group(1).isdigit() else _WORDS[m.group(1)]
         return day0, day0 + n * day, f"in the next {n} days"
-    d = dateparser.parse(w, settings={"PREFER_DATES_FROM": "future", "RELATIVE_BASE": now,
-                                      "RETURN_AS_TIMEZONE_AWARE": False})
+    d = _dateparse(w, now)  # Rust for her phrases, dateparser (imported then) for the rest
     if d is None:
         return None
     start = d.replace(hour=0, minute=0, second=0, microsecond=0)
