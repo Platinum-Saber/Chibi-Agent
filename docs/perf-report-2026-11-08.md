@@ -93,3 +93,10 @@ Saber asked to move as much Python as possible to Rust and measure it, even for 
 **Found on the way:** `sprites._alpha` returned a numpy view into a temporary QImage's freed buffer: an access violation in `_make` for a PNG Qt didn't load as ARGB32. Fixed with a copy.
 
 **What decides it:** Rust wins where Python does real work per call: parsing, scanning images, Windows APIs through psutil or pywinrt, loops over pixels. It loses where the Python already calls C (`re`, pydantic-core, numpy) and the call is small, because crossing into Rust and converting the data costs more than the work. Every fallback passes the full suites with `chibi_native` hidden (agent 229, overlay 237, voice 39).
+
+**Live, deployed (2026-11-08 21:41, 60 s idle sample after startup settled):**
+- Agent: 1.6 ms of CPU a second (was 2.9: the notification poll every 60 s is the visible part), 43 MB private (was 47–51: dateparser no longer loaded). Its process takes 0.8 s from start to its first log line.
+- Overlay 62, Godot 229, voice 27 ms/s: within the run-to-run noise of the earlier 71 / 256 / 23. Phase A didn't touch their idle paths.
+- No errors in the agent, overlay or voice logs; the Rust module loads in all three venvs.
+
+The gains are per event, not at idle: a reminder phrase, startup (−0.4 s of agent import), each notification poll, the first use of a pose (now preloaded) and the walk build. None of them shows in an idle CPU sample.
