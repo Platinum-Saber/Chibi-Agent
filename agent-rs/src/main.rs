@@ -1,3 +1,6 @@
+// No console window: it runs from a Start menu shortcut like Raphael.exe (logs go to agent.log).
+#![windows_subsystem = "windows"]
+
 //! raphael-agent: Raphael's agent process in Rust (experiment, branch rust/everything). It speaks
 //! the Python agent's protocol, so the Python overlay and voice run against it unchanged.
 //!     raphael-agent.exe [--root <app folder>]   (default: the folder above this exe's folder)
@@ -102,7 +105,6 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
             },
-            _ = tokio::signal::ctrl_c() => break,
         }
     }
     info!("main", "quitting");
