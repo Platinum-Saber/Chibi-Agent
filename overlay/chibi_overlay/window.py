@@ -206,6 +206,10 @@ class MonitorWindow(QOpenGLWidget):
         form = st.draw_form()
         if form and self._near_me() and not hasattr(self.puppets[form].model, "hit"):
             return False  # a 2D body: drawn in this window
+        if st.press is not None or st.dragging or st.rotating or st.physics.airborne:
+            # carried, turned, thrown or falling: frames paced by vsync (the timer's 16 ms beat
+            # against the 16.7 ms refresh made carrying her jittery, Saber 2026-11-08)
+            return False
         if st.transform_progress() is not None or st.wheel.open or st.particles or st.core.visible:
             return False
         if st.ov.bubble and time.monotonic() < st.ov.bubble_until:
