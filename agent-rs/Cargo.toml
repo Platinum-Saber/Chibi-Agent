@@ -1,0 +1,43 @@
+[package]
+name = "raphael-agent"
+version = "0.1.0"
+edition = "2021"
+description = "Experiment (branch rust/everything): Raphael's agent process in Rust, speaking the same protocol as agent/chibi_agent"
+publish = false
+
+[[bin]]
+name = "raphael-agent"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "alloc"] }
+fancy-regex = "0.14"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled", "load_extension"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.24"
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1

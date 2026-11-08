@@ -1,0 +1,114 @@
+//! raphael-agent: Raphael's agent process in Rust (experiment, branch rust/everything). It speaks
+//! the Python agent's protocol, so the Python overlay and voice run against it unchanged.
+//!     raphael-agent.exe [--root <app folder>]   (default: the folder above this exe's folder)
+//! In the prototype: hub, supervisor, push-to-talk, the turn loop with memory recall, seven core
+//! tools behind the confirmation gate, reminders, tray quit/restart/mute. Not in it: the Google
+//! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
+
+mod hub;
+mod hotkey;
+mod llm;
+mod memory;
+mod orch;
+mod screen;
+mod supervisor;
+mod tools;
+mod util;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::sync::mpsc::unbounded_channel;
+
+use crate::hub::{Hub, Inbound};
+
+fn root_dir() -> PathBuf {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--root" {
+            if let Some(r) = args.next() {
+                return PathBuf::from(r);
+            }
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or_default()
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    util::log_init();
+    unsafe {
+        // physical pixels for look_at_screen, as mss gets them
+        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let started = std::time::Instant::now();
+    let root = root_dir();
+    let cfg = util::load_config(&root);
+    info!("main", "Rust agent starting (root {})", root.display());
+    supervisor::kill_on_exit_job();
+
+    let (inbox_tx, mut inbox) = unbounded_channel::<Inbound>();
+    let hub = Hub::start(inbox_tx).await?;
+    let sup = supervisor::Supervisor::start(&cfg, &root).await;
+    let llm = Arc::new(llm::Ollama::new(&cfg));
+    {
+        let llm = llm.clone();
+        tokio::spawn(async move {
+            llm.warm().await;
+            let wanted = llm.models();
+            for _ in 0..30 {
+                match llm.missing(&wanted).await {
+                    Ok(miss) => {
+                        let text = wanted[0].clone();
+                        if miss.contains(&text) && wanted.len() > 1 && !miss.contains(&wanted[1]) {
+                            warn!("main", "{text} is missing (setup creates it): the vision model answers everything");
+                            llm.use_vision_for_text();
+                            llm.warm().await;
+                        } else if !miss.is_empty() {
+                            error!("main", "Ollama can't see {}", miss.join(", "));
+                        }
+                        return;
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        });
+    }
+    let mem = match memory::Memory::open(&root) {
+        Ok(m) => Some(Arc::new(m)),
+        Err(e) => {
+            warn!("main", "memory off: {e}");
+            None
+        }
+    };
+    let agent = orch::Agent::new(hub.clone(), llm.clone(), mem);
+    tokio::spawn(orch::reminders(agent.clone()));
+
+    let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
+    hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);
+    info!("main", "ready in {:.2} s", started.elapsed().as_secs_f64());
+
+    loop {
+        tokio::select! {
+            Some(down) = ptt_rx.recv() => agent.ptt(down),
+            Some(ev) = inbox.recv() => match ev {
+                Inbound::Connected(role) => agent.connected(&role),
+                Inbound::Message(role, m) => {
+                    if !agent.on_message(&role, &m) {
+                        break;
+                    }
+                }
+            },
+            _ = tokio::signal::ctrl_c() => break,
+        }
+    }
+    info!("main", "quitting");
+    hub.send("overlay", util::msg("quit", json!({})));
+    hub.send("voice", util::msg("quit", json!({})));
+    sup.stop(Duration::from_secs(3)).await;
+    hub.stop();
+    Ok(())
+}
