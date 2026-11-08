@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 regex = "1"
+fancy-regex = "0.14"
 chrono = { version = "0.4", default-features = false, features = ["std", "alloc"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
