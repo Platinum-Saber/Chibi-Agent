@@ -8,6 +8,21 @@
 - **Where her memory goes:** model weights and the CUDA runtime, not Python. Discord's Rust saving comes from dropping Chromium; Raphael has no Chromium to drop. Her Python code itself (the agent) uses about 50 MB.
 - **The biggest wins came from configuration, not a new language:** the voice process went from about 6.2 GB to about 3.9 GB private, starts 16 s sooner and speaks each sentence about 33 % faster.
 - **Rust helps where Python does heavy CPU work in a loop:** the process snapshot in memory relief went from 1.7 s of CPU to 25–35 ms (×50). It doesn't save memory (psutil costs about 5 MB).
+- **Speed round (the goal is now speed as well as RAM):** her idle CPU went from about 1,020 to about 360 ms per second (one core → a third of one), measured live in 3D mode.
+
+## Speed round: idle CPU, live (ms of CPU per second, 60 s samples, 3D body)
+| Process | Before | After | What did it |
+|---|---|---|---|
+| Godot renderer | 686 | **256** | 30 fps while she's calm (`Stage.calm`, sent in each frame; 5 fps hidden); coat clearance packed-array GDScript, then its query in Rust |
+| Overlay | 296 | **71** | 30 fps while calm; no repaint while its full-monitor window would be blank (3D body, no bubble/panel/FX/wheel), vsync again while she's carried, turned, thrown or falling |
+| Voice | 31 | 23 | — (its 28 % early sample was startup clip rendering) |
+| Agent | 7 | 3 | — |
+
+- **Profile first** (`py-spy`, `spikes/perf/cpu_sample.ps1`, `spikes/perf/bench_godot_cpu.ps1`): the overlay's time was 90 % inside Qt's own loop (repainting the layered window), not Python, so no Rust port could help it; drawing less did. Godot's CPU follows its frame rate almost linearly (off-screen: 502 ms/s at 60 fps, 253 at 30).
+- **Godot frame, per part** (bench, 30 fps): coat clearance 2.6–2.9 ms of GDScript a frame → 1.3–1.6 (packed arrays, no dictionary per query, no debug Area3D moves) → **0.30 ms** in Rust (`overlay3d/native`, godot-rust 0.5 GDExtension `CoatQuery`, identical results by `--coat-parity`). Posing 0.3–0.4 ms, hull 0.5, props 0.2. Spring bones: within the noise at 30 fps.
+- **Per turn (agent event loop):** tool-family scoring 2.76 → 0.056 ms (`chibi_native.CosineIndex`); memory writes 6.0 → 1.3 ms each (SQLite WAL, `synchronous=NORMAL`), 2–3 per turn.
+- **Measured and left alone:** the Windows notification listing (2.2 s, but 0.14 s of CPU: the rest is Windows' service), the pynput hotkey (no measurable CPU), the voice→overlay lip relay (0.8 ms per second of speech), lip-sync levels (0.45 ms a sentence).
+- Saber checked by eye: idle, walking, talking and bubbles fine; carrying her was jittery with timer-paced frames and is vsync-paced again.
 
 ## Voice process (F5 + Whisper)
 | Change | Effect | Commit |
