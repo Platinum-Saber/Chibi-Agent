@@ -125,7 +125,7 @@ async def run(stop: asyncio.Event | None = None, without: list[str] = ()) -> boo
 
 async def _check_models(llm: Ollama, ocfg: dict) -> None:
     """Say so in the log if the Ollama answering on our port can't see her models."""
-    wanted = [ocfg["model"], ocfg.get("embed_model", "")]
+    wanted = [*llm.models, ocfg.get("embed_model", "")]
     for _ in range(30):  # a server the supervisor just spawned needs a moment
         try:
             missing = await llm.missing_models([w for w in wanted if w])
@@ -135,6 +135,11 @@ async def _check_models(llm: Ollama, ocfg: dict) -> None:
     else:
         log.error("Ollama did not answer at %s", ocfg["url"])
         return
+    if llm.text_model in missing and llm.vision_model not in missing:
+        log.warning("%s is missing (setup creates it): %s answers everything", llm.text_model, llm.vision_model)
+        missing.remove(llm.text_model)
+        llm.use_vision_for_text()
+        await llm.warm()
     if missing:
         log.error("Ollama at %s can't see %s. Another Ollama (likely the Ollama app) is serving "
                   "without OLLAMA_MODELS=%s: set that user environment variable and restart the "

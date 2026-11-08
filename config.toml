@@ -10,7 +10,8 @@ url = "http://127.0.0.1:11434"
 exe = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'
 models_dir = ''          # set for the Ollama she starts only; '' = Ollama's own folder
 start_if_down = true
-model = "qwen3.5:4b"
+model = "qwen3.5-text:4b"     # everyday turns: qwen3.5:4b without vision (setup creates it)
+vision_model = "qwen3.5:4b"   # loads only for a turn with an image (screen reading); see llm.py
 embed_model = "nomic-embed-text"
 embed_on_gpu = false    # memory/tool embeddings on the CPU (~35 ms): keeps VRAM for her voice
 num_ctx = 8192
