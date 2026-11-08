@@ -8,6 +8,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
 mod agent;
+mod when;
 mod sprites;
 mod toasts;
 mod win;
