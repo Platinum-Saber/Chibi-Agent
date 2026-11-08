@@ -13,5 +13,5 @@ $p.Refresh(); $c0 = $p.TotalProcessorTime.TotalMilliseconds; $t0 = Get-Date
 Start-Sleep ([math]::Max(5, $Seconds - 14))
 $p.Refresh(); $ms = ($p.TotalProcessorTime.TotalMilliseconds - $c0) / ((Get-Date) - $t0).TotalSeconds
 $p.WaitForExit(60000) | Out-Null
-$fps = ((Select-String -Path $log -Pattern "RAPHAEL3D (fps|cost)") | ForEach-Object { $_.Line -replace "RAPHAEL3D ", "" }) -join " | "
+$fps = ((Select-String -Path $log -Pattern "RAPHAEL3D (fps|cost|coat pen)") | ForEach-Object { $_.Line -replace "RAPHAEL3D ", "" }) -join " | "
 "{0,-30} CPU {1,6:N1} ms/s   {2}" -f ($Extra -join " "), $ms, $fps

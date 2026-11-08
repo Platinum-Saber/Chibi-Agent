@@ -354,6 +354,9 @@ func _finish() -> void:
 	if args.has("pose-report"):
 		_pose_report()
 	print("RAPHAEL3D fps_avg=%.1f frames=%d seconds=%.1f clip=%s" % [_frames / _elapsed, _frames, _elapsed, body.clip_name()])
+	if body.coat_clearance != null:
+		var pr: Dictionary = body.coat_clearance.penetration_report()
+		print("RAPHAEL3D coat penetration: %d probes, deepest %.4f m" % [pr["count"], pr["max_m"]])
 	var n := maxf(_frames, 1)
 	print("RAPHAEL3D cost ms/frame: process %.2f physics %.2f (pose %.2f, of it coat %.2f; face %.2f; props %.2f hull %.2f)" % [
 		_cost["process"] / n / 1000.0, _cost["physics"] / n / 1000.0, body.cost["pose"] / n / 1000.0,
