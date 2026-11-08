@@ -113,6 +113,12 @@ margin = 0.03       # plus any family this close to the last one picked
 min_sim = 0.35      # below this the request is unclear: send every tool
 sticky_turns = 2    # families of tools called in the last N turns stay in
 
+[web]
+# Online lookups (news, weather, price, look_up). Each one is confirmed before it goes out.
+home = ""           # city for "what's the weather" with no place, e.g. "Colombo, Sri Lanka"
+news_region = "US"  # Google News edition: US, GB, IN, LK, ...
+contact = ""        # an email or URL for the User-Agent; Wikipedia (look_up) refuses requests without one
+
 [briefing]
 # Morning briefing: the first start after morning_after, or at morning_at if she was already running.
 morning_after = "06:00"

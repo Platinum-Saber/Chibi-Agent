@@ -16,7 +16,7 @@ from .hotkey import HoldHotkey
 from .mailwatch import Briefer, MailWatch, MorningBriefing
 from .memrelief import MemoryRelief
 from .notifywatch import NotifyWatch
-from .tools import files
+from .tools import files, web
 from .tools.runner import Gate, Runner
 from .tools.select import ToolPicker
 from .llm import Ollama
@@ -47,6 +47,7 @@ async def run(stop: asyncio.Event | None = None, without: list[str] = ()) -> boo
     asyncio.create_task(_check_models(llm, cfg["ollama"]))
     tools.load_all()
     files.configure(cfg.get("tools", {}))
+    web.configure(cfg.get("web", {}))
     store = Store(paths.DATA / "memory.db")
     memory = Memory(cfg["ollama"], store, llm=llm)
     vram = VramManager(hub, llm)

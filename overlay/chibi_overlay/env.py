@@ -87,6 +87,10 @@ class Ground:
     def refresh(self) -> None:
         self.window = foreground_rect(self.own)
 
+    def reload_monitors(self) -> None:
+        """Re-read the monitors (one came or went); none yet, mid-switch: keep the old list."""
+        self.mons = monitors() or self.mons
+
     def monitor_at(self, x: float, y: float) -> Rect:
         """The monitor whose rect holds (x, y), else the nearest one."""
         for mon, _, _ in self.mons:

@@ -254,6 +254,45 @@ def test_a_plain_drag_keeps_her_home_and_a_stale_spot_is_ignored(st):
     assert st.home == default
 
 
+def test_a_home_spot_left_of_the_primary_monitor_is_kept(st):
+    from chibi_overlay import character
+    st.ground.mons.append((Rect(-1920, 0, 0, 1080), Rect(-1920, 0, 0, 1040), False))
+    ch = character.Character()
+    ch.behaviour.home_x, ch.behaviour.home_y = -500.0, 1040.0
+    st.apply_character(ch)
+    assert st.home == (-500.0, 1040.0)
+
+
+def test_unplugging_her_monitor_brings_her_home_and_keeps_the_saved_spot(st, monkeypatch):
+    from chibi_overlay import character, env
+    laptop = (Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1040), True)
+    outer = (Rect(1920, 0, 3840, 1080), Rect(1920, 0, 3840, 1040), False)
+    monkeypatch.setattr(env, "monitors", lambda: [laptop, outer])
+    st.monitors_changed()
+    ch = character.Character()
+    ch.behaviour.home_x, ch.behaviour.home_y = 3000.0, 1040.0
+    st.apply_character(ch)
+    st.physics.place(*st.home)
+
+    monkeypatch.setattr(env, "monitors", lambda: [laptop])
+    st.monitors_changed()
+    assert st.feet == st.home == st.ground.home()
+    assert len(st.physics.monitors) == 1
+    assert ch.behaviour.home_x == 3000.0
+
+    monkeypatch.setattr(env, "monitors", lambda: [laptop, outer])
+    st.monitors_changed()
+    assert st.home == (3000.0, 1040.0)  # plugged back in: her spot again
+
+
+def test_a_moment_with_no_monitors_keeps_the_list(st, monkeypatch):
+    from chibi_overlay import env
+    before = list(st.ground.mons)
+    monkeypatch.setattr(env, "monitors", lambda: [])
+    st.monitors_changed()
+    assert st.ground.mons == before
+
+
 def test_a_reaction_doesnt_bring_back_her_last_words(st):
     import time
     from chibi_shared.protocol import Bubble, Lip

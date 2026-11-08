@@ -28,6 +28,7 @@ never runs one on her own).
 | Time, date, battery, CPU/RAM/VRAM/disk, focused window, running apps | read-only |
 | Find files by name/type/date (Windows Search index or a scan of chosen folders) | read-only |
 | Open an app, a file, a folder or a URL; web or YouTube search in the browser | side effect |
+| Look things up online for her answer: news (Google News RSS), weather (Open-Meteo), stock/crypto/currency prices (Yahoo Finance), facts (Wikipedia). No API keys; the result is untrusted data | side effect (confirmed: the query leaves the PC) |
 | Focus, minimise, close or arrange (snap) windows | side effect |
 | Move, copy or rename files (no deleting in v1) | side effect |
 | Run a shell command (the full command line is shown first) | side effect |

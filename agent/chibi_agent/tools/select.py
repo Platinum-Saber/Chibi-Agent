@@ -45,7 +45,11 @@ FAMILIES: dict[str, tuple[tuple[str, ...], str]] = {
               "Pause the music. Skip this song. Turn it up. Set volume to 30."),
     "web": (("open_url", "web_search"),
             "The internet and browser: search the web, look something up online, YouTube, open a website or link. "
-            "Search YouTube for lo-fi. Google the weather. Open github.com."),
+            "Search YouTube for lo-fi. Open github.com in the browser."),
+    "lookup": (("news", "weather", "price", "look_up"),
+               "Find out something current or unknown online: news, headlines, weather, forecast, rain, "
+               "stock prices, crypto, exchange rates, facts. What's the news on the election? Will it rain "
+               "tomorrow? How much is Nvidia stock? USD to LKR. Who invented the transistor?"),
     "system": (("get_time", "system_info", "focused_window", "running_apps", "network"),
                "The PC's state: time and date, battery, CPU, RAM, GPU memory, disk space, which apps are running, "
                "the window in front, internet connection, Wi-Fi, ping. How much battery is left? Is my internet down?"),

@@ -39,11 +39,12 @@ class MonitorWindow(QOpenGLWidget):
                             | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setGeometry(screen.geometry())
+        self.setGeometry(win32.short_of_monitor(screen.geometry()))
         self.setWindowOpacity(0.0)  # hidden while the puppets calibrate
         self.dpr = screen.devicePixelRatio()
         self.hwnd = 0
         self.rect_px = (0, 0, 0, 0)  # this window in desktop physical px
+        self.on_monitor: tuple | None = None  # the monitor rect _follow last put us on
         self.puppets: dict[str, Puppet] = {}
         self.calibrating = list(FORMS)
         self.character_gen = -1  # the stage's customization these puppets were tuned with
@@ -169,7 +170,7 @@ class MonitorWindow(QOpenGLWidget):
         the rigs untextured). It hops when her feet cross into another monitor."""
         x, y = self.stage.feet
         mon = self.stage.ground.monitor_at(x, y - 1)
-        if tuple(mon) != tuple(self.rect_px):
+        if tuple(mon) != self.on_monitor:
             cx, cy = (mon.left + mon.right) // 2, (mon.top + mon.bottom) // 2
             scr = QGuiApplication.screenAt(QPoint(cx, cy)) or next(
                 (s for s in QGuiApplication.screens() if s.geometry().contains(QPoint(cx, cy))), None)
@@ -177,8 +178,9 @@ class MonitorWindow(QOpenGLWidget):
                 return
             log.info("following her to %s %s", scr.name(), tuple(mon))
             self.scr = scr
+            self.on_monitor = tuple(mon)
             self.rect_px = tuple(mon)  # until resizeGL reads the real rect
-            self.setGeometry(scr.geometry())
+            self.setGeometry(win32.short_of_monitor(scr.geometry()))
 
     def paintGL(self) -> None:
         live2d.clearBuffer()

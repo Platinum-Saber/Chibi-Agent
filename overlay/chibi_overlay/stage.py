@@ -460,12 +460,24 @@ class Stage:
 
     def _saved_home(self, b) -> tuple[float, float]:
         """Her Alt+dragged spot while it's still on a monitor's taskbar line, else the default
-        (a monitor unplugged or rescaled since)."""
-        if b.home_x >= 0:
-            for _, work, _ in self.ground.mons:
-                if work.left <= b.home_x < work.right and abs(work.bottom - b.home_y) < 1:
-                    return b.home_x, b.home_y
+        (a monitor unplugged or rescaled since). Left of the primary monitor x is negative; the
+        unset -1, -1 matches no taskbar line."""
+        for _, work, _ in self.ground.mons:
+            if work.left <= b.home_x < work.right and abs(work.bottom - b.home_y) < 1:
+                return b.home_x, b.home_y
         return self.ground.home()
+
+    def monitors_changed(self) -> None:
+        """A monitor came or went while she runs: re-read them, and if she's left on one that's
+        gone, bring her back to her home spot. The saved spot stays for when it's plugged back in."""
+        self.ground.reload_monitors()
+        mons = [m for m, _, _ in self.ground.mons]
+        self.physics.monitors = mons
+        self.home = self._saved_home(self.character.behaviour)
+        x, y = self.feet
+        if not any(m.left <= x < m.right and m.top <= y <= m.bottom for m in mons):
+            log.info("her monitor is gone: back home at %.0f, %.0f", *self.home)
+            self.physics.place(*self.home)
 
     def set_home(self, x: float) -> None:
         """Alt+drag: the taskbar spot below `x` is her home now (where she returns to when idle);
