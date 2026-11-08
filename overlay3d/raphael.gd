@@ -28,6 +28,8 @@ var talking := false  # fake lip sync (standalone key M)
 var mouth := -1.0  # 0..1 from the overlay (ParamMouthOpenY); -1: not driven
 var eyes_closed := false
 var params := {}  # Live2D-style ids from the overlay's Stage.params
+var profile := false  # main.gd --seconds: time each part of the frame into `cost` (usec)
+var cost := {"pose": 0, "coat": 0, "face": 0}
 
 var _clip := "Idle"
 var _clip_t := 0.0
@@ -277,10 +279,15 @@ func _process(delta: float) -> void:
 	if skeleton == null:
 		return
 	_t += delta
+	var t0 := Time.get_ticks_usec() if profile else 0
 	_pose(delta)
+	var t1 := Time.get_ticks_usec() if profile else 0
 	_blink(delta)
 	_mouth()
 	_apply_expressions(delta)
+	if profile:
+		cost["pose"] += t1 - t0
+		cost["face"] += Time.get_ticks_usec() - t1
 
 
 func _pose(delta: float) -> void:
@@ -330,7 +337,10 @@ func _pose(delta: float) -> void:
 	# Last humanoid layer: preserve Mixamo/keyed motion while keeping hands outside the coat.
 	# Spring-bone hair/scarf run later, and read this final arm pose.
 	if coat_clearance != null:
+		var tc := Time.get_ticks_usec() if profile else 0
 		coat_clearance.apply(delta)
+		if profile:
+			cost["coat"] += Time.get_ticks_usec() - tc
 
 
 ## A keyed clip (clips.gd degrees) as local rotations.

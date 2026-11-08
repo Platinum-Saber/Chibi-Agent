@@ -91,6 +91,12 @@ class Store:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
+        if str(path) != ":memory:":
+            # WAL, synced at checkpoints: a commit took ~6 ms on the agent's event loop, ~1.3 ms
+            # now, and a turn makes 2-3 (2026-11-08). A power cut can lose the last commits,
+            # never corrupt the file.
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.enable_load_extension(True)
         sqlite_vec.load(self.db)
         self.db.enable_load_extension(False)

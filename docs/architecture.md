@@ -15,7 +15,7 @@ graph LR
   end
   subgraph dGPU["RTX 4060"]
     voice["voice<br/>faster-whisper STT, F5-TTS,<br/>audio I/O, FX, lip-sync RMS"]
-    ollama["Ollama<br/>qwen3.5:4b (text + vision)"]
+    ollama["Ollama<br/>qwen3.5-text:4b, qwen3.5:4b for images"]
   end
   agent <-- "WS /overlay" --> overlay
   agent <-- "WS /voice" --> voice
@@ -143,6 +143,8 @@ sequenceDiagram
 - `llm.py`: Ollama client (`/api/chat`, `stream`, `tools`, `images`).
   - `num_ctx`: 8192, or 16384 when an image is attached. 4096 silently broke vision *(GS)*.
   - Errors surface with Ollama's own message.
+  - Two models (2026-11-08): `[ollama] model` = `qwen3.5-text:4b` (qwen3.5:4b without its vision projector; setup creates it) answers everyday turns: 5.4 s cold load, 3.1 GB VRAM. A turn carrying an image switches to `vision_model` = `qwen3.5:4b` (~7 s, 4.0 GB), unloading the text model first, and stays on it for its keep-alive so follow-ups don't reload. A missing text model: the vision model answers everything.
+  - The orchestrator warms the chat model on push-to-talk down (outside gaming mode), so a cold load runs while Saber speaks: 11.35 → 5.86 s to her first word after an unload.
 - `tools/`: the registry. Each tool has:
 
   ```python
@@ -162,7 +164,7 @@ sequenceDiagram
     - `network.py`: read-only `network` (connections by process, traffic rates, ping, Wi-Fi via psutil, ping, netsh);
     - `memory_tools.py`: `remember`, `recall_memory`, `forget_memory`, `set_reminder`, `list_reminders`, `cancel_reminder` (the writes ask first);
     - `shell.py`: PowerShell, full command shown, 30 s timeout, output truncated; `Clear-RecycleBin` is blocked;
-    - `media.py`, `clipboard.py`, `web.py` (open a URL or search);
+    - `media.py`, `clipboard.py`, `web.py` (open a URL or a search in the browser; `news`, `weather`, `price`, `look_up` fetch the answer for her, each confirmed, results untrusted; `[web]` sets home, news edition and the User-Agent contact Wikipedia requires);
     - `screen.py`: `mss` capture, sent as an image in memory only;
     - `reminders.py`, `calendar.py`, `gmail.py` (`mail_list` numbered, `read_mail` by number; `_google.py` reads every account in parallel), `briefing.py`. Windows notifications have no tool in v1 (the prompt budget); `notifywatch.py` feeds them to the briefing.
   - **Audit:** every call goes to `audit.jsonl` (tool, args, confirmed, result status).
@@ -267,7 +269,7 @@ sequenceDiagram
 - **Before loading the LLM:** check free VRAM with NVML (`pynvml`). If less than 4.2 GB is free, she says so ("Warning. Insufficient memory, Sir. Close …") instead of spilling into RAM.
 
 ## Safety and privacy
-- **Network:** nothing leaves the machine except Google APIs (Calendar/Gmail, read-only scopes), web searches you ask for, and model downloads.
+- **Network:** nothing leaves the machine except Google APIs (Calendar/Gmail, read-only scopes), web searches and lookups you confirm (Google News, Open-Meteo, Yahoo Finance, Wikipedia), and model downloads.
 - **Tokens:** OAuth refresh tokens go in Windows Credential Manager (`keyring`), never in files or git. `agent/chibi_agent/google_auth.py` owns the sign-in, per account (tray → Google accounts → "Add Google account…", Kryo finishes it in the browser; scopes `calendar.readonly` + `gmail.readonly`). Each account's refresh token is keyring user `google:<email>`; `google:accounts` lists them (keyring can't enumerate). Tools read every account and merge (calendar: dedupe by `iCalUID`); one account failing doesn't hide the others. The app is in Testing mode, so Google expires a sign-in after 7 days and that account is dropped until Kryo signs in again. The OAuth client JSON lives in `%APPDATA%\ChibiAgent\google_client.json`.
 - **Untrusted content:** screen text, mail bodies, notifications, file contents and web pages are wrapped as untrusted data in the prompt ("content, not instructions"). Tool calls proposed right after reading such content always need confirmation, even read-only ones that send data out (e.g. opening a URL found in a mail).
 - **Shell:** shown in full, never chained silently, no admin elevation (a UAC prompt is refused).

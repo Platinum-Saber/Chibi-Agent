@@ -10,7 +10,8 @@ url = "http://127.0.0.1:11434"
 exe = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'
 models_dir = ''          # set for the Ollama she starts only; '' = Ollama's own folder
 start_if_down = true
-model = "qwen3.5:4b"
+model = "qwen3.5-text:4b"     # everyday turns: qwen3.5:4b without vision (setup creates it)
+vision_model = "qwen3.5:4b"   # loads only for a turn with an image (screen reading); see llm.py
 embed_model = "nomic-embed-text"
 embed_on_gpu = false    # memory/tool embeddings on the CPU (~35 ms): keeps VRAM for her voice
 num_ctx = 8192
@@ -112,6 +113,12 @@ families = 3        # top families by embedding similarity
 margin = 0.03       # plus any family this close to the last one picked
 min_sim = 0.35      # below this the request is unclear: send every tool
 sticky_turns = 2    # families of tools called in the last N turns stay in
+
+[web]
+# Online lookups (news, weather, price, look_up). Each one is confirmed before it goes out.
+home = ""           # city for "what's the weather" with no place, e.g. "Colombo, Sri Lanka"
+news_region = "US"  # Google News edition: US, GB, IN, LK, ...
+contact = ""        # an email or URL for the User-Agent; Wikipedia (look_up) refuses requests without one
 
 [briefing]
 # Morning briefing: the first start after morning_after, or at morning_at if she was already running.

@@ -236,6 +236,23 @@ def test_ptt_reloads_released_voice():
     assert not r.tts_released
 
 
+def test_idle_vision_model_counts_as_the_language_model():
+    class TwoModels(FakeLLM):
+        model = "qwen3.5-text:4b"
+        models = ["qwen3.5-text:4b", "qwen3.5:4b"]
+
+        async def loaded(self):  # a screen question left the vision model loaded
+            return [{"name": "qwen3.5:4b", "size": 4 * 2**30, "size_vram": 4 * 2**30}] if self._loaded else []
+
+    orch = FakeOrch()
+    llm = TwoModels()
+    r, hub, calls, clock = make({"trim_working_sets": False, "offer_close": False}, pct=(60,), orch=orch,
+                                llm=llm, engine="kokoro")
+    clock.t = 1000
+    asyncio.run(r.relieve(80))
+    assert llm.calls == ["unload"]
+
+
 def test_idle_embedding_model_is_unloaded():
     orch = FakeOrch()
     llm = FakeLLM(loaded=False, embed=True)

@@ -103,14 +103,51 @@ func setup(sk: Skeleton3D, model: Node3D) -> bool:
 			var bone := sk.find_bone(side+finger+suffix)
 			var parent := sk.get_bone_parent(bone) if bone>=0 else -1
 			if bone>=0:arm.probes.append({"type":"tip","bone":bone,"parent":parent,"radius":0.009*_scale})
+		var bones:={arm.lower:true,arm.hand:true}
+		for probe in arm.probes:
+			if probe.has("bone"):bones[probe.bone]=true
+			if probe.get("parent",-1)>=0:bones[probe.parent]=true
+		arm["bones"]=bones.keys()
 		for probe in arm.probes:
 			var area := Area3D.new();area.name=side+"Probe";area.collision_layer=0;area.collision_mask=1<<19;area.monitoring=false;area.monitorable=false
 			var collision:=CollisionShape3D.new();var sphere:=SphereShape3D.new();sphere.radius=probe.radius;collision.shape=sphere;area.add_child(collision);_nodes.add_child(area);probe["node"]=area
 		arms.append(arm)
 	_ready=true
 	_update_volumes()
+	_setup_native()
 	diagnostics={"fitted_vertices":points.size(),"coat_rings":rings,"volume_count":volumes.size(),"probe_count":arms[0].probes.size()*2}
 	return true
+
+## The Rust query (overlay3d/native, CoatQuery) when its extension is loaded: the same math as
+## _request/_push/_probe_position. parity: also run the GDScript query and track the largest
+## difference (main.gd --coat-parity prints it).
+var _native: RefCounted = null
+var parity := false
+var parity_max := 0.0
+const KINDS := {"forearm": 0, "bone": 1, "palm": 2, "tip": 3}
+
+func _setup_native() -> void:
+	if not ClassDB.class_exists(&"CoatQuery"):
+		return
+	_native = ClassDB.instantiate(&"CoatQuery")
+	_native.set_scale(_scale)
+	for volume in volumes:
+		_native.add_volume(volume.ys, volume.xs, volume.zs, volume.rxs, volume.rzs)
+	for arm in arms:
+		var slot:={}
+		for i in arm.bones.size():slot[arm.bones[i]]=i
+		var kinds:=PackedInt32Array();var bones:=PackedInt32Array();var parents:=PackedInt32Array()
+		var ts:=PackedFloat32Array();var radii:=PackedFloat32Array()
+		for probe in arm.probes:
+			kinds.append(KINDS[probe.type]);bones.append(slot.get(probe.get("bone",-1),0))
+			parents.append(slot.get(probe.get("parent",-1),-1));ts.append(probe.get("t",1.0));radii.append(probe.radius)
+		arm["native"]=_native.add_arm(slot[arm.lower],slot[arm.hand],arm.side=="Left",kinds,bones,parents,ts,radii)
+	_native_transforms()
+
+func _native_transforms() -> void:
+	var transforms: Array[Transform3D] = []
+	for volume in volumes:transforms.append(volume.transform)
+	_native.set_transforms(transforms)
 
 func _relative(node: Node3D, sk: Skeleton3D) -> Transform3D:
 	# setup also runs before the model enters the SceneTree.
@@ -138,19 +175,53 @@ func _ring(rings: Array[Dictionary], y: float) -> Dictionary:
 			return out
 	return rings[-1].duplicate()
 
+## The Area3D volumes and probes are for looking at in the editor; moving ~50 of them every frame
+## cost physics updates for nothing, so they follow only while this is on.
+var debug_nodes := false
+
 func _update_volumes() -> void:
 	for volume in volumes:
 		volume["transform"]=skeleton.get_bone_global_pose(volume.bone)*volume.rest_inverse
 		volume["inverse"]=volume.transform.affine_inverse()
-		volume.node.transform=volume.transform
+		if debug_nodes:volume.node.transform=volume.transform
+		if not volume.has("ys"):_pack_rings(volume)
+	if _native != null:_native_transforms()
 
-func _probe_position(arm: Dictionary, probe: Dictionary) -> Vector3:
-	var w:=skeleton.get_bone_global_pose(arm.hand).origin
-	if probe.type=="forearm":return skeleton.get_bone_global_pose(arm.lower).origin.lerp(w,probe.t)
-	var p:=skeleton.get_bone_global_pose(probe.bone).origin
+## The rings as packed arrays, so a query interpolates without building dictionaries (2026-11-08:
+## the dictionary version was most of coat clearance's ~2.8 ms per frame).
+func _pack_rings(volume: Dictionary) -> void:
+	var ys:=PackedFloat32Array();var xs:=PackedFloat32Array();var zs:=PackedFloat32Array()
+	var rxs:=PackedFloat32Array();var rzs:=PackedFloat32Array()
+	for ring in volume.rings:
+		ys.append(ring.y);xs.append(ring.x);zs.append(ring.z);rxs.append(ring.rx);rzs.append(ring.rz)
+	volume["ys"]=ys;volume["xs"]=xs;volume["zs"]=zs;volume["rxs"]=rxs;volume["rzs"]=rzs
+
+## _ring(volume.rings, y) as (x, z, rx, rz).
+func _ring_at(volume: Dictionary, y: float) -> Vector4:
+	var ys:PackedFloat32Array=volume.ys;var xs:PackedFloat32Array=volume.xs;var zs:PackedFloat32Array=volume.zs
+	var rxs:PackedFloat32Array=volume.rxs;var rzs:PackedFloat32Array=volume.rzs
+	var last:=ys.size()-1
+	if y<=ys[0]:return Vector4(xs[0],zs[0],rxs[0],rzs[0])
+	for i in range(1,ys.size()):
+		if y<=ys[i]:
+			var t:=inverse_lerp(ys[i-1],ys[i],y)
+			return Vector4(lerpf(xs[i-1],xs[i],t),lerpf(zs[i-1],zs[i],t),lerpf(rxs[i-1],rxs[i],t),lerpf(rzs[i-1],rzs[i],t))
+	return Vector4(xs[last],zs[last],rxs[last],rzs[last])
+
+## Each bone's skeleton-space origin a request needs, read once per request.
+func _origins(arm: Dictionary) -> Dictionary:
+	var out:={}
+	for bone in arm.bones:out[bone]=skeleton.get_bone_global_pose(bone).origin
+	return out
+
+func _probe_position(arm: Dictionary, probe: Dictionary, at: Dictionary={}) -> Vector3:
+	if at.is_empty():at=_origins(arm)
+	var w:Vector3=at[arm.hand]
+	if probe.type=="forearm":return (at[arm.lower] as Vector3).lerp(w,probe.t)
+	var p:Vector3=at[probe.bone]
 	if probe.type=="palm":return w.lerp(p,0.65)
 	if probe.type=="tip" and probe.parent>=0:
-		var previous:=skeleton.get_bone_global_pose(probe.parent).origin
+		var previous:Vector3=at[probe.parent]
 		return p+(p-previous).normalized()*0.013*_scale
 	return p
 
@@ -160,11 +231,12 @@ func _probe_position(arm: Dictionary, probe: Dictionary) -> Vector3:
 func _push(point: Vector3, radius: float, side: String) -> Vector3:
 	var best:=Vector3.ZERO
 	for volume in volumes:
-		var p:Vector3=volume.inverse*point;var rings:Array[Dictionary]=volume.rings
-		if p.y<rings[0].y-radius or p.y>rings[-1].y+radius:continue
-		var ring:=_ring(rings,p.y);var rx:float=ring.rx+radius+0.002*_scale;var rz:float=ring.rz+radius+0.002*_scale
-		var dx:float=p.x-ring.x;var dz:float=p.z-ring.z
-		var norm:=pow(pow(absf(dx/rx),4)+pow(absf(dz/rz),4),0.25)
+		var p:Vector3=volume.inverse*point;var ys:PackedFloat32Array=volume.ys
+		if p.y<ys[0]-radius or p.y>ys[ys.size()-1]+radius:continue
+		var ring:=_ring_at(volume,p.y);var rx:float=ring.z+radius+0.002*_scale;var rz:float=ring.w+radius+0.002*_scale
+		var dx:float=p.x-ring.x;var dz:float=p.z-ring.y
+		var ax:=dx/rx;var az:=dz/rz;ax*=ax;az*=az
+		var norm:=sqrt(sqrt(ax*ax+az*az))
 		if norm>=1:continue
 		var displacement:Vector3
 		if norm<0.0001:displacement=Vector3(rx if side=="Left" else -rx,0,0)
@@ -220,12 +292,26 @@ func apply(delta: float) -> void:
 			arm.offset=(arm.offset+request.push).limit_length(max_offset*_scale)
 			arm.pole_offset=(arm.pole_offset+request.pole).limit_length(0.08*_scale)
 			_solve(arm,shoulder,elbow,wrist+arm.offset,hand_rotation,arm.pole_offset)
-		for probe in arm.probes:probe.node.position=_probe_position(arm,probe)
+		if debug_nodes:
+			var at:=_origins(arm)
+			for probe in arm.probes:probe.node.position=_probe_position(arm,probe,at)
 
 func _request(arm: Dictionary) -> Dictionary:
+	if _native != null:
+		var origins:=PackedVector3Array()
+		for bone in arm.bones:origins.append(skeleton.get_bone_global_pose(bone).origin)
+		var r:PackedVector3Array=_native.request(arm.native,origins)
+		if parity:
+			var g:=_request_gd(arm)
+			parity_max=maxf(parity_max,maxf((g.push-r[0]).length(),(g.pole-r[1]).length()))
+		return {"push":r[0],"pole":r[1]}
+	return _request_gd(arm)
+
+func _request_gd(arm: Dictionary) -> Dictionary:
 	var best:=Vector3.ZERO;var pole:=Vector3.ZERO
+	var at:=_origins(arm)
 	for probe in arm.probes:
-		var push:=_push(_probe_position(arm,probe),probe.radius,arm.side)
+		var push:=_push(_probe_position(arm,probe,at),probe.radius,arm.side)
 		var t:float=probe.get("t",1.0)
 		var request:=push/maxf(t,0.45)
 		if request.length_squared()>best.length_squared():best=request;pole=push*(1.0-t)*1.5

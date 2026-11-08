@@ -27,4 +27,9 @@ def system_prompt(tools: list[tuple[str, str]] | None = None, partial: bool = Fa
             "\nWhen a request needs a tool, call the tool immediately, before writing any words; speak only "
             "after you have its result. Words alone change nothing on the PC: never say an action is done unless a tool result says so. "
             f"Actions that change something are confirmed by {USER_NAME} before they run, so call the tool "
-            "directly; do not ask first. Answer directly only when no tool is needed.")
+            "directly; do not ask first. Answer directly only when no tool is needed."
+            + (" For news, weather, prices or a fact you are unsure of, look it up online instead of guessing."
+               if any(n in _LOOKUPS for n, _ in tools) else ""))
+
+
+_LOOKUPS = {"news", "weather", "price", "look_up"}

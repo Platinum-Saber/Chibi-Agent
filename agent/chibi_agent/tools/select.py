@@ -45,7 +45,11 @@ FAMILIES: dict[str, tuple[tuple[str, ...], str]] = {
               "Pause the music. Skip this song. Turn it up. Set volume to 30."),
     "web": (("open_url", "web_search"),
             "The internet and browser: search the web, look something up online, YouTube, open a website or link. "
-            "Search YouTube for lo-fi. Google the weather. Open github.com."),
+            "Search YouTube for lo-fi. Open github.com in the browser."),
+    "lookup": (("news", "weather", "price", "look_up"),
+               "Find out something current or unknown online: news, headlines, weather, forecast, rain, "
+               "stock prices, crypto, exchange rates, facts. What's the news on the election? Will it rain "
+               "tomorrow? How much is Nvidia stock? USD to LKR. Who invented the transistor?"),
     "system": (("get_time", "system_info", "focused_window", "running_apps", "network"),
                "The PC's state: time and date, battery, CPU, RAM, GPU memory, disk space, which apps are running, "
                "the window in front, internet connection, Wi-Fi, ping. How much battery is left? Is my internet down?"),
@@ -72,6 +76,31 @@ def _cos(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+def _unit(v: list[float]) -> list[float]:
+    n = math.sqrt(sum(x * x for x in v))
+    return [x / n for x in v] if n else [0.0] * len(v)
+
+
+class _Index:
+    """Cosine similarity of a query to each family vector. The Rust index (native/,
+    chibi_native.CosineIndex) when installed, else unit vectors in Python. The old per-pair
+    _cos took 2.6 ms a turn on the agent's event loop (2026-11-08)."""
+
+    def __init__(self, vectors: list[list[float]]):
+        try:
+            import chibi_native
+            self._rs = chibi_native.CosineIndex(vectors)
+        except (ImportError, AttributeError):
+            self._rs = None
+            self._units = [_unit(v) for v in vectors]
+
+    def scores(self, query: list[float]) -> list[float]:
+        if self._rs is not None:
+            return self._rs.scores(query)
+        q = _unit(query)
+        return [sum(x * y for x, y in zip(u, q)) for u in self._units]
+
+
 class ToolPicker:
     def __init__(self, embed, cfg: dict | None = None):
         cfg = cfg or {}
@@ -82,6 +111,9 @@ class ToolPicker:
         self.min_sim = cfg.get("min_sim", 0.35)
         self.sticky_turns = cfg.get("sticky_turns", 2)
         self.vecs: dict[str, list[float]] = {}
+        self._fams: list[str] = []
+        self._index: _Index | None = None  # built from vecs on the first pick
+        self._index_of: dict | None = None
 
     async def warm(self) -> bool:
         """Embed the family descriptors once (one /api/embed call). Retried lazily
@@ -115,8 +147,11 @@ class ToolPicker:
         """Tool names in registry order, or None for every tool."""
         if not self.vecs or vec is None:
             return None
-        scores = {f: max(_cos(vec, v), PREV_WEIGHT * _cos(prev, v) if prev else 0.0)
-                  for f, v in self.vecs.items()}
+        if self._index is None or self._index_of is not self.vecs or len(self._fams) != len(self.vecs):
+            self._fams, self._index, self._index_of = list(self.vecs), _Index(list(self.vecs.values())), self.vecs
+        now = self._index.scores(vec)
+        before = self._index.scores(prev) if prev else [0.0] * len(now)
+        scores = {f: max(a, PREV_WEIGHT * b) for f, a, b in zip(self._fams, now, before)}
         ranked = sorted(scores, key=scores.get, reverse=True)
         if scores[ranked[0]] < self.min_sim:
             log.info("tools: all (best family %s %.2f is unsure)", ranked[0], scores[ranked[0]])

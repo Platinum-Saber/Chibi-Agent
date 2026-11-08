@@ -48,6 +48,12 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right, r.bottom
 
 
+def short_of_monitor(rect):
+    """A QRect of a monitor, one px short of the bottom: a borderless GL window covering it exactly
+    can go fullscreen, and its see-through pixels turn the whole desktop black."""
+    return rect.adjusted(0, 0, 0, -1)
+
+
 def add_exstyle(hwnd: int, flags: int) -> None:
     ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | flags)

@@ -92,3 +92,37 @@ def patch_torchaudio() -> None:
 
     torchaudio.load = load
     _patched = True
+
+
+def _unused(what: str):
+    def fail(*args, **kwargs):
+        raise RuntimeError(f"{what} is stubbed out in the voice process")
+    return fail
+
+
+def import_f5_api():
+    """`f5_tts.api.F5TTS` without the parts inference never uses (measured 2026-11-08):
+    - f5_tts.model imports its Trainer for everyone, pulling in wandb, accelerate and datasets.
+      It gets a placeholder module for good.
+    - f5_tts.infer.utils_infer does `from transformers import pipeline` (+195 MB private, +15.6 s
+      of load, with pandas and sklearn) for Whisper-transcribing a reference that has no
+      transcript; hers always has one. A placeholder `transformers` stands in only while F5
+      imports and is removed after, so anything later gets the real one."""
+    import sys
+    import types
+
+    if "f5_tts.model.trainer" not in sys.modules:
+        trainer = types.ModuleType("f5_tts.model.trainer")
+        trainer.Trainer = _unused("F5 training")
+        sys.modules["f5_tts.model.trainer"] = trainer
+    real = sys.modules.get("transformers")
+    if real is None:
+        fake = types.ModuleType("transformers")
+        fake.pipeline = _unused("F5's reference transcription (transformers.pipeline)")
+        sys.modules["transformers"] = fake
+    try:
+        from f5_tts.api import F5TTS
+    finally:
+        if real is None and sys.modules.get("transformers") is fake:
+            del sys.modules["transformers"]
+    return F5TTS

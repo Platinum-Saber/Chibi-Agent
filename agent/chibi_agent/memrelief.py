@@ -78,6 +78,22 @@ def available_mb() -> float:
 
 
 def snapshot() -> dict[int, Proc]:
+    """Every process. Uses the Rust module (native/, chibi_native) when it's installed: 40 ms
+    instead of psutil's ~1.7 s for ~320 processes, and the same results for Saber's own
+    processes (2026-11-08). This runs on the agent's event loop, so the 1.7 s froze her."""
+    try:
+        import chibi_native
+    except ImportError:
+        return snapshot_psutil()
+    try:
+        return {r[0]: Proc(r[0], r[1], r[2], r[3], r[4], r[5] / MB, r[6] / MB, r[7], r[8])
+                for r in chibi_native.snapshot()}
+    except Exception:
+        log.exception("memrelief: native snapshot failed, using psutil")
+        return snapshot_psutil()
+
+
+def snapshot_psutil() -> dict[int, Proc]:
     try:
         me = psutil.Process().username()
     except psutil.Error:
@@ -439,7 +455,9 @@ class MemoryRelief:
         base = lambda n: n.removesuffix(":latest")  # noqa: E731
         names = {base(n.get("name", "")) for n in loaded}
         log.info("memrelief: [own] Ollama has loaded: %s", ", ".join(sorted(names)) or "nothing")
-        mine = [(base(self.llm.model), "the language model")]
+        # the text and the vision chat model (llm.py): whichever is loaded is "the language model"
+        chat = {base(m) for m in getattr(self.llm, "models", [self.llm.model])}
+        mine = [(m, "the language model") for m in sorted(chat)]
         if self.embed_model:
             mine.append((base(self.embed_model), "the embedding model"))
         for model, what in mine:
@@ -451,8 +469,10 @@ class MemoryRelief:
             m = next(x for x in loaded if base(x.get("name", "")) == model)
             log.info("memrelief: [own] %s loaded (%.0f MB, %.0f MB in VRAM), idle: unloading (keep_alive 0)%s",
                      model, m.get("size", 0) / MB, m.get("size_vram", 0) / MB, self._dry)
+            if f"unloaded {what}" in done:
+                continue  # Ollama.unload() already dropped both chat models
             if not self.dry_run:
-                if model == base(self.llm.model):
+                if model in chat:
                     await self.llm.unload()
                 else:
                     await self.llm.unload_embed(self.embed_model)

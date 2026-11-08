@@ -88,6 +88,12 @@ def main() -> None:
     win = windows[0]
     fullscreen = {"exe": None}
 
+    def screens_changed(*_) -> None:  # a moment later: Windows rearranges the desktop in steps
+        QTimer.singleShot(500, stage.monitors_changed)
+    app.screenAdded.connect(screens_changed)
+    app.screenRemoved.connect(screens_changed)
+    app.primaryScreenChanged.connect(screens_changed)
+
     def update_visibility() -> None:
         hidden = tray.user_hidden or stage.hidden or fullscreen["exe"] is not None
         if hidden and win.isVisible():

@@ -1,0 +1,10 @@
+; Copied with chibi_godot.dll into overlay3d/bin/ by the build (packaging/deploy.ps1), only when
+; the DLL was built: without it coat_clearance.gd uses its GDScript query.
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.1
+reloadable = false
+
+[libraries]
+windows.debug.x86_64 = "res://bin/chibi_godot.dll"
+windows.release.x86_64 = "res://bin/chibi_godot.dll"

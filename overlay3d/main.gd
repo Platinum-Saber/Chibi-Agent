@@ -61,6 +61,28 @@ var _stats := {"t": 0.0, "frames": 0, "ticks": 0, "none": 0, "multi": 0, "gap": 
 var _yaw := 0.0
 var _elapsed := 0.0
 var _frames := 0
+var _cost := {"props": 0, "hull": 0, "process": 0.0, "physics": 0.0}  # --seconds: per-frame costs (usec)
+
+
+## Measuring switches (spikes/perf/bench_godot_cpu.ps1): --no-springs stops the VRM spring
+## bones (hair, scarf), --max-fps=N caps the frame rate.
+func _bench_switches() -> void:
+	if args.has("max-fps"):
+		Engine.max_fps = int(args["max-fps"])
+	if body.coat_clearance != null:  # --coat-gd: the GDScript query; --coat-parity: compare both
+		if args.has("coat-gd"):
+			body.coat_clearance._native = null
+		body.coat_clearance.parity = args.has("coat-parity")
+	if args.has("no-springs"):
+		var stack: Array[Node] = [model]
+		while stack:
+			var n: Node = stack.pop_back()
+			if n is VRMSecondary:
+				n.set_process(false)
+				n.set_physics_process(false)
+				if n.internal_modifier_node:
+					n.internal_modifier_node.active = false
+			stack.append_array(n.get_children(true))
 
 
 func _ready() -> void:
@@ -84,6 +106,8 @@ func _ready() -> void:
 	body.attach(model, args.get("source", "") == "keyed", args.get("coat-clearance", "on") != "off")
 	add_child(model)
 	add_child(body)
+	_bench_switches()
+	body.profile = args.has("seconds")
 	_measure()
 	props = Props.new()  # after measuring: props don't count toward her size
 	props.name = "Props"
@@ -142,11 +166,17 @@ func _process(delta: float) -> void:
 		_preview()
 		_headset = "talk" if args.has("listen") and _elapsed < float(args["listen"]) \
 				else "music" if body.clip_name() == "DanceVibe" else ""
+	var t0 := Time.get_ticks_usec()
 	props.update(delta, body.clip_name(), _headset)
+	var t1 := Time.get_ticks_usec()
 	_update_hull()
 	if args.has("seconds"):
 		_elapsed += delta
 		_frames += 1
+		_cost["props"] += t1 - t0
+		_cost["hull"] += Time.get_ticks_usec() - t1
+		_cost["process"] += Performance.get_monitor(Performance.TIME_PROCESS) * 1e6
+		_cost["physics"] += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1e6
 		if _elapsed >= float(args["seconds"]):
 			_finish()
 
@@ -213,6 +243,14 @@ func _link_stats(delta: float) -> void:
 		_stats = {"t": 0.0, "frames": 0, "ticks": 0, "none": 0, "multi": 0, "gap": 0, "last": _stats["last"]}
 
 
+## The overlay sets the frame rate: 30 while she's calm, 60 while anything moves, 5 hidden.
+## CPU follows it almost linearly (2026-11-08: ~500 ms/s at 60, ~250 at 30).
+func _set_fps(fps: int) -> void:
+	fps = clampi(fps, 1, 60)
+	if Engine.max_fps != fps:
+		Engine.max_fps = fps
+
+
 func _on_message(msg: Dictionary) -> void:
 	match msg.get("t", ""):
 		"frame":
@@ -224,6 +262,9 @@ func _on_message(msg: Dictionary) -> void:
 			if _stats["last"] > 0:
 				_stats["gap"] = maxi(_stats["gap"], _frame_at - _stats["last"])
 			_stats["last"] = _frame_at
+			_set_fps(int(msg.get("fps", 60)))
+		"fps":  # the overlay hid this window
+			_set_fps(int(msg.get("fps", 60)))
 		"quit":
 			get_tree().quit()
 
@@ -317,6 +358,15 @@ func _finish() -> void:
 	if args.has("pose-report"):
 		_pose_report()
 	print("RAPHAEL3D fps_avg=%.1f frames=%d seconds=%.1f clip=%s" % [_frames / _elapsed, _frames, _elapsed, body.clip_name()])
+	if body.coat_clearance != null:
+		var pr: Dictionary = body.coat_clearance.penetration_report()
+		print("RAPHAEL3D coat penetration: %d probes, deepest %.4f m; query %s%s" % [pr["count"], pr["max_m"],
+			"rust" if body.coat_clearance._native != null else "gdscript",
+			(", rust vs gdscript max diff %.6f m" % body.coat_clearance.parity_max) if body.coat_clearance.parity else ""])
+	var n := maxf(_frames, 1)
+	print("RAPHAEL3D cost ms/frame: process %.2f physics %.2f (pose %.2f, of it coat %.2f; face %.2f; props %.2f hull %.2f)" % [
+		_cost["process"] / n / 1000.0, _cost["physics"] / n / 1000.0, body.cost["pose"] / n / 1000.0,
+		body.cost["coat"] / n / 1000.0, body.cost["face"] / n / 1000.0, _cost["props"] / n / 1000.0, _cost["hull"] / n / 1000.0])
 	if args.has("screenshot"):
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args["screenshot"])

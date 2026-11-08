@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
@@ -24,20 +25,68 @@ class Chunk:
     stats: dict = field(default_factory=dict)
 
 
+def seconds(keep_alive: str | int | float) -> float:
+    """Ollama's keep_alive ("120s", "5m", "1h", 300) in seconds."""
+    if isinstance(keep_alive, (int, float)):
+        return float(keep_alive)
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smh]?)\s*", str(keep_alive))
+    if not m:
+        return 120.0
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
 class Ollama:
-    def __init__(self, cfg: dict):
+    """`text_model` answers everyday turns; `vision_model` (the same weights with the vision
+    projector) loads only for a turn that carries an image, then stays the model until its
+    keep-alive runs out, so a screen question and its follow-ups don't reload twice. The two
+    never share the GPU: switching unloads the other (2026-11-08: text 3.1 GB VRAM and 5.4 s to
+    load, vision 4.0 GB and ~7 s)."""
+
+    def __init__(self, cfg: dict, clock=time.monotonic):
         self.url = cfg["url"]
-        self.model = cfg["model"]
+        self.text_model = cfg["model"]
+        self.vision_model = cfg.get("vision_model") or self.text_model
         self.num_ctx = cfg.get("num_ctx", 8192)
         self.keep_alive = cfg.get("keep_alive", "120s")
         self.options = {"num_ctx": self.num_ctx}
         if "temperature" in cfg:
             self.options["temperature"] = cfg["temperature"]
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(300, connect=5))
+        self._clock = clock
+        self._vision_until = float("-inf")
+        self._on_vision = False  # the last request went to the vision model
+
+    @property
+    def model(self) -> str:
+        """The chat model in use now."""
+        return self.vision_model if self._clock() < self._vision_until else self.text_model
+
+    @property
+    def models(self) -> list[str]:
+        return list(dict.fromkeys([self.text_model, self.vision_model]))
+
+    def use_vision_for_text(self) -> None:
+        """The text model is missing: the vision model answers everything (the old setup)."""
+        self.text_model = self.vision_model
+
+    async def _pick(self, messages: list[dict]) -> str:
+        """The model for this request, unloading the other one when it switches."""
+        if self.vision_model != self.text_model and any(m.get("images") for m in messages):
+            self._vision_until = self._clock() + seconds(self.keep_alive)
+        model = self.model
+        vision = model == self.vision_model and self.vision_model != self.text_model
+        if vision != self._on_vision:
+            other = self.text_model if vision else self.vision_model
+            log.info("chat model: %s (unloading %s)", model, other)
+            await self._unload_model(other)
+            self._on_vision = vision
+        if vision:
+            self._vision_until = self._clock() + seconds(self.keep_alive)
+        return model
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None,
                    think: bool = False) -> AsyncIterator[Chunk]:
-        body = {"model": self.model, "messages": messages, "stream": True, "think": think,
+        body = {"model": await self._pick(messages), "messages": messages, "stream": True, "think": think,
                 "keep_alive": self.keep_alive, "options": self.options}
         if tools:
             body["tools"] = tools
@@ -58,7 +107,7 @@ class Ollama:
     async def complete_json(self, prompt: str, schema: dict) -> dict:
         """One non-streamed answer constrained to `schema` (background jobs, e.g. memory)."""
         r = await self._client.post(f"{self.url}/api/chat", json={
-            "model": self.model, "stream": False, "think": False, "keep_alive": self.keep_alive,
+            "model": await self._pick([]), "stream": False, "think": False, "keep_alive": self.keep_alive,
             "format": schema, "options": {**self.options, "temperature": 0.2},
             "messages": [{"role": "user", "content": prompt}]})
         if r.status_code != 200:
@@ -93,7 +142,17 @@ class Ollama:
         return r.json().get("models", [])
 
     async def unload(self) -> None:
-        await self._client.post(f"{self.url}/api/generate", json={"model": self.model, "keep_alive": 0})
+        """Both chat models (whichever is loaded); the next turn starts on the text model."""
+        for m in self.models:
+            await self._unload_model(m)
+        self._vision_until = float("-inf")
+        self._on_vision = False
+
+    async def _unload_model(self, model: str) -> None:
+        try:
+            await self._client.post(f"{self.url}/api/generate", json={"model": model, "keep_alive": 0})
+        except httpx.HTTPError as e:
+            log.warning("could not unload %s: %s", model, e)
 
     async def unload_embed(self, model: str) -> None:
         """An embedding model can't go through /api/generate; an empty /api/embed can."""

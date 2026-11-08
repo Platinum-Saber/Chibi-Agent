@@ -94,6 +94,29 @@ async def test_ptt_down_interrupts_the_turn():
     assert any(r == "voice" and isinstance(m, p.Ptt) and m.down for r, m in hub.sent)
 
 
+async def test_ptt_down_warms_the_chat_model():
+    class WarmLLM(FakeLLM):
+        warmed = 0
+
+        async def warm(self):
+            WarmLLM.warmed += 1
+
+    class Gaming:
+        gaming = True
+
+        async def on_ptt(self):
+            pass
+
+    o = Orchestrator(FakeHub(), WarmLLM([]))
+    o.ptt_down()
+    await asyncio.sleep(0.01)
+    assert WarmLLM.warmed == 1
+    o2 = Orchestrator(FakeHub(), WarmLLM([]), vram=Gaming())
+    o2.ptt_down()
+    await asyncio.sleep(0.01)
+    assert WarmLLM.warmed == 1  # gaming mode reloads through the VRAM manager instead
+
+
 async def test_history_is_bounded():
     hub = FakeHub()
     o = Orchestrator(hub, FakeLLM(["Answer. Ok."]))
