@@ -57,6 +57,11 @@ class MonitorWindow(QOpenGLWidget):
         self.poll.setTimerType(Qt.TimerType.PreciseTimer)
         self.poll.timeout.connect(self._poll_cursor)
         self.frameSwapped.connect(self._next_frame)
+        self.blank_last = False  # the last painted frame was cleared (see _blank)
+        self._tick_timer = QTimer(self)  # drives the frames while they're blank
+        self._tick_timer.setSingleShot(True)
+        self._tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._tick_timer.timeout.connect(self._tick_only)
 
     # --- win32 ------------------------------------------------------------------------
     def showEvent(self, e) -> None:
@@ -113,9 +118,12 @@ class MonitorWindow(QOpenGLWidget):
         return l - reach < x < r + reach and t - reach < y < b + reach
 
     def _next_frame(self) -> None:
+        if self.blank_last and self._blank():  # the cleared window is on screen: tick without repainting
+            self._tick_timer.start(int(self._frame_cap() * 1000) or 16)
+            return
         if self.primary or self.calibrating or self._near_me() or self.drew_last:
             now = time.monotonic()
-            cap = max(self.min_frame_s, CALM_FRAME_S if self.stage.calm else 0.0)
+            cap = self._frame_cap()
             wait = cap - (now - self._t_frame)
             if wait > 0.002:
                 QTimer.singleShot(int(wait * 1000), self.update)  # battery: skip a vsync
@@ -125,7 +133,11 @@ class MonitorWindow(QOpenGLWidget):
 
     def wake(self) -> None:
         if not self.calibrating and self._near_me():
-            self.update()
+            if self.blank_last and self._blank():
+                if not self._tick_timer.isActive():
+                    self._tick_timer.start(0)
+            else:
+                self.update()
 
     def initializeGL(self) -> None:
         live2d.glInit()
@@ -183,15 +195,26 @@ class MonitorWindow(QOpenGLWidget):
             self.rect_px = tuple(mon)  # until resizeGL reads the real rect
             self.setGeometry(win32.short_of_monitor(scr.geometry()))
 
-    def paintGL(self) -> None:
-        live2d.clearBuffer()
-        if self.outfit_gen != self.stage.outfit_gen:  # new outfit, mid-puff: reload and re-measure
-            self._load_puppets()
-        if self.character_gen != self.stage.character_gen:
-            self._tune()
-        if self.calibrating:
-            self._calibrate()
-            return
+    def _blank(self) -> bool:
+        """Nothing for this window to draw: her body is the 3D renderer's own window (or she's
+        away from this monitor), and no bubble, panel, thinking core, pose wheel or transform
+        shows. Repainting a cleared full-monitor layered window costs the overlay most of its CPU
+        (2026-11-08 profile: 90 % inside Qt's event loop), so blank frames only tick (_tick_only)."""
+        st = self.stage
+        if self.calibrating or self.outfit_gen != st.outfit_gen or self.character_gen != st.character_gen:
+            return False
+        form = st.draw_form()
+        if form and self._near_me() and not hasattr(self.puppets[form].model, "hit"):
+            return False  # a 2D body: drawn in this window
+        if st.transform_progress() is not None or st.wheel.open or st.particles or st.core.visible:
+            return False
+        if st.ov.bubble and time.monotonic() < st.ov.bubble_until:
+            return False
+        return not (st.ov.hud or st.ov.confirm)
+
+    def _logic(self) -> tuple[int, int, Puppet | None]:
+        """A frame's work besides drawing: the stage tick (primary), and the puppet placed and
+        updated (the 3D body gets its frame here). Returns the cursor and the puppet to draw."""
         st = self.stage
         cx, cy = win32.cursor_pos()
         if self.primary:
@@ -202,8 +225,7 @@ class MonitorWindow(QOpenGLWidget):
                     w.wake()
         l, t, r, b = self.rect_px
         form = st.draw_form()
-        drew = False
-        hit = None  # the 3D body answers hit tests itself (Godot draws her, not this window)
+        pup = None
         if self._near_me() and self.isVisible():
             self._drawn_body_only(form)
         if form and self._near_me():
@@ -219,13 +241,48 @@ class MonitorWindow(QOpenGLWidget):
             gx, gy = (g[0] - l, g[1] - t) if g else (x - l, y - t - pup.height * 0.6)
             pup.model.Drag(gx, gy)
             pup.model.Update()
+        self.cursor_here = l <= cx < r and t <= cy < b
+        return cx, cy, pup
+
+    def _tick_only(self) -> None:
+        """A blank frame: the logic without a repaint, until something needs drawing."""
+        if not self.isVisible():
+            return  # hidden: no frames at all, as before; showing the window repaints it
+        if self.calibrating or not self._blank():
+            self.update()  # back to painting; frameSwapped drives the frames again
+            return
+        cx, cy, pup = self._logic()
+        if self.cursor_here:
+            l, t, _, _ = self.rect_px
+            hit = getattr(pup.model, "hit", None) if pup else None
+            self.stage.cursor_on_her = bool(hit and hit(cx - l, cy - t)) or self.stage.hit_overlay(cx, cy) is not None
+        self._tick_timer.start(int(self._frame_cap() * 1000) or 16)
+
+    def _frame_cap(self) -> float:
+        return max(self.min_frame_s, CALM_FRAME_S if self.stage.calm else 0.0)
+
+    def paintGL(self) -> None:
+        live2d.clearBuffer()
+        if self.outfit_gen != self.stage.outfit_gen:  # new outfit, mid-puff: reload and re-measure
+            self._load_puppets()
+        if self.character_gen != self.stage.character_gen:
+            self._tune()
+        if self.calibrating:
+            self._calibrate()
+            return
+        st = self.stage
+        cx, cy, pup = self._logic()
+        l, t, r, b = self.rect_px
+        drew = False
+        hit = None  # the 3D body answers hit tests itself (Godot draws her, not this window)
+        if pup is not None:
             pup.model.Draw()
             drew = True
             hit = getattr(pup.model, "hit", None)
-        self.cursor_here = l <= cx < r and t <= cy < b
         if self.cursor_here:
             on_her = hit(cx - l, cy - t) if hit else drew and self._alpha_at(cx - l, cy - t) > 8
             st.cursor_on_her = on_her or st.hit_overlay(cx, cy) is not None
+        self.blank_last = self._blank()
         if self._near_me() or st.transform_progress() is not None:
             Painter(self, (l, t), self.dpr, st).paint()
             drew = True
