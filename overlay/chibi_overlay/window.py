@@ -178,15 +178,21 @@ class MonitorWindow(QOpenGLWidget):
         log.debug("resized: %dx%d logical, dpr %.2f, fb %s, rect %s, feet %s",
                  w, h, self.dpr, self._fb(), self.rect_px, self.stage.feet)
 
+    @staticmethod
+    def screen_at_feet(stage: Stage):
+        """(QScreen, monitor rect) under her feet, or (None, rect) when Qt has no screen there."""
+        x, y = stage.feet
+        mon = stage.ground.monitor_at(x, y - 1)
+        cx, cy = (mon.left + mon.right) // 2, (mon.top + mon.bottom) // 2
+        scr = QGuiApplication.screenAt(QPoint(cx, cy)) or next(
+            (s for s in QGuiApplication.screens() if s.geometry().contains(QPoint(cx, cy))), None)
+        return scr, mon
+
     def _follow(self) -> None:
         """One GL window follows her across monitors (a second window's context drew
         the rigs untextured). It hops when her feet cross into another monitor."""
-        x, y = self.stage.feet
-        mon = self.stage.ground.monitor_at(x, y - 1)
+        scr, mon = self.screen_at_feet(self.stage)
         if tuple(mon) != self.on_monitor:
-            cx, cy = (mon.left + mon.right) // 2, (mon.top + mon.bottom) // 2
-            scr = QGuiApplication.screenAt(QPoint(cx, cy)) or next(
-                (s for s in QGuiApplication.screens() if s.geometry().contains(QPoint(cx, cy))), None)
             if scr is None:
                 return
             log.info("following her to %s %s", scr.name(), tuple(mon))

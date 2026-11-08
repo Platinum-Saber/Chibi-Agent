@@ -82,8 +82,15 @@ def main() -> None:
             link.send(voice_msg(stage.character.voice))
     link.connected.connect(send_voice)
     windows: list[MonitorWindow] = []
-    # One window that follows her between monitors (see MonitorWindow._follow).
-    windows.append(MonitorWindow(primary, stage, True, windows))
+    # One window that follows her between monitors (see MonitorWindow._follow). It starts on the
+    # monitor of her home spot: created on the primary monitor, it hopped to her home ~1 s after
+    # calibrating, as it faded in, and Qt's GL compositing (QRhi, Qt6Gui.dll+0x27d9cd) crashed on
+    # that screen change at startup now and then (every overlay crash since 2026-10-31).
+    start_screen, start_mon = MonitorWindow.screen_at_feet(stage)
+    windows.append(MonitorWindow(start_screen or primary, stage, True, windows))
+    if start_screen is not None:
+        windows[0].on_monitor = tuple(start_mon)  # already there: no hop on the first frame
+        log.info("starting on %s %s (her home)", start_screen.name(), tuple(start_mon))
     app.setQuitOnLastWindowClosed(False)  # the tray keeps her alive while hidden
     win = windows[0]
     fullscreen = {"exe": None}
