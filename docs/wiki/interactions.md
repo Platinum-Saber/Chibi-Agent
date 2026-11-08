@@ -57,6 +57,7 @@ Hold the left button on her for 0.6 s (`LONG_PRESS_S`) without moving: she turns
   - **The throw:** her release velocity is the cursor's movement over the last 0.1 s, capped at 4200 px/s. Faster than 1500 px/s (`THROW_SPEED`) counts as thrown.
   - **Physics** (`body/physics.py`, a port of Saber-Theme's `MascotPhysics`): gravity 2600 px/s², walls bounce at 0.55, the floor at 0.32 with 0.6 friction, and she stands once a bounce is slower than 260 px/s. All speeds are at 96 dpi, multiplied by the monitor's scale.
   - **Floor and walls:** the floor is the taskbar top, or the focused window's title-bar top. The walls are the monitor edges, so she can fly from one monitor to the next where they touch. The ceiling stops her head.
+- **Smoothness:** while she's held, carried, turned, thrown or falling, her frames follow the screen's refresh (vsync). Once she's calm again she drops to 30 fps to save CPU ([Architecture → Overlay](architecture.md#overlay)). A timer-paced version (2026-11-08) made carrying her jittery, so fast moves stay on vsync.
 - **Landing** (`Brain.land`; Saber's rules of 2026-10-26; no dizziness after falls any more):
   - **Thrown, or slammed into a screen edge faster than 900 px/s (`WALL_HURT`):** she cries for 3 s.
   - **Dropped from more than half the screen's height (`HIGH_DROP`):** a hard landing. The 3D body lands feet first with "Hard Landing" from 0.6 s, 2.1 s back to standing.

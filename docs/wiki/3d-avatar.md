@@ -26,6 +26,7 @@ agent ──WS (unchanged)── overlay (Python, Qt)                     Godot 
   - it's 1 px short because a window covering the whole monitor counts as a fullscreen game to any fullscreen watcher, and the agent would free its VRAM;
   - clicks keep landing on the overlay window, which asks `GodotModel.hit()`: a point-in-hull test against the hull Godot sent with the last frame.
 - **Smooth movement:** Godot draws on its own vsync, out of step with the overlay's ticks, so it carries her on at the frame's velocity (up to 50 ms) instead of stepping unevenly.
+- **Frame rate** (2026-11-08): each frame carries `fps`. It's 30 while she's calm (idle, asleep or an idle moment, nothing moving: `Stage.calm`) and 60 as soon as anything moves. A hidden renderer drops to 5. Godot's CPU follows its frame rate, so this halved it (idle 686 → 256 ms of CPU per second, with the Rust coat query below). While the overlay window has nothing to draw over her, the overlay sends her frames without repainting itself ([Architecture → Overlay](architecture.md#overlay)).
 - **Lifetime:**
   - one renderer per overlay, shared by every puppet using it;
   - switching to 2D hides its window at once and ends it 0.5 s later;
@@ -56,7 +57,7 @@ Any humanoid VRM 0.x or 1.0 works in their place. Switching between 3D variants 
 - **Per-take tuning:** `start` (seconds into the take), `lift` (hips up or down), `keep_height`, `loop=false`, and per-file settings for the sleep poses.
 - **Fallback:** a slot without takes plays its keyed clip from `clips.gd` (poses in degrees per bone, applied Z, Y, then X; the right side mirrors the left). `--source=keyed` turns Mixamo off for comparison.
 - **Blending:** `raphael.gd` crossfades between clips over 0.25 s (quaternion slerp) and sets only the humanoid bones. On top it layers breath, blinks, gaze, the overlay's params and an **expression mixer** that reads godot-vrm's per-expression blend-shape tracks, so a mood, a blink and a mouth shape can mix.
-- **Coat clearance:** `coat_clearance.gd` keeps her hands out of the coat. It fits three hidden convex volumes to the torso and hem, checks 48 spherical probes on the forearms, palms and fingers, and corrects only the upper-arm, lower-arm and wrist rotations, after the clip and before the spring bones (`--coat-clearance=off` to compare).
+- **Coat clearance:** `coat_clearance.gd` keeps her hands out of the coat. It fits three hidden convex volumes to the torso and hem, checks 48 spherical probes on the forearms, palms and fingers, and corrects only the upper-arm, lower-arm and wrist rotations, after the clip and before the spring bones (`--coat-clearance=off` to compare). The per-frame query (where each probe is, how far it must move) runs in Rust when the `chibi_godot` extension is loaded (`overlay3d/native`, built into `overlay3d/bin/` by deploy): 0.30 ms a frame instead of 1.3–1.6 ms in GDScript, with identical results (`--coat-parity`; `--coat-gd` forces the GDScript query).
 
 ### Mood → clip → Mixamo take
 | Mood or moment | Slot | Mixamo take(s) | Expression |

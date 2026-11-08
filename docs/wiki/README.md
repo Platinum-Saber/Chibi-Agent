@@ -11,6 +11,7 @@ How Raphael looks and moves on the desktop: her 2D and 3D bodies, how the overla
 ## Pages
 | Page | What it covers |
 |---|---|
+| [Architecture](architecture.md) | How Raphael is built: the processes and how they talk, a spoken turn end to end, then each core component from the inside (agent, chat models, overlay, 3D renderer, voice, shared code, the Rust modules), with measured costs. |
 | [The 2D avatar](2d-avatar.md) | Her chibi: Saber's casual-coat art from `svg-rig`, driven as a sprite pack; the Live2D rigs, rig maps, moods and expressions, with a GIF of each pose. |
 | [The 3D avatar](3d-avatar.md) | Her full-size 3D body: the Godot 4.7 renderer the overlay drives (`overlay3d/`), the VRMs, Mixamo motions, expressions, props, render quality and budgets, with a GIF of each clip. |
 | [Forms, bodies and outfits](forms-and-bodies.md) | Chibi and serious forms, 2D and 3D bodies, outfits, the tray's 2D/3D switch and the transform between forms. |
@@ -28,8 +29,10 @@ How Raphael looks and moves on the desktop: her 2D and 3D bodies, how the overla
 | Panels and core | `overlay/chibi_overlay/hud.py`, `core_fx.py` | fonts in `ChibiAgent\fonts` |
 | Voice reactions | `shared/chibi_shared/reactions.py`, `agent/chibi_agent/reactions.py` | clip cache in `%LOCALAPPDATA%\ChibiAgent\clips` |
 | UI sounds | `overlay/chibi_overlay/sounds.py` | `[overlay] sounds_dir` |
+| Frame pacing | `overlay/chibi_overlay/stage.py` (`calm`), `window.py`, `overlay3d/main.gd` (`_set_fps`) | |
+| Rust modules | `native/` (`chibi_native`, the agent), `overlay3d/native/` (`chibi_godot`, coat clearance) | built by `packaging\deploy.ps1`; `overlay3d/bin/` |
 
-The sources of truth stay `docs/character.md` (her design and the mood table), `docs/architecture.md` (overlay internals) and `overlay3d/README.md` (the 3D body). These pages pull them together and add the details from the code.
+The sources of truth stay `docs/character.md` (her design and the mood table), `docs/architecture.md` (the processes, messages and internals), `overlay3d/README.md` (the 3D body) and `docs/perf-report-2026-11-08.md` (the measurements). These pages pull them together and add the details from the code.
 
 ## Licences, in short
 - The 3D models are rurune's "Rimuru Tempest (fanmodel)" with Saber's edits: personal use only, no redistribution, no commercial use. The VRMs never go into git or a release. This wiki shows them in GIFs because Saber decided to (2026-10-27).
