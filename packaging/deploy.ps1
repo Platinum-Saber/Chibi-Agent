@@ -51,6 +51,26 @@ Write-Host "== Setup" -ForegroundColor Cyan
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$Dest\packaging\setup.ps1"
 if ($LASTEXITCODE -ne 0) { throw "setup failed" }
 
+# 5b. Rust experiment (native\, not shipped): the chibi_native wheel for the agent's process
+# snapshot. Setup's `uv sync` removes it, so it goes in afterwards. Without cargo the agent
+# falls back to psutil.
+$cargo = Join-Path $env:USERPROFILE ".cargo\bin"
+if (Test-Path (Join-Path $cargo "cargo.exe")) {
+    Write-Host "== Rust module (chibi_native)" -ForegroundColor Cyan
+    $env:PATH = "$cargo;$env:PATH"
+    $agentPy = Join-Path $Dest "agent\.venv\Scripts\python.exe"
+    Push-Location (Join-Path $Root "native")
+    try {
+        & uvx maturin build --release -o target\wheels -i $agentPy
+        if ($LASTEXITCODE -ne 0) { throw "building chibi_native failed" }
+        $whl = Get-ChildItem target\wheels\chibi_native-*.whl | Sort-Object LastWriteTime | Select-Object -Last 1
+        & uv pip install --python $agentPy --reinstall $whl.FullName
+        if ($LASTEXITCODE -ne 0) { throw "installing chibi_native failed" }
+    } finally { Pop-Location }
+} else {
+    Write-Host "== No Rust toolchain: the agent uses psutil for its process snapshot" -ForegroundColor Yellow
+}
+
 # 6. Godot imports the models and motions now, so her first 3D start is quick
 Write-Host "== Importing the 3D models" -ForegroundColor Cyan
 $godot = Join-Path $Dest "godot\Godot_v4.7.2-stable_win64.exe"
