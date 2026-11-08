@@ -100,3 +100,31 @@ Saber asked to move as much Python as possible to Rust and measure it, even for 
 - No errors in the agent, overlay or voice logs; the Rust module loads in all three venvs.
 
 The gains are per event, not at idle: a reminder phrase, startup (−0.4 s of agent import), each notification poll, the first use of a pose (now preloaded) and the walk build. None of them shows in an idle CPU sample.
+
+## Rust everywhere: phase B, a Rust agent process (`agent-rs/`)
+`raphael-agent.exe` replaces `python -m chibi_agent` and speaks the same protocol, so the Python overlay and voice run against it unchanged. It has:
+- the hub (`run.json`, token handshake, lip relay) and the supervisor (kill-on-close job, backoff);
+- the `WH_KEYBOARD_LL` hold-to-talk hook;
+- the turn loop: markers, the URGENT warning, the claim nudge, barge-in, history;
+- Ollama text/vision routing, with the model warmed on push-to-talk;
+- memory recall, remember and logging over the same `memory.db` through sqlite-vec;
+- the confirmation gate and seven core tools (`get_time`, `open_app`, `remember`, `recall_memory`, `set_reminder`, `look_at_screen`, `run_shell`);
+- reminders, using `native/src/when.rs`;
+- the tray's quit, restart and mute.
+
+It doesn't have Google, the mail and notification watchers, briefings, memory relief, gaming mode, memory mining or the tool picker. `agent-rs/tests/smoke.py` passes end to end, and every message decodes with the pydantic protocol.
+
+Live, deployed, the same four spoken tests on each (a question, remember, a reminder, look at the screen), then a 60 s idle sample:
+
+| | Python agent | Rust agent |
+|---|---|---|
+| Process start → voice connected | 3.1 s | 1.7 s |
+| Process start → ready | ~0.8 s to its first log line | 0.02 s |
+| Private memory / working set | 46 MB / 77 MB | **6 MB / 19 MB** |
+| Idle CPU | 1.0 ms/s | ~0 ms/s |
+| Release → first audio, warm turns | 1.6–2.5 s (one 3.95 s) | 1.45–1.82 s |
+| The four tests | all work | all work |
+
+The first-audio times aren't a controlled comparison: they're different turns, and the chat model and the voice set most of that time. What the Rust agent clearly saves is the agent's own memory (−40 MB), startup, and its idle CPU. The rest of Raphael (overlay, Godot, voice, Ollama) is the same in both runs, and it's where nearly all her CPU and memory go.
+
+**The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
