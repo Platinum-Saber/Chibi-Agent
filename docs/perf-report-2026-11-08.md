@@ -67,3 +67,29 @@ The snapshot runs on the agent's event loop, up to three times per relief pass, 
 ## Next, if wanted
 - The chat model (`llama-server`, 6.6 GB private) is now the largest user; the 11 s first reply after it unloads is its cold load.
 - A larger Rust piece (the agent or the overlay) would save CPU and some tens of MB, not gigabytes: the models stay the same size.
+
+## Rust everywhere: phase A (branch `rust/everything`)
+Saber asked to move as much Python as possible to Rust and measure it, even for small gains. Rule: a port stays only if it's faster; each has a Python fallback and a parity test (`agent/tests/test_native_*.py`, `overlay/tests/test_native_sprites.py`, `voice/tests/test_native_lipsync.py`). Per-call numbers: `spikes/perf/bench_rust_modules.py`.
+
+| Port | Python | Rust | Kept? |
+|---|---|---|---|
+| `schedulers.parse_when` (dateparser) | 1.9–2.4 ms a phrase; `import dateparser` 679 ms at startup | 4 µs; dateparser imported only for phrases Rust doesn't know | **yes**: agent import 1.43 → 1.03 s. Also fixes dateparser's year-end bug (a time said on 31 Dec that rolls to tomorrow became 1 Dec of next year) |
+| `memrelief.ws_mb` (psutil) | 10.5 ms | 1.9 µs | **yes** |
+| `memrelief.ram_percent` | 56 µs | 3 µs | **yes** |
+| `memrelief.window_pids` | 330 µs | 118 µs | **yes** |
+| `mail_labels.rules_*` | 2.7 µs | 1.2 µs | **yes** |
+| Notification listing (pywinrt → `windows` crate) | 3.30 s wall, 0.219 s CPU (23 toasts) | 2.58 s / 0.031 s (seen toasts' text not re-read), GIL released | **yes** |
+| Sprite pose load (Qt decode + numpy bounds) | 75.9 ms a pose, in the frame | 40.1 ms, decode outside the GIL; all poses preloaded on a thread (1.4 s) | **yes**, bit-identical |
+| Walk-frame build | 1.20 s | 0.70 s (blend + source decode in Rust) | **yes**, byte-identical |
+| Lip-sync levels | 568 µs per 4 s | 157 µs | **yes** |
+| `briefing.compose` | 107 µs | 338 µs | no: datetime conversion across the boundary costs more than the work |
+| `SentenceSplitter` | 70–77 µs a reply | 193–277 µs | no: one call per token; Python's `re` is C |
+| Orchestrator patterns (fancy-regex) | 20 µs | 60 µs | no |
+| `own_stack` / `protected` | 300 / 458 µs | 318 / 457 µs | no: converting 320 process rows costs what the logic does |
+| `lip` message fast path | 19 µs a frame | 46 µs | no: pydantic-core is already Rust |
+| Overlay `Stage.tick`, brain, physics | 21 µs a frame (0.6 ms of CPU a second) | not ported | the whole tick is under 1 % of the overlay's CPU; per-frame boundary calls would cost more |
+| Voice `speakable` / `calm` / `trim_tail` | 15 / 20 / 91 µs a sentence | not ported | regexes (slower through Rust, above) and vectorised numpy |
+
+**Found on the way:** `sprites._alpha` returned a numpy view into a temporary QImage's freed buffer: an access violation in `_make` for a PNG Qt didn't load as ARGB32. Fixed with a copy.
+
+**What decides it:** Rust wins where Python does real work per call: parsing, scanning images, Windows APIs through psutil or pywinrt, loops over pixels. It loses where the Python already calls C (`re`, pydantic-core, numpy) and the call is small, because crossing into Rust and converting the data costs more than the work. Every fallback passes the full suites with `chibi_native` hidden (agent 229, overlay 237, voice 39).
