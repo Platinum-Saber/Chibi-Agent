@@ -169,10 +169,43 @@ fn snapshot(py: Python<'_>) -> Vec<procs::Row> {
     py.allow_threads(procs::snapshot)
 }
 
+/// Unit vectors kept on the Rust side (agent/chibi_agent/tools/select.py: the tool families),
+/// so each turn passes only its query: cosine similarity to every vector, in order.
+#[pyclass(frozen)]
+struct CosineIndex {
+    units: Vec<Vec<f32>>,
+}
+
+fn unit(v: &[f32]) -> Vec<f32> {
+    let n = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+    if n == 0.0 { vec![0.0; v.len()] } else { v.iter().map(|x| (*x as f64 / n) as f32).collect() }
+}
+
+#[pymethods]
+impl CosineIndex {
+    #[new]
+    fn new(vectors: Vec<Vec<f32>>) -> Self {
+        CosineIndex { units: vectors.iter().map(|v| unit(v)).collect() }
+    }
+
+    fn scores(&self, query: Vec<f32>) -> Vec<f32> {
+        let q = unit(&query);
+        self.units
+            .iter()
+            .map(|u| u.iter().zip(&q).map(|(a, b)| (*a as f64) * (*b as f64)).sum::<f64>() as f32)
+            .collect()
+    }
+
+    fn __len__(&self) -> usize {
+        self.units.len()
+    }
+}
+
 #[pymodule]
 fn chibi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(levels, m)?)?;
     m.add_function(wrap_pyfunction!(snapshot, m)?)?;
+    m.add_class::<CosineIndex>()?;
     Ok(())
 }
 
