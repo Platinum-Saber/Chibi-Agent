@@ -82,6 +82,23 @@ try {
         & $Ollama pull $m
         if ($LASTEXITCODE -ne 0) { throw "ollama pull $m failed" }
     }
+    # Her everyday model: qwen3.5:4b without its vision projector (same weights, template and
+    # tool parser). It loads faster (5.4 vs ~7 s) in ~870 MB less VRAM; only screen reading
+    # loads the full model (agent/chibi_agent/llm.py, [ollama] vision_model).
+    $text = "qwen3.5-text:4b"
+    & $Ollama show $text *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "-- $text (qwen3.5:4b without vision)"
+        $seenFrom = $false
+        $lines = & $Ollama show --modelfile "qwen3.5:4b" | Where-Object {
+            if ($_ -match '^FROM ') { $keep = -not $seenFrom; $seenFrom = $true; $keep }
+            else { $_ -match '^(TEMPLATE|RENDERER|PARSER|PARAMETER) ' }
+        }
+        $mf = Join-Path $env:TEMP "raphael-text.Modelfile"
+        Set-Content $mf -Value $lines -Encoding ascii
+        & $Ollama create $text -f $mf
+        if ($LASTEXITCODE -ne 0) { throw "ollama create $text failed" }
+    }
 
     # Where her voice models live: config.toml, with %APPDATA%\ChibiAgent\config.toml's overrides
     $py = Join-Path $Root "agent\.venv\Scripts\python.exe"
