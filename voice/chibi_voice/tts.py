@@ -74,11 +74,11 @@ _SCALES = ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, 
 
 
 def words(n: int) -> str:
-    """186 -> 'one hundred eighty-six'."""
+    """186 -> 'one hundred eighty six'. No hyphens: F5 reads 'forty-nine' as 'forty, nine'."""
     if n < 20:
         return _ONES[n]
     if n < 100:
-        return _TENS[n // 10] + ("-" + _ONES[n % 10] if n % 10 else "")
+        return _TENS[n // 10] + (" " + _ONES[n % 10] if n % 10 else "")
     if n < 1000:
         return _ONES[n // 100] + " hundred" + (" " + words(n % 100) if n % 100 else "")
     for size, name in _SCALES:
@@ -88,7 +88,7 @@ def words(n: int) -> str:
 
 
 def _year(n: int) -> str:
-    """1947 -> 'nineteen forty-seven', 2026 -> 'twenty twenty-six', 2005 -> 'two thousand five'."""
+    """1947 -> 'nineteen forty seven', 2026 -> 'twenty twenty six', 2005 -> 'two thousand five'."""
     hi, lo = divmod(n, 100)
     if lo == 0:
         return words(n) if n % 1000 == 0 else words(hi) + " hundred"
@@ -103,10 +103,9 @@ _ORD = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eig
 
 def _ordinal(m: re.Match) -> str:
     w = words(int(m.group(1)))
-    head, _, last = w.rpartition(" ") if " " in w else ("", "", w)
-    pre, dash, tail = last.rpartition("-")
-    tail = _ORD.get(tail) or (tail[:-1] + "ieth" if tail.endswith("y") else tail + "th")
-    return (head + " " if head else "") + pre + dash + tail
+    head, _, last = w.rpartition(" ")
+    last = _ORD.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
+    return (head + " " if head else "") + last
 
 
 def _number(m: re.Match) -> str:
@@ -147,7 +146,9 @@ _SPEAK = [(re.compile(r"\$(\d[\d,]*)\.(\d\d)\b"), _money),           # $4.99 -> 
            lambda m: f"{m[1]} {_MONTHS[m[2].lower()]}"),               # 06 Nov -> 6 November
           (re.compile(r"(?<=[A-Za-z])(?=\d)"), " "),                   # qwen3 -> qwen 3
           (re.compile(r"\b(\d+)(?:st|nd|rd|th)\b"), _ordinal),         # 21st -> twenty-first
-          (re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)|\d+"), _number)]      # 186 -> one hundred eighty-six
+          (re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)|\d+"), _number),      # 186 -> one hundred eighty six
+          # F5 pauses at a hyphen: 'forty-nine' had a 0.25 s gap in 3 takes of 3, 'forty nine' none
+          (re.compile(r"(?<=[A-Za-z])-(?=[A-Za-z])"), " ")]
 
 
 def speakable(text: str) -> str:
