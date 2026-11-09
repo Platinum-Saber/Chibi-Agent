@@ -1,6 +1,6 @@
 //! Her memory (agent/chibi_agent/memory/): the same memory.db, its facts and summaries searched
 //! with sqlite-vec (loaded from the Python agent's venv: sqlite_vec/vec0.dll), conversations
-//! logged, reminders stored. Mining finished conversations for facts stays with the Python agent.
+//! logged, reminders stored; finished conversations are mined for facts in mining.rs.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -179,6 +179,44 @@ impl Memory {
         }
         let _ = db.execute("UPDATE conversations SET ended=? WHERE id=?", params![n, id]);
         c.last = n;
+    }
+
+    /// Store.messages: (role, content) of one conversation, in order.
+    pub fn messages(&self, conv_id: i64) -> Vec<(String, String)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT role, content FROM messages WHERE conv_id=? ORDER BY ts") else { return vec![] };
+        st.query_map(params![conv_id], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Store.unextracted: conversations that ended before `before` and haven't been mined yet.
+    pub fn unextracted(&self, before: f64) -> Vec<i64> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT id FROM conversations WHERE extracted=0 AND ended IS NOT NULL AND ended < ?") else { return vec![] };
+        st.query_map(params![before], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Store.set_summary: the summary (and its vector) stored, the conversation marked mined.
+    pub fn set_summary(&self, conv_id: i64, summary: &str, vec: Option<&[f32]>) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute("UPDATE conversations SET summary=?, extracted=1 WHERE id=?", params![summary, conv_id]);
+        if let Some(v) = vec {
+            let _ = db.execute("DELETE FROM vec_convs WHERE rowid=?", params![conv_id]);
+            let _ = db.execute("INSERT INTO vec_convs(rowid, embedding) VALUES (?,?)", params![conv_id, blob(v)]);
+        }
+    }
+
+    /// The live conversation (id, last turn), for the miner.
+    pub fn live_conversation(&self) -> (Option<i64>, f64) {
+        let c = self.conv.lock().unwrap();
+        (c.id, c.last)
+    }
+
+    /// After mining the live conversation, the next turn starts a new one.
+    pub fn end_conversation(&self, conv_id: i64) {
+        let mut c = self.conv.lock().unwrap();
+        if c.id == Some(conv_id) {
+            c.id = None;
+        }
     }
 
     pub fn add_reminder(&self, text: &str, due: f64) -> i64 {

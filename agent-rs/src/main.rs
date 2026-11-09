@@ -16,6 +16,7 @@ mod llm;
 mod mailwatch;
 mod mail_labels;
 mod memory;
+mod mining;
 mod notify;
 mod orch;
 mod reactions;
@@ -111,6 +112,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(orch::reminders(agent.clone()));
     tokio::spawn(notify::watch(agent.clone(), cfg.clone()));
     tokio::spawn(mailwatch::watch(agent.clone(), cfg.clone()));
+    tokio::spawn(mining::run(agent.clone()));
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
     hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);
@@ -130,6 +132,13 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     info!("main", "quitting");
+    // main.py's order: mine what's left (30 s at most), then free the GPU (5 s), then the others quit
+    if let Some(mem) = agent.mem.clone() {
+        if tokio::time::timeout(Duration::from_secs(30), mining::extract_due(&llm, &mem, true)).await.is_err() {
+            warn!("main", "memory extraction at quit took over 30 s; the rest waits for the next start");
+        }
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(5), llm.unload()).await;
     hub.send("overlay", util::msg("quit", json!({})));
     hub.send("voice", util::msg("quit", json!({})));
     sup.stop(Duration::from_secs(3)).await;

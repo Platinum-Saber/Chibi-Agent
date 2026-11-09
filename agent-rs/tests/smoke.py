@@ -189,11 +189,15 @@ async def main():
     print(f"raphael-agent private memory: {priv} MB")
     await ov.send(p.encode(p.Command(name="quit")))
     try:
-        proc.wait(10)
+        proc.wait(45)  # mining the conversation first: up to 30 s, then unloading the models
         check(True, "quits on the tray's quit")
     except subprocess.TimeoutExpired:
         proc.kill()
         check(False, "quits on the tray's quit")
+    import sqlite3
+    db = sqlite3.connect(tmp / "Roaming" / "ChibiAgent" / "memory.db")
+    mined = db.execute("SELECT COUNT(*), MAX(summary) FROM conversations WHERE extracted=1").fetchone()
+    check(mined[0] >= 1 and mined[1], f"the conversation is mined at quit: {mined[1]!r}")
     stop.set()
     for t in tasks:
         t.cancel()
