@@ -3,7 +3,7 @@
 //! Selection is by family, so multi-step flows keep their partners (search_files -> move_file).
 //! Each family has a descriptor for nomic-embed-text; anything unsure falls back to every tool.
 //! The families and descriptors are Python's, including the ones whose tools this agent doesn't
-//! have yet (mail, calendar, web, lookups), so the scores and cut-offs are the same.
+//! have yet (mail, calendar), so the scores and cut-offs are the same.
 
 use std::collections::HashSet;
 use std::sync::Mutex;

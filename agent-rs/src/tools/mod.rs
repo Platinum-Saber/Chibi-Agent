@@ -2,7 +2,7 @@
 //! side_effect/confirm flags, timeouts and summaries as the Python registry, so the model sees the
 //! same schemas (tests/registry.json is the Python registry, dumped). Side-effect tools go through
 //! the confirmation gate (orch.rs); runner.py's timeouts, truncation and audit log are `execute`.
-//! Not here yet: calendar, gmail and the web tools.
+//! Not here yet: calendar and gmail.
 
 mod apps;
 mod clipboard;
@@ -16,6 +16,7 @@ mod reminders;
 pub mod select;
 mod shell;
 mod system;
+mod web;
 mod win;
 
 use std::io::Write;
@@ -25,7 +26,6 @@ use base64::Engine;
 use chrono::Local;
 use serde_json::{json, Map, Value};
 
-pub use files::configure;
 pub use reminders::{say_when, REMINDERS_CHANGED};
 
 use crate::llm::Ollama;
@@ -95,7 +95,20 @@ pub const TOOLS: &[Tool] = &[
     t("system_info", "Battery, CPU, RAM, GPU memory, disk.", &[("what", "battery, cpu, ram, vram, disk or all", false)], false),
     t("focused_window", "The app and window in front.", &[], false),
     t("running_apps", "Apps with open windows.", &[], false),
+    t("open_url", "Open a web page in the browser.", &[("url", "The full URL", true)], true),
+    t("web_search", "Search the web or YouTube.",
+      &[("query", "What to search for", true), ("site", "'web' (default) or 'youtube'", false)], true),
+    t("news", "Latest news headlines, online.", &[("topic", "What about; empty = top stories", false)], true),
+    t("weather", "Weather now and the next days, online.", &[("place", "City; empty = home", false)], true),
+    t("price", "Stock, crypto or currency price, online.", &[("what", "e.g. 'NVDA', 'Apple', 'bitcoin', 'USD to LKR'", true)], true),
+    t("look_up", "Look up a fact you are unsure of, on Wikipedia.", &[("query", "The topic", true)], true),
 ];
+
+/// config.toml: [tools] allowed_roots for the file tools, [web] for the lookups.
+pub fn configure(cfg: &Value) {
+    files::configure(cfg);
+    web::configure(cfg.get("web"));
+}
 
 pub fn get(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.name == name)
@@ -151,6 +164,12 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "recycle_bin_action" if a("action").to_lowercase() == "open" => "Open the Recycle Bin".into(),
         "recycle_bin_action" => format!("Restore '{}' from the Recycle Bin", a("name")),
         "run_shell" => format!("Run: {}", a("command")),
+        "open_url" => format!("Open {}", a("url")),
+        "web_search" => format!("Search {} for '{}'", if a("site").is_empty() { "the web".to_string() } else { a("site") }, a("query")),
+        "news" => format!("Look up news online: {}", if a("topic").is_empty() { "top stories".to_string() } else { a("topic") }),
+        "weather" => format!("Check the weather online for {}", [a("place"), web::home()].into_iter().find(|s| !s.is_empty()).unwrap_or_else(|| "home".into())),
+        "price" => format!("Look up the price of {} online", a("what")),
+        "look_up" => format!("Look up '{}' on Wikipedia", a("query")),
         // `f"{name} {args}"`: the dict's repr
         _ => format!("{name} {{{}}}", args.iter().map(|(k, v)| format!("'{k}': '{}'", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")),
     }
@@ -306,6 +325,18 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
             let cmd = a.s("command");
             blocking(move || shell::run_shell(&cmd)).await
         }
+        "open_url" => {
+            let u = a.s("url");
+            blocking(move || web::open_url(&u)).await
+        }
+        "web_search" => {
+            let (q, site) = (a.s("query"), a.s("site"));
+            blocking(move || web::web_search(&q, &site)).await
+        }
+        "news" => web::news(&a.s("topic")).await,
+        "weather" => web::weather(&a.s("place")).await,
+        "price" => web::price(&a.s("what")).await,
+        "look_up" => web::look_up(&a.s("query")).await,
         _ => ok(format!("Error: there is no tool named {name}.")),
     }
 }

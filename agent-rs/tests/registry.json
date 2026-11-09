@@ -470,5 +470,94 @@
   "side_effect": false,
   "confirm": false,
   "timeout_s": 30.0
+ },
+ {
+  "name": "open_url",
+  "description": "Open a web page in the browser.",
+  "params": [
+   [
+    "url",
+    "The full URL",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "web_search",
+  "description": "Search the web or YouTube.",
+  "params": [
+   [
+    "query",
+    "What to search for",
+    true
+   ],
+   [
+    "site",
+    "'web' (default) or 'youtube'",
+    false
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "news",
+  "description": "Latest news headlines, online.",
+  "params": [
+   [
+    "topic",
+    "What about; empty = top stories",
+    false
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "weather",
+  "description": "Weather now and the next days, online.",
+  "params": [
+   [
+    "place",
+    "City; empty = home",
+    false
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "price",
+  "description": "Stock, crypto or currency price, online.",
+  "params": [
+   [
+    "what",
+    "e.g. 'NVDA', 'Apple', 'bitcoin', 'USD to LKR'",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "look_up",
+  "description": "Look up a fact you are unsure of, on Wikipedia.",
+  "params": [
+   [
+    "query",
+    "The topic",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
  }
 ]

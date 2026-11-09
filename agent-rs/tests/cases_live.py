@@ -37,6 +37,15 @@ LIVE = [
     {"say": "Close Spotify.", "expect": "close_window", "args": {"title": "spotify"}},
     {"say": "Scan network", "expect": "network"},
     {"say": "Am I connected to the internet?", "expect": "network"},
+    # the web tools (2026-11-09: she had none, and tried open_app "Wikipedia")
+    {"say": "Search the web for benefits of coffee", "expect": "web_search", "args": {"query": "coffee"}},
+    {"say": "Go to Wikipedia and search for Einstein", "expect": "open_url", "args": {"url": "wikipedia"}},
+    {"say": "Open Wikipedia in browser", "expect": "open_url", "args": {"url": "wikipedia"}},
+    {"say": "Search YouTube for lo-fi music", "expect": "web_search", "args": {"site": "youtube"}},
+    {"say": "What's the weather in Kandy tomorrow?", "expect": "weather", "args": {"place": "kandy"}},
+    {"say": "How much is Nvidia stock?", "expect": "price", "args": {"what": "nv"}},
+    {"say": "What's the latest news on the election?", "expect": "news", "args": {"topic": "election"}},
+    {"say": "Who invented the transistor?", "expect": "look_up", "args": {"query": "transistor"}},
 ]
 TOOL_LINE = re.compile(r"orchestrator: tool (\w+) (\{.*\})$")
 

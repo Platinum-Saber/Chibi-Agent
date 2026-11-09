@@ -47,14 +47,21 @@ const CANT: &str = concat!(
 const WIDEN: &str = "(System: every tool is available now. If one fits the request, call it now; otherwise say so.)";
 
 /// persona.system_prompt: every tool, or only `names`, the ones picked for this request.
+/// persona._LOOKUPS: with any of these listed, she is told to look things up instead of guessing.
+const LOOKUPS: [&str; 4] = ["news", "weather", "price", "look_up"];
+
 fn system_prompt(names: Option<&[&str]>) -> String {
-    let listed: Vec<String> = tools::listing(names).iter().map(|(n, d)| format!("- {n}: {d}")).collect();
+    let listing = tools::listing(names);
+    let lookups = if listing.iter().any(|(n, _)| LOOKUPS.contains(n)) {
+        " For news, weather, prices or a fact you are unsure of, look it up online instead of guessing."
+    } else { "" };
+    let listed: Vec<String> = listing.iter().map(|(n, d)| format!("- {n}: {d}")).collect();
     let head = if names.is_some() { "You can act on the PC with these tools (the ones this request likely needs):" }
                else { "You can act on the PC with these tools:" };
     format!("{BASE}\n\n{head}\n{}\nWhen a request needs a tool, call the tool immediately, before writing any words; speak only \
              after you have its result. Words alone change nothing on the PC: never say an action is done unless a tool result says so. \
              Actions that change something are confirmed by Saber before they run, so call the tool \
-             directly; do not ask first. Answer directly only when no tool is needed.", listed.join("\n"))
+             directly; do not ask first. Answer directly only when no tool is needed.{lookups}", listed.join("\n"))
 }
 
 fn rx(cell: &'static OnceLock<fancy_regex::Regex>, p: &str) -> &'static fancy_regex::Regex {
@@ -643,6 +650,13 @@ mod tests {
         assert!(system_prompt(Some(&["media"])).contains("(the ones this request likely needs):\n- media: "));
         assert!(hit(cant_re(), "Answer. I cannot close that window.") && !hit(cant_re(), "I can't feel emotions."));
         let p = system_prompt(None);
-        assert!(p.contains("- open_app: Open an application by name.") && p.len() < 3400);
+        assert!(p.contains("- open_app: Open an application by name.") && p.len() < 3700);  // Python's limit
+    }
+
+    #[test]
+    fn prompt_tells_her_to_look_up_only_when_lookups_are_listed() {
+        let rule = "look it up online instead of guessing";
+        assert!(system_prompt(None).contains(rule));
+        assert!(!system_prompt(Some(&["open_app", "remember"])).contains(rule));
     }
 }
