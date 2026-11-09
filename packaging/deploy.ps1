@@ -95,7 +95,7 @@ if (Test-Path (Join-Path $cargo "cargo.exe")) {
     $sc.Arguments = "--root `"$Dest`""
     $sc.WorkingDirectory = $Dest
     $sc.IconLocation = "$Dest\assets\icon\raphael-launcher.ico"
-    $sc.Description = "Raphael with the Rust agent (experiment: core tools only)"
+    $sc.Description = "Raphael with the Rust agent (opt-in: local tools, no Google, web or briefings yet)"
     $sc.Save()
 } else {
     Write-Host "== No Rust toolchain: the agent uses psutil for its process snapshot" -ForegroundColor Yellow
