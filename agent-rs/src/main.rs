@@ -14,6 +14,7 @@ mod hotkey;
 mod llm;
 mod mail_labels;
 mod memory;
+mod notify;
 mod orch;
 mod reactions;
 mod screen;
@@ -104,6 +105,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let agent = orch::Agent::new(hub.clone(), llm.clone(), mem, picker);
     tokio::spawn(orch::reminders(agent.clone()));
+    tokio::spawn(notify::watch(agent.clone(), cfg.clone()));
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
     hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);

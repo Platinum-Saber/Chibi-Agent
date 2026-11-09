@@ -27,6 +27,7 @@ use chrono::Local;
 use serde_json::{json, Map, Value};
 
 pub use reminders::{say_when, REMINDERS_CHANGED};
+pub use files::shell_open;
 
 use crate::llm::Ollama;
 use crate::memory::Memory;

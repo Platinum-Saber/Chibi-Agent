@@ -262,6 +262,9 @@ struct St {
     voice_tune: Option<Value>,
     prev_vec: Option<Vec<f32>>,           // the last turn's query (select.rs PREV_WEIGHT)
     recent_tools: Vec<HashSet<String>>,  // tools called in the last few turns (sticky families)
+    notif_access: String,                // allowed | denied | unspecified | unknown ("" = not read yet)
+    gaming: bool,
+    cloud: Option<Vec<String>>,          // the last Cloud sent (notifywatch.push_cloud)
 }
 
 pub struct Agent {
@@ -317,8 +320,11 @@ impl Agent {
 
     pub fn connected(&self, role: &str) {
         if role == "overlay" {
-            let muted = self.st.lock().unwrap().muted;
-            self.overlay("state", json!({"muted": muted}));
+            self.push_state();
+            let cloud = self.st.lock().unwrap().cloud.clone();
+            if let Some(items) = cloud.filter(|c| !c.is_empty()) {
+                self.overlay("cloud", json!({"items": items}));
+            }
         } else if role == "voice" {
             if let Some(vt) = self.st.lock().unwrap().voice_tune.clone() {
                 self.hub.send("voice", vt);
@@ -378,15 +384,64 @@ impl Agent {
                     return false;
                 }
                 "mute" | "unmute" => {
-                    let muted = s("name") == "mute";
-                    self.st.lock().unwrap().muted = muted;
-                    self.overlay("state", json!({"muted": muted}));
+                    self.st.lock().unwrap().muted = s("name") == "mute";
+                    self.push_state();
                 }
+                "notif_access" => { tokio::spawn(crate::notify::ask_access(self.clone())); }
                 other => info!("controller", "command {other}: not in the Rust agent prototype"),
             },
             _ => {}
         }
         true
+    }
+
+    /// control.Controller.push_state: what the tray's check marks show.
+    pub fn push_state(&self) {
+        let (muted, gaming, access) = {
+            let st = self.st.lock().unwrap();
+            (st.muted, st.gaming, if st.notif_access.is_empty() { "unknown".to_string() } else { st.notif_access.clone() })
+        };
+        self.overlay("state", json!({"muted": muted, "gaming": gaming, "autostart": false,
+                                     "google_accounts": Vec::<String>::new(), "notif_access": access}));
+    }
+
+    pub fn notif_access(&self) -> String {
+        self.st.lock().unwrap().notif_access.clone()
+    }
+
+    /// The state is pushed when it changes (NotifyWatch.on_access).
+    pub fn set_notif_access(&self, access: &str) {
+        let changed = {
+            let mut st = self.st.lock().unwrap();
+            let c = st.notif_access != access;
+            st.notif_access = access.to_string();
+            c
+        };
+        if changed {
+            info!("notifywatch", "notification access: {access}");
+            self.push_state();
+        }
+    }
+
+    pub fn gaming(&self) -> bool {
+        self.st.lock().unwrap().gaming
+    }
+
+    /// notifywatch.push_cloud: sent only when it changes.
+    pub fn set_cloud(&self, items: Vec<String>) {
+        let changed = {
+            let mut st = self.st.lock().unwrap();
+            let c = st.cloud.as_ref() != Some(&items);
+            if c { st.cloud = Some(items.clone()); }
+            c
+        };
+        if changed {
+            self.overlay("cloud", json!({"items": items}));
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy()
     }
 
     /// Saber is talking to her, she is still speaking, a confirm is open or a turn is running.
