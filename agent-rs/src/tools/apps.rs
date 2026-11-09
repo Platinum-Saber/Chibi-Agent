@@ -4,8 +4,15 @@ use std::os::windows::process::CommandExt;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use std::mem::{size_of, zeroed};
 
+use serde_json::{json, Value};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::keybd_event;
+use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, PostMessageW, SetForegroundWindow, ShowWindow, WM_CLOSE};
+
+use super::win::{title, visible_windows};
 use super::{ok, Outcome, NO_WINDOW};
 
 static APPS: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
@@ -53,7 +60,64 @@ pub fn best_app(apps: &[(String, String)], name: &str) -> Option<usize> {
             return Some(i);
         }
     }
-    None
+    // difflib's close matches; `lower` is a dict in Python, so the last of equal names wins
+    let m = super::difflib::close_match(q, &lower, 0.6)?;
+    lower.iter().rposition(|l| l == m)
+}
+
+// --- windows -------------------------------------------------------------------------------
+fn find_window(q: &str) -> Option<HWND> {
+    let q = q.to_lowercase();
+    visible_windows().into_iter().find(|(_, t)| t.to_lowercase().contains(&q)).map(|(h, _)| h as HWND)
+}
+
+const SW_MINIMIZE: i32 = 6;
+const SW_MAXIMIZE: i32 = 3;
+const SW_RESTORE: i32 = 9;
+
+pub fn focus_window(t: &str) -> Outcome {
+    let Some(hwnd) = find_window(t) else { return ok(format!("No open window matches '{t}'.")) };
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        keybd_event(0x12, 0, 0, 0); // a tap of Alt lets SetForegroundWindow through
+        keybd_event(0x12, 0, 2, 0);
+        SetForegroundWindow(hwnd);
+    }
+    ok(format!("Focused '{}'.", title(hwnd, 256)))
+}
+
+pub fn arrange_window(t: &str, action: &str) -> Outcome {
+    let Some(hwnd) = find_window(t) else { return ok(format!("No open window matches '{t}'.")) };
+    let a = action.to_lowercase();
+    unsafe {
+        if a.starts_with("min") {
+            ShowWindow(hwnd, SW_MINIMIZE);
+        } else if a.starts_with("max") {
+            ShowWindow(hwnd, SW_MAXIMIZE);
+        } else if a.starts_with("rest") {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else if a == "left" || a == "right" {
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(mon, &mut mi);
+            let w = mi.rcWork;
+            let half = (w.right - w.left).div_euclid(2);
+            ShowWindow(hwnd, SW_RESTORE);
+            let x = if a == "left" { w.left } else { w.left + half };
+            MoveWindow(hwnd, x, w.top, half, w.bottom - w.top, 1);
+        } else {
+            return ok(format!("Unknown action '{action}'."));
+        }
+    }
+    ok(format!("{action} '{}'.", title(hwnd, 256)))
+}
+
+pub fn close_window(t: &str) -> Outcome {
+    let Some(hwnd) = find_window(t) else { return ok(format!("No open window matches '{t}'.")) };
+    let name = title(hwnd, 256);
+    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) }; // the app handles unsaved work itself
+    ok(format!("Asked '{name}' to close."))
 }
 
 pub fn open_app(name: &str) -> Outcome {
@@ -82,5 +146,7 @@ mod tests {
         assert_eq!(name("edge").as_deref(), Some("Microsoft Edge"));
         assert_eq!(name("vs code").as_deref(), Some("Visual Studio Code"));
         assert_eq!(name("photoshop"), None);
+        assert_eq!(name("spotfy").as_deref(), Some("Spotify")); // difflib
+        assert_eq!(name("notpad").as_deref(), Some("Notepad"));
     }
 }

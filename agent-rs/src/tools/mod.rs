@@ -5,9 +5,14 @@
 //! Not here yet: calendar, gmail and the web tools.
 
 mod apps;
+mod clipboard;
+mod difflib;
+mod media;
 mod memory_tools;
 mod reminders;
 mod shell;
+mod system;
+mod win;
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -44,6 +49,16 @@ const TITLE: (&str, &str, bool) = ("title", "Part of the window title", true);
 /// In the Python registry's order (its import order, then definition order).
 pub const TOOLS: &[Tool] = &[
     t("open_app", "Open an application by name.", &[("name", "App name, e.g. 'Spotify'", true)], true),
+    t("focus_window", "Bring an open window to the front.", &[TITLE], true),
+    t("arrange_window", "Minimise, maximise, restore or snap a window left/right.",
+      &[TITLE, ("action", "minimise, maximise, restore, left or right", true)], true),
+    t("close_window", "Close a window.", &[TITLE], true),
+    t("get_clipboard", "Read the text on the clipboard.", &[], false),
+    t("set_clipboard", "Put text on the clipboard.", &[("text", "The text", true)], true),
+    Tool { confirm: false, ..t("media", "Pause or resume whatever music or video is playing, or skip tracks.",
+                                &[("action", "play, pause, next or previous", true)], true) },
+    Tool { confirm: false, ..t("set_volume", "Set or change the system volume.",
+                                &[("level", "0-100, or 'up', 'down', 'mute', 'unmute'", true)], true) },
     t("remember", "Store a lasting fact about Saber.", &[("fact", "One short sentence, e.g. 'Saber's sister is called Nimi'", true)], true),
     t("recall_memory", "Look up what you remember.", &[("topic", "What to look up", true)], false),
     t("set_reminder", "Set a reminder or timer.",
@@ -51,6 +66,9 @@ pub const TOOLS: &[Tool] = &[
     t("look_at_screen", "See Saber's screen: for 'look at this', 'what's this' or a question about it.", &[("question", "What to look for", true)], false),
     Tool { timeout_s: 35, ..t("run_shell", "Run PowerShell (not cmd syntax).", &[("command", "The full command line", true)], true) },
     t("get_time", "The exact current date and time.", &[], false),
+    t("system_info", "Battery, CPU, RAM, GPU memory, disk.", &[("what", "battery, cpu, ram, vram, disk or all", false)], false),
+    t("focused_window", "The app and window in front.", &[], false),
+    t("running_apps", "Apps with open windows.", &[], false),
 ];
 
 pub fn get(name: &str) -> Option<&'static Tool> {
@@ -84,6 +102,10 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
     let a = |k: &str| Args(args).s(k);
     match name {
         "open_app" => format!("Open {}", a("name")),
+        "focus_window" => format!("Focus {}", a("title")),
+        "arrange_window" => format!("{} {}", a("action"), a("title")),
+        "close_window" => format!("Close the window '{}'", a("title")),
+        "set_clipboard" => "Copy text to the clipboard".into(),
         "run_shell" => format!("Run: {}", a("command")),
         // `f"{name} {args}"`: the dict's repr
         _ => format!("{name} {{{}}}", args.iter().map(|(k, v)| format!("'{k}': '{}'", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")),
@@ -170,6 +192,34 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
             let q = a.s("name");
             blocking(move || apps::open_app(&q)).await
         }
+        "focus_window" => {
+            let q = a.s("title");
+            blocking(move || apps::focus_window(&q)).await
+        }
+        "arrange_window" => {
+            let (q, act) = (a.s("title"), a.s("action"));
+            blocking(move || apps::arrange_window(&q, &act)).await
+        }
+        "close_window" => {
+            let q = a.s("title");
+            blocking(move || apps::close_window(&q)).await
+        }
+        "get_clipboard" => blocking(clipboard::get_clipboard).await,
+        "set_clipboard" => {
+            let text = a.s("text");
+            blocking(move || clipboard::set_clipboard(&text)).await
+        }
+        "media" => media::media(&a.s("action")),
+        "set_volume" => {
+            let lv = a.s("level");
+            blocking(move || media::set_volume(&lv)).await
+        }
+        "system_info" => {
+            let what = a.s("what");
+            blocking(move || system::system_info(&what)).await
+        }
+        "focused_window" => system::focused_window(),
+        "running_apps" => blocking(system::running_apps).await,
         "remember" | "recall_memory" | "set_reminder" => memory_tools::run(name, &a, ctx).await,
         "look_at_screen" => {
             let q = a.s("question");
@@ -194,6 +244,15 @@ pub fn b64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the read-only tools say on this PC: `cargo test --release probe -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe() {
+        for o in [system::system_info("all"), system::focused_window(), system::running_apps(), clipboard::get_clipboard()] {
+            println!("{} (failed {}, untrusted {})", o.text, o.failed, o.untrusted);
+        }
+    }
 
     #[test]
     fn schemas_match_registry_shape() {
