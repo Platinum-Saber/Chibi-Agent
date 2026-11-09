@@ -79,19 +79,15 @@ $bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
 }
 if ($bad) { throw "private files in the build:`n$($bad.FullName -join "`n")" }
 
-# 5. Raphael.exe
-$ver = $Version.Split(".") + @("0")
-@"
-VSVersionInfo(ffi=FixedFileInfo(filevers=($($ver[0]),$($ver[1]),$($ver[2]),0), prodvers=($($ver[0]),$($ver[1]),$($ver[2]),0)),
-  kids=[StringFileInfo([StringTable('040904B0', [StringStruct('ProductName', 'Raphael'),
-  StringStruct('FileDescription', 'Raphael desktop companion'), StringStruct('FileVersion', '$Version'),
-  StringStruct('ProductVersion', '$Version'), StringStruct('OriginalFilename', 'Raphael.exe')])]),
-  VarFileInfo([VarStruct('Translation', [1033, 1200])])])
-"@ | Set-Content "$Work\version.txt" -Encoding utf8
-uvx --from pyinstaller pyinstaller --noconfirm --onefile --noconsole --name Raphael `
-    --icon "$Root\assets\icon\raphael-launcher.ico" --version-file "$Work\version.txt" `
-    --distpath $Stage --workpath $Work --specpath $Work "$Root\launcher\raphael.py"
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+# 5. Raphael.exe: the launcher (launcher/, Rust): setup when needed, then the agent. The icon and
+#    version block come from assets\icon and VERSION (launcher/build.rs).
+if (-not (Test-Path $cargo)) { throw "No cargo ($cargo): Raphael.exe is built with Rust (rustup.rs)" }
+Push-Location (Join-Path $Root "launcher")
+try {
+    & $cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw "building Raphael.exe failed" }
+    Copy-Item target\release\Raphael.exe "$Stage\Raphael.exe"
+} finally { Pop-Location }
 
 # 6. The installer
 if ($NoInstaller) { Write-Host "Staged $Stage" -ForegroundColor Green; exit 0 }
