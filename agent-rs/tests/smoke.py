@@ -91,13 +91,18 @@ async def main():
     check(await wait_for(to_ov, lambda m: isinstance(m, p.Lip) and m.rms == 0.42, 3), "lip relayed voice -> overlay")
 
     await vo.send(p.encode(p.Transcript(text="What is the capital of Japan?", ms=200)))
+    # She may look it up on Wikipedia first (the lookup rule): decline that card, she answers anyway
+    hit = await wait_for(to_ov, lambda m: isinstance(m, p.Confirm) or (isinstance(m, p.Bubble) and m.done), 90)
+    if isinstance(hit, p.Confirm):
+        await ov.send(p.encode(p.ConfirmResult(call_id=hit.call_id, ok=False)))
+        to_ov.remove(hit)
     sp = await wait_for(to_vo, lambda m: isinstance(m, p.Speak), 90)
     check(sp, f"a spoken reply: {sp.text if sp else None!r} (clip {sp.clip if sp else None})")
     check(await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done, 90), "final bubble")
     check(any(isinstance(m, p.MoodReq) and m.mood == "talking" for m in to_ov), "mood talking")
 
     await vo.send(p.encode(p.Transcript(text="Remember that my favourite colour is teal.", ms=200)))
-    cf = await wait_for(to_ov, lambda m: isinstance(m, p.Confirm), 90)
+    cf = await wait_for(to_ov, lambda m: isinstance(m, p.Confirm) and m.tool == "remember", 90)
     check(cf and cf.tool == "remember", f"confirm card: {cf.summary if cf else None!r}")
     if cf:
         await ov.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=True)))

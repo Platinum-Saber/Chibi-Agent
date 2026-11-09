@@ -239,3 +239,47 @@ async def test_declined_tool_is_not_offered_again_this_turn(tmp_path):
     assert gate.asked == ["run_shell"]  # one card, not three
     assert "run_shell" not in llm.offered[1] and "get_time" in llm.offered[1]
     assert len(llm.offered) == 4
+
+
+class Inventor:
+    """States the weather without looking it up, then (if nudged) calls weather."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def chat(self, messages, tools=None, think=False):
+        self.calls.append(list(messages))
+        if len(self.calls) == 1:
+            yield Chunk(text="Answer. Kaduwela is currently 28 degrees with partly cloudy skies.")
+        elif len(self.calls) == 2:
+            yield Chunk(tool_calls=[{"function": {"name": "weather", "arguments": {}}}])
+        else:
+            yield Chunk(text="Answer. Saber declined.")
+        yield Chunk(done=True)
+
+
+async def test_invented_weather_gets_one_nudge_to_look_it_up(tmp_path):
+    gate = AutoGate(False)
+    llm = Inventor()
+    o = Orchestrator(FakeHub(), llm, Runner(gate, audit_file=tmp_path / "a.jsonl"))
+    o.start_turn("weather report")
+    await o.turn
+    assert "without looking them up" in llm.calls[1][-1]["content"]
+    assert gate.asked == ["weather"]
+
+
+async def test_a_follow_up_to_a_real_lookup_may_answer_from_it(tmp_path):
+    llm = Inventor()
+    o = Orchestrator(FakeHub(), llm, Runner(AutoGate(False), audit_file=tmp_path / "a.jsonl"))
+    o.recent_tools = [{"weather"}]  # the last turn looked it up
+    o.start_turn("and tomorrow?")
+    await o.turn
+    assert len(llm.calls) == 1
+
+
+async def test_the_lookup_guard_leaves_other_numbers_alone(tmp_path):
+    from chibi_agent.orchestrator import LOOKUP_CLAIM
+    assert not LOOKUP_CLAIM.search("Answer. The universe is about 5% ordinary matter.")
+    assert not LOOKUP_CLAIM.search("Answer. Your battery is at 96% and charging.")
+    assert LOOKUP_CLAIM.search("Answer. Nvidia stock is at $186.64, up 2.77% today.")
+    assert LOOKUP_CLAIM.search("Answer. Light rain this evening in Kaduwela.")

@@ -45,6 +45,20 @@ CLAIM = re.compile(r"\b(paused|resumed|opened|launched|started|moved|renamed|cop
                    r"(?:up|down))\b", re.I)
 NUDGE = ("(System: you said an action was done, but you did not call a tool, so nothing happened. "
          "Call the right tool now, or say you cannot.)")
+# Current weather, prices or market moves stated without a lookup: the 4B model invented
+# "Kaduwela is currently 28 degrees with partly cloudy skies" (2026-11-09) with the weather tool
+# offered. Matches 9 of her 256 logged replies, every one a weather or price answer.
+LOOKUP_CLAIM = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:°|degrees?\b)"
+    r"|\b(?:sunny|cloudy|overcast|drizzle|showers|thunderstorms?|rain(?:ing|y)?|snow(?:ing)?)\b[^.]*"
+    r"\b(?:currently|right now|today|tonight|tomorrow|this (?:morning|afternoon|evening|week))\b"
+    r"|\b(?:currently|right now|today|tonight|tomorrow|this (?:morning|afternoon|evening|week))\b[^.]*"
+    r"\b(?:sunny|cloudy|overcast|drizzle|showers|thunderstorms?|rain(?:ing|y)?|snow(?:ing)?)\b"
+    r"|\b(?:stock|shares?|exchange rate)\b[^.]*\d|\$\d|\d[\d,.]*\s*(?:USD|LKR|EUR|GBP|INR|JPY|dollars?|rupees?)\b"
+    r"|\b(?:up|down)\s+\d+(?:\.\d+)?\s*(?:%|percent)", re.I)
+LOOKUP_NUDGE = ("(System: you stated current weather, prices or news without looking them up, so it may be "
+                "invented. Call the lookup tool now; never give these from memory.)")
+LOOKUPS = {"news", "weather", "price", "look_up"}
 # She only saw the tools picked for this turn and says she can't: maybe the pick missed.
 # Narrow on purpose: a retry speaks a second reply, so "I can't feel emotions" must not match.
 CANT = re.compile(r"\b(?:can ?not|can'?t|unable to|not able to)\s+(?:do|open|access|control|check|see|read|"
@@ -298,6 +312,15 @@ class Orchestrator:
                         log.warning("claimed an action without a tool: %r", step_text[:80])
                         messages += [{"role": "assistant", "content": step_text},
                                      {"role": "user", "content": NUDGE}]
+                        continue
+                    if (self.runner and not worked and not nudged and LOOKUP_CLAIM.search(step_text)
+                            and any(t["function"]["name"] in LOOKUPS for t in tools or [])
+                            and not LOOKUPS & set().union(*self.recent_tools)):
+                        # A follow-up to a real lookup ("and tomorrow?") may answer from it; this didn't.
+                        nudged = True
+                        log.warning("stated a lookup result without a lookup: %r", step_text[:80])
+                        messages += [{"role": "assistant", "content": step_text},
+                                     {"role": "user", "content": LOOKUP_NUDGE}]
                         continue
                     if names is not None and not worked and CANT.search(step_text):
                         log.info("tool pick missed (%r): retrying with every tool", step_text[:80])
