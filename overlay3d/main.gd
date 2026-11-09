@@ -49,6 +49,7 @@ var height_m := 1.0  # her mesh height at rest
 var _base_y := 0.0  # metres from her mesh bottom up to the model origin
 var half_width_m := 0.2
 var _hull := PackedVector2Array()
+var _ring := PackedVector2Array()  # HULL_RING offsets of MARGIN px around a point (made once)
 var _link: StreamPeerTCP
 var _linked := false
 var _since := 0.0
@@ -86,6 +87,8 @@ func _bench_switches() -> void:
 
 
 func _ready() -> void:
+	for k in HULL_RING:
+		_ring.append(Vector2.from_angle(TAU * k / HULL_RING) * MARGIN)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
@@ -323,12 +326,17 @@ func _update_hull() -> void:
 	if not model.visible:
 		_hull = PackedVector2Array()
 	else:
+		# The hull of (points + ring) equals the hull of (the points' hull + ring), so only the
+		# hull's corners get the ring: the same outline from ~20 padded points instead of every
+		# bone's (~150 × 8). Measured 0.42 ms a frame before (spikes/perf/bench_godot_cpu.ps1).
 		var pts := PackedVector2Array()
 		for p in body.outline_points():
-			var s := camera.unproject_position(p)
+			pts.append(camera.unproject_position(p))
+		var padded := PackedVector2Array()
+		for s in Geometry2D.convex_hull(pts):
 			for k in HULL_RING:
-				pts.append(s + Vector2.from_angle(TAU * k / HULL_RING) * MARGIN)
-		_hull = Geometry2D.convex_hull(pts)
+				padded.append(s + _ring[k])
+		_hull = Geometry2D.convex_hull(padded)
 	if _linked:
 		var flat := []
 		for v in _hull:
