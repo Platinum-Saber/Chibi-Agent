@@ -133,9 +133,36 @@ def _currency(m: re.Match) -> str:
     return f"{m[1]} {_ONE.get(name, name) if m[1] == '1' else name}"
 
 
+# Units after a number, as said (F5 spells 'km/h' and 'GB' letter by letter, or guesses).
+_UNITS = {"km/h": "kilometres per hour", "kmh": "kilometres per hour", "kph": "kilometres per hour",
+          "mph": "miles per hour", "KB/s": "kilobytes per second", "MB/s": "megabytes per second",
+          "GB/s": "gigabytes per second", "kbps": "kilobits per second", "Mbps": "megabits per second",
+          "Gbps": "gigabits per second", "°C": "degrees Celsius", "°F": "degrees Fahrenheit", "°": "degrees",
+          "GHz": "gigahertz", "MHz": "megahertz", "TB": "terabytes", "GB": "gigabytes", "GiB": "gigabytes",
+          "MB": "megabytes", "MiB": "megabytes", "KB": "kilobytes", "kB": "kilobytes", "km": "kilometres",
+          "cm": "centimetres", "mm": "millimetres", "kg": "kilograms", "ms": "milliseconds",
+          "am": "A M", "AM": "A M", "pm": "P M", "PM": "P M"}
+_UNIT_ONE = {"degrees": "degree", "kilometres": "kilometre", "miles": "mile", "kilobytes": "kilobyte",
+             "megabytes": "megabyte", "gigabytes": "gigabyte", "terabytes": "terabyte", "kilobits": "kilobit",
+             "megabits": "megabit", "gigabits": "gigabit", "centimetres": "centimetre", "millimetres": "millimetre",
+             "kilograms": "kilogram", "milliseconds": "millisecond"}
+
+
+def _unit(m: re.Match) -> str:
+    said = _UNITS[m[2]]
+    if m[1] == "1" and not m.string[: m.start()].endswith("point "):
+        first, _, rest = said.partition(" ")
+        said = " ".join(p for p in (_UNIT_ONE.get(first, first), rest) if p)
+    return f"{m[1]} {said}"
+
+
 _SPEAK = [(re.compile(r"\$(\d[\d,]*)\.(\d\d)\b"), _money),           # $4.99 -> 4 dollars 99 cents
           (re.compile(r"\b(\d{1,2}):(\d\d)\b"), _clock),               # 10:30 -> 10 30, 9:05 -> 9 oh 5
           (re.compile(r"(\d[\d,]*)((?:\.\d+)+)"), _point),             # 3.14 -> 3 point 1 4, 2.1.3 too
+          (re.compile(r"(\d+)\s*(" + "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))
+                      + r")(?![A-Za-z/\d])"), _unit),                    # 4 km/h -> 4 kilometres per hour
+          # quotes around words: F5 read 'assets' oddly; apostrophes inside words (you've) stay
+          (re.compile(r"(?<!\w)['‘’\"“”]|['‘’\"“”](?!\w)"), ""),
           (re.compile(r"(\d)\s*-\s*(?=\d)"), r"\1 to "),               # 21-29 -> 21 to 29
           (re.compile(r"(?<![\w.])-(?=\d)"), "minus "),                # -5 degrees
           (re.compile(r"(?<![\w.])\+(?=\d)"), "plus "),                # +2.77%

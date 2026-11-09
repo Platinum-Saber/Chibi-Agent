@@ -42,6 +42,18 @@ def test_digits_become_words_so_f5_gives_them_time():
     assert speakable("3,000,000 and 1,2,3") == "three million and one,two,three"
 
 
+def test_units_and_quotes_are_said_as_words():
+    assert speakable("The wind is at 4 km/h.") == "The wind is at four kilometres per hour."
+    assert speakable("10.9 GB of 15.2 GB, 1 GB free, 512 MB, 40 KB/s, 3.2 GHz") == \
+        ("ten point nine gigabytes of fifteen point two gigabytes, one gigabyte free, five hundred twelve "
+         "megabytes, forty kilobytes per second, three point two gigahertz")
+    assert speakable("It is 28°C, 1 °C colder.") == "It is twenty eight degrees Celsius, one degree Celsius colder."
+    assert speakable("At 6 pm or 9:30 AM") == "At six P M or nine thirty A M"
+    assert speakable("directories like 'agent', 'assets', and \"docs\"; you've seen Saber's") == \
+        "directories like agent, assets, and docs; you've seen Saber's"
+    assert speakable("4 GBs and 5 Gbit and 2 mm2") == "four GBs and five Gbit and two mm two"  # unknown: left alone
+
+
 def test_exclamations_become_calm():
     assert calm("Warning! Sir, your battery is critically low!") == \
         "Warning. Sir, your battery is critically low."
