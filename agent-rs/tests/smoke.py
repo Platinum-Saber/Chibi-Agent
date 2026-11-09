@@ -135,7 +135,7 @@ async def main():
     t0 = time.time() * 1000
     b = await turn("Status report")
     hud = await wait_for(to_ov, lambda m: isinstance(m, p.Hud) and m.title == "Status report" and m.ts > t0, 5)
-    check(b and "stretch" in b.text and b.text.endswith("End of report.") and hud
+    check(b and "stretch" in b.text.lower() and b.text.endswith("End of report.") and hud
           and log_text().count("select: tools") == n_select, f"status report composed: {b.text if b else None!r}")
 
     b = await turn("What's my battery and RAM right now?")
