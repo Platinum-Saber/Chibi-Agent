@@ -34,7 +34,7 @@ class Gate:
         fut = asyncio.get_running_loop().create_future()
         self.pending[call_id] = fut
         await self.hub.send("overlay", Confirm(call_id=call_id, tool=tool.name, summary=tool.summary(args),
-                                               detail=json.dumps(args, ensure_ascii=False)[:300]))
+                                               detail=json.dumps(args, ensure_ascii=False)[:300] if args else ""))
         ok = False
         try:
             ok = await asyncio.wait_for(fut, CONFIRM_TIMEOUT_S)

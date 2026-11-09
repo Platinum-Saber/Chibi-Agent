@@ -337,7 +337,9 @@ impl Agent {
         let call_id = uuid_hex();
         let (tx, rx) = oneshot::channel();
         self.gate.lock().unwrap().push((call_id.clone(), tx));
-        let detail: String = serde_json::to_string(args).unwrap_or_default().chars().take(300).collect();
+        // no arguments (weather at home): no "{}" under the summary
+        let detail: String = if args.is_empty() { String::new() }
+                             else { serde_json::to_string(args).unwrap_or_default().chars().take(300).collect() };
         self.overlay("confirm", json!({"call_id": call_id, "tool": name, "summary": tools::summary(name, args), "detail": detail}));
         let ok = matches!(tokio::time::timeout(CONFIRM_TIMEOUT, rx).await, Ok(Ok(true)));
         self.gate.lock().unwrap().retain(|(id, _)| *id != call_id);
