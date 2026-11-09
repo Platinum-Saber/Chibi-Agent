@@ -10,6 +10,7 @@ mod difflib;
 mod files;
 mod media;
 mod memory_tools;
+mod network;
 mod recycle_bin;
 mod reminders;
 mod shell;
@@ -76,8 +77,14 @@ pub const TOOLS: &[Tool] = &[
                                 &[("level", "0-100, or 'up', 'down', 'mute', 'unmute'", true)], true) },
     t("remember", "Store a lasting fact about Saber.", &[("fact", "One short sentence, e.g. 'Saber's sister is called Nimi'", true)], true),
     t("recall_memory", "Look up what you remember.", &[("topic", "What to look up", true)], false),
+    t("forget_memory", "Forget facts about a topic.", &[("topic", "What to forget", true)], true),
     t("set_reminder", "Set a reminder or timer.",
       &[("text", "What to remind about", true), ("when", "When, in Saber's words: 'in 20 minutes', 'at 6 pm', 'tomorrow 9am'", true)], true),
+    t("list_reminders", "List pending reminders.", &[], false),
+    t("cancel_reminder", "Cancel a pending reminder.", &[("which", "Its number from list_reminders, or words from its text", true)], true),
+    Tool { timeout_s: 25, ..t("network", "Network connections, traffic, ping or Wi-Fi.",
+                               &[("action", "connections, traffic, ping or wifi", true),
+                                 ("target", "Host to ping, or app name to filter connections", false)], false) },
     t("recycle_bin", "List the Recycle Bin.", &[], false),
     t("recycle_bin_action", "Open the Recycle Bin, or restore an item.",
       &[("action", "open or restore", true), ("name", "Item name, for restore", false)], true),
@@ -132,6 +139,7 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         }
         "move_file" => format!("Move {} to {}", a("source"), a("destination")),
         "copy_file" => format!("Copy {} to {}", a("source"), a("destination")),
+        "forget_memory" => format!("Forget what I remember about '{}'", a("topic")),
         "create_folder" => format!("Create folder {}", a("path")),
         "create_file" => format!("Create {} ({} chars)", a("path"), a("text").chars().count()),
         "recycle_bin_action" if a("action").to_lowercase() == "open" => "Open the Recycle Bin".into(),
@@ -273,7 +281,13 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
         }
         "focused_window" => system::focused_window(),
         "running_apps" => blocking(system::running_apps).await,
-        "remember" | "recall_memory" | "set_reminder" => memory_tools::run(name, &a, ctx).await,
+        "remember" | "recall_memory" | "forget_memory" | "set_reminder" | "list_reminders" | "cancel_reminder" => {
+            memory_tools::run(name, &a, ctx).await
+        }
+        "network" => {
+            let (act, target) = (a.s("action"), a.s("target"));
+            blocking(move || network::network(&act, &target)).await
+        }
         "look_at_screen" => {
             let q = a.s("question");
             match tokio::task::spawn_blocking(crate::screen::capture_png_b64).await {
@@ -305,6 +319,10 @@ mod tests {
         for o in [system::system_info("all"), system::focused_window(), system::running_apps(), clipboard::get_clipboard()] {
             println!("{} (failed {}, untrusted {})", o.text, o.failed, o.untrusted);
         }
+        for (act, target) in [("connections", ""), ("traffic", ""), ("ping", "one.one.one.one"), ("wifi", "")] {
+            let o = network::network(act, target);
+            println!("network {act}: {} (failed {})", o.text.lines().take(3).collect::<Vec<_>>().join(" | "), o.failed);
+        }
         let r = recycle_bin::recycle_bin();
         println!("{} (failed {})", r.text.lines().take(4).collect::<Vec<_>>().join(" | "), r.failed);
         for q in ["resume", "*.pdf"] {
@@ -312,6 +330,34 @@ mod tests {
             let o = files::search_files(q, "", &files::roots());
             println!("search_files {q}: {} hits in {:.2} s", o.text.lines().count(), t.elapsed().as_secs_f64());
         }
+    }
+
+    /// tests/registry.json is the Python registry's local tools (dumped from tools.load_all()):
+    /// the same tools, in the same order, with the same texts, flags and timeouts.
+    #[test]
+    fn same_tools_as_python() {
+        let py: Value = serde_json::from_str(include_str!("../../tests/registry.json")).unwrap();
+        let py = py.as_array().unwrap();
+        let names = |v: Vec<&str>| v.join(", ");
+        assert_eq!(names(TOOLS.iter().map(|t| t.name).collect()), names(py.iter().map(|t| t["name"].as_str().unwrap()).collect()));
+        for (t, p) in TOOLS.iter().zip(py) {
+            assert_eq!(t.description, p["description"], "{}", t.name);
+            assert_eq!(t.side_effect, p["side_effect"], "{}", t.name);
+            assert_eq!(t.confirm, p["confirm"], "{}", t.name);
+            assert_eq!(t.timeout_s as f64, p["timeout_s"].as_f64().unwrap(), "{}", t.name);
+            let params: Vec<Value> = t.params.iter().map(|(k, d, r)| json!([k, d, r])).collect();
+            assert_eq!(Value::Array(params), p["params"], "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn summaries_like_python() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(summary("open_path", &m(json!({"path": "C:\\Users\\x\\cv.pdf"}))), "Open cv.pdf");
+        assert_eq!(summary("open_path", &m(json!({"path": "C:\\"}))), "Open C:\\");
+        assert_eq!(summary("create_file", &m(json!({"path": "C:\\a.txt", "text": "héllo"}))), "Create C:\\a.txt (5 chars)");
+        assert_eq!(summary("recycle_bin_action", &m(json!({"action": "Open"}))), "Open the Recycle Bin");
+        assert_eq!(summary("remember", &m(json!({"fact": "x"}))), "remember {'fact': 'x'}");
     }
 
     #[test]

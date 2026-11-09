@@ -154,6 +154,15 @@ impl Memory {
         }
     }
 
+    /// Store.delete_facts (forget_memory, which Saber confirmed).
+    pub fn delete_facts(&self, ids: &[i64]) {
+        let db = self.db.lock().unwrap();
+        for id in ids {
+            let _ = db.execute("DELETE FROM facts WHERE id=?", params![id]);
+            let _ = db.execute("DELETE FROM vec_facts WHERE rowid=?", params![id]);
+        }
+    }
+
     pub fn log_turn(&self, user: &str, reply: &str) {
         let n = now();
         let mut c = self.conv.lock().unwrap();
