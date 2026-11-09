@@ -179,6 +179,19 @@ What this shows:
   - the Python agent measured 1.0 ms/s and 46 MB in phase B (2026-11-08).
 - **Disk:** sqlite-vec is compiled into the exe since 2026-11-09 (it used to load `vec0.dll` from the Python venv), so the 9.2 MB exe stands alone. It reads the vector tables the Python agent's sqlite-vec 0.1.9 wrote: a copy of the real `memory.db`, with 64 fact and 60 summary vectors, searched correctly. The venv stays for the Python fallback.
 
+## What's left after the Rust agent (2026-11-09)
+Live, deployed, 3D mode, 60 s per process:
+
+| Process | Idle CPU | Private | Could Rust help? | What was done |
+|---|---|---|---|---|
+| 3D renderer (Godot) | 186 ms/s | 798 MB | Little. At 30 fps it's ~5 ms a frame. About 3.5 ms is Godot's own engine code and the GL driver. Our GDScript was 1.2 ms (pose 0.47, of it coat clearance 0.25 already in Rust; hull 0.42; props 0.19; face 0.07), and the spring bones (hair, scarf; a vendored GDScript addon) ~0.5 ms (`--no-springs`: 163 → 147 ms/s) | The hull now pads only its corners: 0.45 → 0.20 ms a frame, the same outline. The spring bones would go furthest moved to Godot 4.7's native C++ `SpringBoneSimulator3D`, not to Rust; that changes how her hair moves, so it waits for Saber's look |
+| Overlay | 49 ms/s | 318 MB | No: earlier profiling put ~90 % of it inside Qt | — |
+| Voice | 34 ms/s | 3.9 GB | No. py-spy: 3 of 80 busy samples were Python. Per-thread CPU: PortAudio's two audio threads took 10.4 + 8.3 ms/s, the output stream filling silence 60 times a second | The output stream closes after 30 s of silence and reopens on push-to-talk |
+| Agent (Rust) | 1.0 ms/s | 10 MB | Done | — |
+| Ollama runner | 9 ms/s | 5.3 GB | No: C++, and the memory is the model | — |
+
+**The launcher:** `Raphael.exe` was a one-file PyInstaller program (8.4 MB) that unpacked itself into a temp folder at every start. It's a Rust program now (`launcher/`, 596 KB, with the icon and version block built in). Measured from start to exit on a throwaway app folder with a stand-in agent, median of 5: 855 ms → 70 ms.
+
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 
 ## The overlay's startup crash (fixed 2026-11-08)
