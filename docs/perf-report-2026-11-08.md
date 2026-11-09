@@ -127,6 +127,15 @@ Live, deployed, the same four spoken tests on each (a question, remember, a remi
 
 The first-audio times aren't a controlled comparison: they're different turns, and the chat model and the voice set most of that time. What the Rust agent clearly saves is the agent's own memory (−40 MB), startup, and its idle CPU. The rest of Raphael (overlay, Godot, voice, Ollama) is the same in both runs, and it's where nearly all her CPU and memory go.
 
+**Completion step 1, the local tools (2026-11-09):** the Rust agent now has all 32 of the Python registry's local tools (everything except calendar, gmail and the web tools), checked against a dump of the Python registry (`agent-rs/tests/registry.json`). Measured:
+
+| | before (fbf21b8) | after (c3cb788) |
+|---|---|---|
+| `raphael-agent.exe` | 6.9 MB | 7.3 MB |
+| Private memory at the end of `smoke.py` | 8 MB | 8 MB (with 3 more tool turns) |
+| `search_files "resume"` over the profile | Python, Search index: 0.63 s | 0.19 s (a walk; no index) |
+| Recycle Bin listing, network connections/traffic/ping/Wi-Fi | Python | the same text on this PC |
+
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 
 ## The overlay's startup crash (fixed 2026-11-08)
