@@ -136,6 +136,17 @@ The first-audio times aren't a controlled comparison: they're different turns, a
 | `search_files "resume"` over the profile | Python, Search index: 0.63 s | 0.19 s (a walk; no index) |
 | Recycle Bin listing, network connections/traffic/ping/Wi-Fi | Python | the same text on this PC |
 
+**Completion steps 3–9 (2026-11-09): the Rust agent has everything the Python agent has.** The web tools, the status report and morning briefing, mail labels, the mail and notification watchers, Google (sign-in shared with Python through Credential Manager), memory mining, gaming mode (NVML through `nvml.dll`), memory relief (the process snapshot from `native/`), and the rest of the tray. Measured on the same machine, a throwaway profile, no overlay or voice, 60 s to settle, then 180 s:
+
+| | Rust agent, 7 tools (phase B) | Rust agent, everything (485bf6d) | Python agent |
+|---|---|---|---|
+| `raphael-agent.exe` | 6.9 MB | 8.9 MB | — |
+| Idle CPU | ~0 ms/s | 0.26 ms/s (two notification polls and the mail and memory-relief timers inside the window) | ~1 ms/s |
+| Private memory, idle | 6 MB | 4.1–4.8 MB | 46 MB |
+| Threads / handles | — | 19 / 195 | — |
+
+The Rust agent holds the notification listing and the mail poll on tokio's blocking pool, so the turn loop never waits on them, as Python's `asyncio.to_thread` did.
+
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 
 ## The overlay's startup crash (fixed 2026-11-08)

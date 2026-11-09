@@ -308,3 +308,6 @@ graph LR
   - **The hotkey hook:** no measurable CPU.
   - **The lip relay:** 0.8 ms per second of speech.
   - **The overlay's frame loop:** its cost was inside Qt, so drawing less often was the fix.
+
+### The Rust agent (`agent-rs/`)
+A third Rust piece is a whole process: `raphael-agent.exe` can replace the Python agent. It speaks the same protocol to the same overlay and voice, uses the same `memory.db`, and shares the Google sign-ins. Since 2026-11-09 it does everything the Python agent does (all 41 tools, briefings, the mail and notification watchers, Google, memory mining, gaming mode, memory relief, the tray). Idle, it uses about 0.26 ms of CPU per second and 4–5 MB of private memory, against about 1 ms/s and 46 MB for the Python agent. It's opt-in for now: Start menu → "Raphael (Rust agent)", or `[processes] agent = "rust"` in config.toml.

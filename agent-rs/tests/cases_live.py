@@ -65,6 +65,7 @@ async def run_case(case, all_tools):
     (tmp / "Roaming" / "ChibiAgent").mkdir(parents=True)
     (tmp / "Roaming" / "ChibiAgent" / "config.toml").write_text(
         "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
+        "[memory_relief]\nenabled = false\n"  # a test agent never trims or offers to close Saber's apps
         "[web]\nhome = 'Kaduwela, Colombo'\n"  # as on Saber's PC: "the weather" means home
         + ("[tools]\nselect = false\n" if all_tools else ""), encoding="utf-8")
     proc = subprocess.Popen([str(EXE), "--root", str(REPO)], env=env)

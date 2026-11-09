@@ -23,6 +23,7 @@ FILES.mkdir()
 (FILES / "notes.txt").write_text("buy teal paint\n", encoding="utf-8")
 (tmp / "Roaming" / "ChibiAgent" / "config.toml").write_text(
     "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
+    "[memory_relief]\nenabled = false\n"  # a test agent never trims or offers to close Saber's apps
     f"[tools]\nallowed_roots = ['{FILES}']\n", encoding="utf-8")
 AGENT_LOG = tmp / "Local" / "ChibiAgent" / "logs" / "agent.log"
 AUDIT = tmp / "Roaming" / "ChibiAgent" / "audit.jsonl"
