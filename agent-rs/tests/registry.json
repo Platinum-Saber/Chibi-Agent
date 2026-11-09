@@ -1,0 +1,474 @@
+[
+ {
+  "name": "open_app",
+  "description": "Open an application by name.",
+  "params": [
+   [
+    "name",
+    "App name, e.g. 'Spotify'",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "focus_window",
+  "description": "Bring an open window to the front.",
+  "params": [
+   [
+    "title",
+    "Part of the window title",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "arrange_window",
+  "description": "Minimise, maximise, restore or snap a window left/right.",
+  "params": [
+   [
+    "title",
+    "Part of the window title",
+    true
+   ],
+   [
+    "action",
+    "minimise, maximise, restore, left or right",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "close_window",
+  "description": "Close a window.",
+  "params": [
+   [
+    "title",
+    "Part of the window title",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "get_clipboard",
+  "description": "Read the text on the clipboard.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "set_clipboard",
+  "description": "Put text on the clipboard.",
+  "params": [
+   [
+    "text",
+    "The text",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "search_files",
+  "description": "Find files by name, newest first.",
+  "params": [
+   [
+    "query",
+    "Part of the file name, e.g. 'resume' or '*.pdf'",
+    true
+   ],
+   [
+    "folder",
+    "Optional folder to search in",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "open_path",
+  "description": "Open a file or folder.",
+  "params": [
+   [
+    "path",
+    "Full path",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "move_file",
+  "description": "Move or rename a file or folder.",
+  "params": [
+   [
+    "source",
+    "Current full path",
+    true
+   ],
+   [
+    "destination",
+    "New full path or a folder",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "copy_file",
+  "description": "Copy a file or folder.",
+  "params": [
+   [
+    "source",
+    "Full path",
+    true
+   ],
+   [
+    "destination",
+    "New full path or a folder",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "grep_files",
+  "description": "Find text inside files.",
+  "params": [
+   [
+    "text",
+    "The text to look for",
+    true
+   ],
+   [
+    "folder",
+    "Folder to search in",
+    true
+   ],
+   [
+    "pattern",
+    "Optional file-name filter, e.g. '*.py'",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "list_folder",
+  "description": "List a folder, with sizes and dates.",
+  "params": [
+   [
+    "folder",
+    "Full folder path",
+    true
+   ],
+   [
+    "sort",
+    "name, size or date",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "read_file",
+  "description": "Read a text file.",
+  "params": [
+   [
+    "path",
+    "Full file path",
+    true
+   ],
+   [
+    "lines",
+    "How many lines (default 60)",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "create_folder",
+  "description": "Create a folder.",
+  "params": [
+   [
+    "path",
+    "Full path of the new folder",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "create_file",
+  "description": "Create a new text file.",
+  "params": [
+   [
+    "path",
+    "Full path of the new file",
+    true
+   ],
+   [
+    "text",
+    "What to write in it",
+    false
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "media",
+  "description": "Pause or resume whatever music or video is playing, or skip tracks.",
+  "params": [
+   [
+    "action",
+    "play, pause, next or previous",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "set_volume",
+  "description": "Set or change the system volume.",
+  "params": [
+   [
+    "level",
+    "0-100, or 'up', 'down', 'mute', 'unmute'",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "remember",
+  "description": "Store a lasting fact about Saber.",
+  "params": [
+   [
+    "fact",
+    "One short sentence, e.g. 'Saber's sister is called Nimi'",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "recall_memory",
+  "description": "Look up what you remember.",
+  "params": [
+   [
+    "topic",
+    "What to look up",
+    true
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "forget_memory",
+  "description": "Forget facts about a topic.",
+  "params": [
+   [
+    "topic",
+    "What to forget",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "set_reminder",
+  "description": "Set a reminder or timer.",
+  "params": [
+   [
+    "text",
+    "What to remind about",
+    true
+   ],
+   [
+    "when",
+    "When, in Saber's words: 'in 20 minutes', 'at 6 pm', 'tomorrow 9am'",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "list_reminders",
+  "description": "List pending reminders.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "cancel_reminder",
+  "description": "Cancel a pending reminder.",
+  "params": [
+   [
+    "which",
+    "Its number from list_reminders, or words from its text",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "network",
+  "description": "Network connections, traffic, ping or Wi-Fi.",
+  "params": [
+   [
+    "action",
+    "connections, traffic, ping or wifi",
+    true
+   ],
+   [
+    "target",
+    "Host to ping, or app name to filter connections",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 25
+ },
+ {
+  "name": "recycle_bin",
+  "description": "List the Recycle Bin.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "recycle_bin_action",
+  "description": "Open the Recycle Bin, or restore an item.",
+  "params": [
+   [
+    "action",
+    "open or restore",
+    true
+   ],
+   [
+    "name",
+    "Item name, for restore",
+    false
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "look_at_screen",
+  "description": "See Saber's screen: for 'look at this', 'what's this' or a question about it.",
+  "params": [
+   [
+    "question",
+    "What to look for",
+    true
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "run_shell",
+  "description": "Run PowerShell (not cmd syntax).",
+  "params": [
+   [
+    "command",
+    "The full command line",
+    true
+   ]
+  ],
+  "side_effect": true,
+  "confirm": true,
+  "timeout_s": 35
+ },
+ {
+  "name": "get_time",
+  "description": "The exact current date and time.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "system_info",
+  "description": "Battery, CPU, RAM, GPU memory, disk.",
+  "params": [
+   [
+    "what",
+    "battery, cpu, ram, vram, disk or all",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "focused_window",
+  "description": "The app and window in front.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "running_apps",
+  "description": "Apps with open windows.",
+  "params": [],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ }
+]

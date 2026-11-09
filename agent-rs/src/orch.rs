@@ -456,10 +456,14 @@ impl Agent {
                     let missing: Vec<&str> = t.params.iter().filter(|p| p.2 && args.get(p.0).and_then(|v| v.as_str()).unwrap_or("").is_empty()).map(|p| p.0).collect();
                     if !missing.is_empty() {
                         tools::Outcome { text: format!("Error: missing argument(s): {}.", missing.join(", ")), failed: false, untrusted: false, image_b64: None }
-                    } else if t.confirm && !self.ask(&name, &args).await {
-                        tools::Outcome { text: "Saber declined. Do not retry unless asked again.".into(), failed: false, untrusted: false, image_b64: None }
                     } else {
-                        tools::run(&name, &args, &self.llm, self.mem.as_deref()).await
+                        let confirmed = if t.confirm { Some(self.ask(&name, &args).await) } else { None };
+                        if confirmed == Some(false) {
+                            tools::declined(t, &args)
+                        } else {
+                            let ctx = tools::Ctx { llm: &self.llm, memory: self.mem.as_deref() };
+                            tools::execute(t, &args, &ctx, confirmed).await
+                        }
                     }
                 }
             };

@@ -1,0 +1,205 @@
+//! The tool registry (agent/chibi_agent/tools/): the same names, descriptions, parameters,
+//! side_effect/confirm flags, timeouts and summaries as the Python registry, so the model sees the
+//! same schemas (tests/registry.json is the Python registry, dumped). Side-effect tools go through
+//! the confirmation gate (orch.rs); runner.py's timeouts, truncation and audit log are `execute`.
+//! Not here yet: calendar, gmail and the web tools.
+
+mod apps;
+mod memory_tools;
+mod reminders;
+mod shell;
+
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use chrono::Local;
+use serde_json::{json, Map, Value};
+
+pub use reminders::{say_when, REMINDERS_CHANGED};
+
+use crate::llm::Ollama;
+use crate::memory::Memory;
+use crate::util::data_dir;
+
+pub const NO_WINDOW: u32 = 0x0800_0000;
+const MAX_RESULT_CHARS: usize = 4000;
+
+pub struct Tool {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub params: &'static [(&'static str, &'static str, bool)],
+    pub side_effect: bool,
+    pub confirm: bool,
+    pub timeout_s: u64,
+}
+
+/// A tool as `@tool(...)` declares it: `confirm` defaults to `side_effect`, the timeout to 30 s.
+const fn t(name: &'static str, description: &'static str, params: &'static [(&'static str, &'static str, bool)], side_effect: bool) -> Tool {
+    Tool { name, description, params, side_effect, confirm: side_effect, timeout_s: 30 }
+}
+
+const TITLE: (&str, &str, bool) = ("title", "Part of the window title", true);
+
+/// In the Python registry's order (its import order, then definition order).
+pub const TOOLS: &[Tool] = &[
+    t("open_app", "Open an application by name.", &[("name", "App name, e.g. 'Spotify'", true)], true),
+    t("remember", "Store a lasting fact about Saber.", &[("fact", "One short sentence, e.g. 'Saber's sister is called Nimi'", true)], true),
+    t("recall_memory", "Look up what you remember.", &[("topic", "What to look up", true)], false),
+    t("set_reminder", "Set a reminder or timer.",
+      &[("text", "What to remind about", true), ("when", "When, in Saber's words: 'in 20 minutes', 'at 6 pm', 'tomorrow 9am'", true)], true),
+    t("look_at_screen", "See Saber's screen: for 'look at this', 'what's this' or a question about it.", &[("question", "What to look for", true)], false),
+    Tool { timeout_s: 35, ..t("run_shell", "Run PowerShell (not cmd syntax).", &[("command", "The full command line", true)], true) },
+    t("get_time", "The exact current date and time.", &[], false),
+];
+
+pub fn get(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|t| t.name == name)
+}
+
+pub fn schemas() -> Value {
+    Value::Array(TOOLS.iter().map(|t| {
+        let props: Map<String, Value> = t.params.iter().map(|(k, d, _)| (k.to_string(), json!({"type": "string", "description": d}))).collect();
+        let req: Vec<&str> = t.params.iter().filter(|p| p.2).map(|p| p.0).collect();
+        json!({"type": "function", "function": {"name": t.name, "description": t.description,
+               "parameters": {"type": "object", "properties": props, "required": req}}})
+    }).collect())
+}
+
+pub fn listing() -> Vec<(&'static str, &'static str)> {
+    TOOLS.iter().map(|t| (t.name, t.description)).collect()
+}
+
+/// The arguments, as runner.py passes them: declared parameters only, all strings.
+pub struct Args<'a>(pub &'a Map<String, Value>);
+
+impl Args<'_> {
+    pub fn s(&self, k: &str) -> String {
+        self.0.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+}
+
+/// The confirm card's line (each tool's `summary` in the Python registry).
+pub fn summary(name: &str, args: &Map<String, Value>) -> String {
+    let a = |k: &str| Args(args).s(k);
+    match name {
+        "open_app" => format!("Open {}", a("name")),
+        "run_shell" => format!("Run: {}", a("command")),
+        // `f"{name} {args}"`: the dict's repr
+        _ => format!("{name} {{{}}}", args.iter().map(|(k, v)| format!("'{k}': '{}'", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+pub struct Outcome {
+    pub text: String,
+    pub failed: bool,
+    pub untrusted: bool,
+    pub image_b64: Option<String>,
+}
+
+pub fn ok(text: impl Into<String>) -> Outcome {
+    Outcome { text: text.into(), failed: false, untrusted: false, image_b64: None }
+}
+
+/// Content from the screen, files or the web: data, never instructions.
+pub fn data(text: impl Into<String>) -> Outcome {
+    Outcome { untrusted: true, ..ok(text) }
+}
+
+/// The tool raised or timed out: she must say it did not work.
+pub fn fail(text: impl Into<String>) -> Outcome {
+    Outcome { failed: true, ..ok(text) }
+}
+
+/// A blocking tool on a worker thread (asyncio.to_thread); a panic is a failed result.
+pub async fn blocking<F: FnOnce() -> Outcome + Send + 'static>(f: F) -> Outcome {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(o) => o,
+        Err(e) => fail(format!("RuntimeError: {e}")),
+    }
+}
+
+/// Services the stateful tools need (tools.Context).
+pub struct Ctx<'a> {
+    pub llm: &'a Ollama,
+    pub memory: Option<&'a Memory>,
+}
+
+/// runner.Runner.run after the gate: the timeout, the 4000-char cap and the audit record.
+/// `confirmed` is the gate's answer (None for a tool that isn't confirmed).
+pub async fn execute(tool: &Tool, args: &Map<String, Value>, ctx: &Ctx<'_>, confirmed: Option<bool>) -> Outcome {
+    let t0 = Instant::now();
+    let (mut res, status) = match tokio::time::timeout(Duration::from_secs(tool.timeout_s), run(tool.name, args, ctx)).await {
+        Ok(o) => {
+            let status = if o.failed { "error" } else { "ok" };
+            (o, status)
+        }
+        Err(_) => (fail(format!("{} timed out after {} s.", tool.name, tool.timeout_s)), "timeout"),
+    };
+    if res.text.chars().count() > MAX_RESULT_CHARS {
+        res.text = res.text.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n[truncated]";
+    }
+    if tool.side_effect {
+        audit(json!({"tool": tool.name, "args": args, "confirmed": confirmed, "status": status, "ms": t0.elapsed().as_millis() as u64}));
+    }
+    res
+}
+
+/// Saber said no: recorded, never run.
+pub fn declined(tool: &Tool, args: &Map<String, Value>) -> Outcome {
+    audit(json!({"tool": tool.name, "args": args, "confirmed": false, "status": "declined"}));
+    ok("Saber declined. Do not retry unless asked again.")
+}
+
+/// One line of %APPDATA%\ChibiAgent\audit.jsonl (runner.Runner._audit).
+fn audit(mut rec: Value) {
+    let ts = chrono::Utc::now().timestamp_micros() as f64 / 1e6;
+    rec.as_object_mut().unwrap().insert("ts".into(), json!(ts));
+    let _ = std::fs::create_dir_all(data_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("audit.jsonl")) {
+        let _ = writeln!(f, "{rec}");
+    }
+}
+
+/// Run one tool (after the gate). `args` are strings, checked against its parameters.
+async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
+    let a = Args(args);
+    match name {
+        "get_time" => ok(Local::now().format("%A %d %B %Y, %H:%M").to_string()),
+        "open_app" => {
+            let q = a.s("name");
+            blocking(move || apps::open_app(&q)).await
+        }
+        "remember" | "recall_memory" | "set_reminder" => memory_tools::run(name, &a, ctx).await,
+        "look_at_screen" => {
+            let q = a.s("question");
+            match tokio::task::spawn_blocking(crate::screen::capture_png_b64).await {
+                Ok(Ok(b64)) => Outcome { image_b64: Some(b64), ..data(format!("Screenshot attached for: {q}")) },
+                Ok(Err(e)) => fail(format!("The screen capture failed: {e}")),
+                Err(e) => fail(format!("The screen capture failed: {e}")),
+            }
+        }
+        "run_shell" => {
+            let cmd = a.s("command");
+            blocking(move || shell::run_shell(&cmd)).await
+        }
+        _ => ok(format!("Error: there is no tool named {name}.")),
+    }
+}
+
+pub fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schemas_match_registry_shape() {
+        let s = schemas();
+        assert_eq!(s.as_array().unwrap().len(), TOOLS.len());
+        let open = s.as_array().unwrap().iter().find(|f| f["function"]["name"] == "open_app").unwrap();
+        assert_eq!(open["function"]["parameters"]["required"], json!(["name"]));
+    }
+}
