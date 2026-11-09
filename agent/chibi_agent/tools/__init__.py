@@ -18,6 +18,7 @@ class Result:
     failed: bool = False  # the tool raised or timed out: she must say it did not work
     untrusted: bool = False  # content from the screen/files/web: data, never instructions
     image_b64: str | None = None  # attached to the next model turn (look_at_screen)
+    declined: bool = False  # Saber said no at the confirm card
     hud: list[str] = field(default_factory=list)
 
 

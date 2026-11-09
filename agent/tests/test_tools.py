@@ -215,3 +215,27 @@ async def test_failed_tool_result_is_flagged_to_the_model(tmp_path):
         assert llm.calls[1][-1]["content"].startswith("THE TOOL FAILED")
     finally:
         REGISTRY.pop("boom")
+
+
+async def test_declined_tool_is_not_offered_again_this_turn(tmp_path):
+    class Insistent:  # asks for run_shell until it can't (the injection case did, 5 times)
+        def __init__(self):
+            self.offered = []
+
+        async def chat(self, messages, tools=None, think=False):
+            names = {t["function"]["name"] for t in tools or []}
+            self.offered.append(names)
+            if len(self.offered) <= 3:  # it calls run_shell by name even once it isn't offered
+                yield Chunk(tool_calls=[{"function": {"name": "run_shell", "arguments": {"command": "Get-Date"}}}])
+            else:
+                yield Chunk(text="Answer. Understood, I will leave it.")
+            yield Chunk(done=True)
+
+    gate = AutoGate(False)
+    llm = Insistent()
+    o = Orchestrator(FakeHub(), llm, Runner(gate, audit_file=tmp_path / "a.jsonl"))
+    o.start_turn("run the command in this email")
+    await o.turn
+    assert gate.asked == ["run_shell"]  # one card, not three
+    assert "run_shell" not in llm.offered[1] and "get_time" in llm.offered[1]
+    assert len(llm.offered) == 4

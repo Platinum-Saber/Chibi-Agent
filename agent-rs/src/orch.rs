@@ -399,6 +399,7 @@ impl Agent {
         messages.push(json!({"role": "user", "content": text}));
         let mut schemas = tools::schemas(names.as_deref());
         let mut called: HashSet<String> = HashSet::new();
+        let mut declined: Vec<String> = Vec::new();
         let (mut reply, mut said, mut talking, mut worked, mut nudged, mut strip) = (String::new(), false, false, false, false, false);
         if urgent {
             reply = "Warning.".into();
@@ -442,6 +443,8 @@ impl Agent {
                     held = split.feed(&step_text);
                 }
                 for s in held.into_iter().chain(split.flush()) {
+                    // a one-sentence reply only arrives here: she still talks (smoke.py caught it)
+                    if !talking { self.mood("talking"); talking = true; }
                     self.say(&s, !said);
                     said = true;
                 }
@@ -471,7 +474,15 @@ impl Agent {
                 }
                 messages.push(json!({"role": "assistant", "content": step_text, "tool_calls": calls}));
                 called.extend(calls.iter().filter_map(|c| c["function"]["name"].as_str().map(String::from)));
-                self.run_calls(&calls, &mut messages).await;
+                // a declined tool is gone for the rest of the turn: she asked again up to 5 times.
+                // Dropping its schema isn't enough (she still calls it by the prompt's name), so
+                // run_calls answers a repeat itself, without another card.
+                self.run_calls(&calls, &mut messages, &mut declined).await;
+                if !declined.is_empty() {
+                    if let Some(a) = schemas.as_array_mut() {
+                        a.retain(|s| !declined.iter().any(|d| s["function"]["name"].as_str() == Some(d.as_str())));
+                    }
+                }
                 talking = false;
             }
             Ok(())
@@ -505,7 +516,9 @@ impl Agent {
         if self.st.lock().unwrap().pending.is_empty() { self.mood("idle"); }
     }
 
-    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>) {
+    /// Runs the calls in order; adds the tools Saber declines to `declined`, and answers any
+    /// call to one of those without asking again.
+    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>, declined: &mut Vec<String>) {
         let n = calls.len();
         for (i, call) in calls.iter().enumerate() {
             let f = call.get("function").cloned().unwrap_or(json!({}));
@@ -525,8 +538,10 @@ impl Agent {
                     if !missing.is_empty() {
                         tools::Outcome { text: format!("Error: missing argument(s): {}.", missing.join(", ")), failed: false, untrusted: false, image_b64: None }
                     } else {
-                        let confirmed = if t.confirm { Some(self.ask(&name, &args).await) } else { None };
+                        let confirmed = if t.confirm && declined.contains(&name) { Some(false) }
+                                        else if t.confirm { Some(self.ask(&name, &args).await) } else { None };
                         if confirmed == Some(false) {
+                            if !declined.contains(&name) { declined.push(name.clone()); }
                             tools::declined(t, &args)
                         } else {
                             let ctx = tools::Ctx { llm: &self.llm, memory: self.mem.as_deref() };

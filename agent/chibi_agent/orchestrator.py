@@ -27,6 +27,7 @@ from .llm import Ollama, SentenceSplitter
 from .persona import MARKERS, USER_NAME, system_prompt
 from .schedulers import say_when
 from .server import Hub
+from .tools import Result
 from .tools.runner import Runner
 
 log = logging.getLogger(__name__)
@@ -246,6 +247,7 @@ class Orchestrator:
                     {"role": "system", "content": context}, {"role": "user", "content": text}]
         reply, said_anything, talking, worked, nudged = "", False, False, False, False
         called: set[str] = set()
+        declined: set[str] = set()
         strip = False  # drop the model's own opener once "Warning." is out
         if urgent:
             reply, said_anything, strip = "Warning.", True, True
@@ -284,6 +286,9 @@ class Orchestrator:
                     reply = f"{before} {step_text}".strip()
                     held = split.feed(step_text)
                 for s in [*held, *split.flush()]:
+                    if not talking:  # a one-sentence reply only arrives here: she still talks
+                        await self.hub.send("overlay", MoodReq(mood="talking"))
+                        talking = True
                     await self._say(s, not said_anything)
                     said_anything = True
                 if not calls:
@@ -310,7 +315,12 @@ class Orchestrator:
                         said_anything = True
                 messages.append({"role": "assistant", "content": step_text, "tool_calls": calls})
                 called |= {c.get("function", {}).get("name", "") for c in calls}
-                await self._run_calls(calls, messages)
+                # a declined tool is gone for the rest of the turn: she asked again up to 5 times.
+                # Dropping its schema isn't enough (she still calls it by the prompt's name), so
+                # _run_calls answers a repeat itself, without another card.
+                await self._run_calls(calls, messages, declined)
+                if declined and tools:
+                    tools = [t for t in tools if t["function"]["name"] not in declined]
                 talking = False
         except asyncio.CancelledError:
             log.info("turn interrupted")
@@ -353,7 +363,10 @@ class Orchestrator:
         asyncio.get_running_loop().call_later(10, lambda: asyncio.create_task(
             self.hub.send("overlay", Hud(title="", items=[]))))
 
-    async def _run_calls(self, calls: list[dict], messages: list[dict]) -> None:
+    async def _run_calls(self, calls: list[dict], messages: list[dict], declined: set[str] | None = None) -> None:
+        """Runs the calls in order; adds the tools Saber declines to `declined`, and answers any
+        call to one of those without asking again."""
+        declined = set() if declined is None else declined
         for i, call in enumerate(calls):
             fn = call.get("function", {})
             name, args = fn.get("name", ""), fn.get("arguments") or {}
@@ -361,7 +374,12 @@ class Orchestrator:
             label = tool.summary({k: str(v) for k, v in args.items()}) if tool else name
             await self.hub.send("overlay", Hud(title=label, items=["Working…"], progress=i / len(calls)))
             log.info("tool %s %s", name, args)
-            res = await self.runner.run(name, args)
+            if name in declined:
+                res = Result("Saber declined. Do not retry unless asked again.", declined=True)
+            else:
+                res = await self.runner.run(name, args)
+            if res.declined:
+                declined.add(name)
             if res.untrusted:  # mail, screen, files, web: never in the log (architecture.md -> Logs)
                 log.info("tool %s -> <%d chars of untrusted data>", name, len(res.text))
             else:

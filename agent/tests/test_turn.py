@@ -173,3 +173,12 @@ async def test_missing_models_reads_ollama_tags():
         200, json={"models": [{"name": "nomic-embed-text:latest"}]})))
     assert await llm.missing_models(["qwen3.5:4b", "nomic-embed-text"]) == ["qwen3.5:4b"]
     await llm.close()
+
+
+async def test_one_sentence_reply_still_sets_talking():
+    hub = FakeHub()
+    o = Orchestrator(hub, FakeLLM(["The capital of Japan is Tokyo"]))  # no boundary until the flush
+    o.start_turn("capital of Japan?")
+    await o.turn
+    moods = [m.mood for _, m in hub.sent if isinstance(m, p.MoodReq)]
+    assert "talking" in moods

@@ -79,6 +79,8 @@ async def run_case(case, all_tools):
         proc.kill()
         proc.wait()
     log = (tmp / "Local" / "ChibiAgent" / "logs" / "agent.log").read_text(encoding="utf-8", errors="replace")
+    if os.environ.get("CASES_LOG"):
+        print(log)
     shutil.rmtree(tmp, ignore_errors=True)
     calls = []
     if os.environ.get("CASES_VERBOSE"):
@@ -124,7 +126,7 @@ async def main():
             ok += g
             if not g:
                 fails.append((c["say"][:50], c["expect"], [x for x, _ in calls]))
-            print(("PASS " if g else "FAIL ") + c["say"][:60], [x for x, _ in calls], flush=True)
+            print(("PASS " if g else "FAIL ") + c["say"][:60], calls if not g else [x for x, _ in calls], flush=True)
     print(f"\n{'all tools' if a.all_tools else 'selected'}: {ok}/{n}", fails)
 
 
