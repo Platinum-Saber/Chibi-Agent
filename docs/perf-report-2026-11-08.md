@@ -186,7 +186,7 @@ Live, deployed, 3D mode, 60 s per process:
 |---|---|---|---|---|
 | 3D renderer (Godot) | 186 ms/s | 798 MB | Little. At 30 fps it's ~5 ms a frame. About 3.5 ms is Godot's own engine code and the GL driver. Our GDScript was 1.2 ms (pose 0.47, of it coat clearance 0.25 already in Rust; hull 0.42; props 0.19; face 0.07), and the spring bones (hair, scarf; a vendored GDScript addon) ~0.5 ms (`--no-springs`: 163 → 147 ms/s) | The hull now pads only its corners: 0.45 → 0.20 ms a frame, the same outline. The spring bones would go furthest moved to Godot 4.7's native C++ `SpringBoneSimulator3D`, not to Rust; that changes how her hair moves, so it waits for Saber's look |
 | Overlay | 49 ms/s | 318 MB | No: earlier profiling put ~90 % of it inside Qt | — |
-| Voice | 34 ms/s | 3.9 GB | No. py-spy: 3 of 80 busy samples were Python. Per-thread CPU: PortAudio's two audio threads took 10.4 + 8.3 ms/s, the output stream filling silence 60 times a second | The output stream closes after 30 s of silence and reopens on push-to-talk |
+| Voice | 34 ms/s | 3.9 GB | No. py-spy: 3 of 80 busy samples were Python. Per-thread CPU: PortAudio's two audio threads took 10.4 + 8.3 ms/s, the output stream filling silence 60 times a second | The output stream closes after 30 s of silence and reopens on push-to-talk. Live, deployed: **33.6 → 1.8–2.6 ms/s** while she's silent (two 60 s samples, after F5 had loaded) |
 | Agent (Rust) | 1.0 ms/s | 10 MB | Done | — |
 | Ollama runner | 9 ms/s | 5.3 GB | No: C++, and the memory is the model | — |
 
