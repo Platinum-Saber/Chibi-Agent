@@ -83,7 +83,7 @@ def start_agent(root: Path) -> None:
 def main() -> int:
     root = app_dir()
     if needs_setup(root) and not run_setup(root):
-        message("Raphael's setup did not finish. See %LOCALAPPDATA%\ChibiAgent\logs\setup.log, "
+        message("Raphael's setup did not finish. See %LOCALAPPDATA%\\ChibiAgent\\logs\\setup.log, "
                 "then start Raphael again.", error=True)
         return 1
     start_agent(root)
