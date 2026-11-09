@@ -107,6 +107,10 @@ impl Hub {
     }
 
     /// Send `m` (built with util::msg) to `role`; false when it isn't connected.
+    pub fn has(&self, role: &str) -> bool {
+        self.clients.lock().unwrap().contains_key(role)
+    }
+
     pub fn send(&self, role: &str, m: Value) -> bool {
         match self.clients.lock().unwrap().get(role) {
             Some(s) => s.send(m.to_string()).is_ok(),

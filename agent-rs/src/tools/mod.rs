@@ -2,12 +2,12 @@
 //! side_effect/confirm flags, timeouts and summaries as the Python registry, so the model sees the
 //! same schemas (tests/registry.json is the Python registry, dumped). Side-effect tools go through
 //! the confirmation gate (orch.rs); runner.py's timeouts, truncation and audit log are `execute`.
-//! Not here yet: calendar and gmail.
 
 mod apps;
 mod clipboard;
 mod difflib;
 mod files;
+pub mod google;
 mod media;
 mod memory_tools;
 mod network;
@@ -28,6 +28,11 @@ use serde_json::{json, Map, Value};
 
 pub use reminders::{say_when, REMINDERS_CHANGED};
 pub use files::shell_open;
+
+/// urllib.parse.quote(s, safe='')
+pub fn web_quote(s: &str) -> String { web::quote(s, b"") }
+/// html.unescape for mail snippets and bodies
+pub fn web_unescape(s: &str) -> String { web::unescape(s) }
 
 use crate::llm::Ollama;
 use crate::memory::Memory;
@@ -59,6 +64,8 @@ pub const TOOLS: &[Tool] = &[
     t("arrange_window", "Minimise, maximise, restore or snap a window left/right.",
       &[TITLE, ("action", "minimise, maximise, restore, left or right", true)], true),
     t("close_window", "Close a window.", &[TITLE], true),
+    t("calendar_events", "List Saber's calendar events.",
+      &[("when", "'today', 'tomorrow', 'this week', 'next week', 'the weekend', 'next 3 days' or a date", false)], false),
     t("get_clipboard", "Read the text on the clipboard.", &[], false),
     t("set_clipboard", "Put text on the clipboard.", &[("text", "The text", true)], true),
     t("search_files", "Find files by name, newest first.",
@@ -73,6 +80,9 @@ pub const TOOLS: &[Tool] = &[
     t("read_file", "Read a text file.", &[("path", "Full file path", true), ("lines", "How many lines (default 60)", false)], false),
     t("create_folder", "Create a folder.", &[("path", "Full path of the new folder", true)], true),
     t("create_file", "Create a new text file.", &[("path", "Full path of the new file", true), ("text", "What to write in it", false)], true),
+    t("mail_list", "List new mail, or search mail.",
+      &[("about", "Optional: what to search for, e.g. 'exam' or 'from Dr Perera'. Empty = new mail", false)], false),
+    t("read_mail", "Read one mail from the last list in full.", &[("number", "The mail's number in the last list, e.g. '2'", true)], false),
     Tool { confirm: false, ..t("media", "Pause or resume whatever music or video is playing, or skip tracks.",
                                 &[("action", "play, pause, next or previous", true)], true) },
     Tool { confirm: false, ..t("set_volume", "Set or change the system volume.",
@@ -165,6 +175,9 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "recycle_bin_action" if a("action").to_lowercase() == "open" => "Open the Recycle Bin".into(),
         "recycle_bin_action" => format!("Restore '{}' from the Recycle Bin", a("name")),
         "run_shell" => format!("Run: {}", a("command")),
+        "calendar_events" => format!("Calendar: {}", if a("when").is_empty() { "today".to_string() } else { a("when") }),
+        "mail_list" => format!("Mail: {}", if a("about").is_empty() { "new".to_string() } else { a("about") }),
+        "read_mail" => format!("Read mail {}", a("number")),
         "open_url" => format!("Open {}", a("url")),
         "web_search" => format!("Search {} for '{}'", if a("site").is_empty() { "the web".to_string() } else { a("site") }, a("query")),
         "news" => format!("Look up news online: {}", if a("topic").is_empty() { "top stories".to_string() } else { a("topic") }),
@@ -338,6 +351,9 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
         "weather" => web::weather(&a.s("place")).await,
         "price" => web::price(&a.s("what")).await,
         "look_up" => web::look_up(&a.s("query")).await,
+        "calendar_events" => google::calendar_events(&a.s("when")).await,
+        "mail_list" => google::mail_list(&a.s("about")).await,
+        "read_mail" => google::read_mail(&a.s("number")).await,
         _ => ok(format!("Error: there is no tool named {name}.")),
     }
 }

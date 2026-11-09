@@ -9,9 +9,11 @@
 //! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
 
 mod briefing;
+mod google;
 mod hub;
 mod hotkey;
 mod llm;
+mod mailwatch;
 mod mail_labels;
 mod memory;
 mod notify;
@@ -104,8 +106,11 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     let agent = orch::Agent::new(hub.clone(), llm.clone(), mem, picker);
+    let voice_on = cfg.get("processes").and_then(|p| p.get("voice")).and_then(|v| v.as_bool()).unwrap_or(true);
+    agent.voice_expected.store(voice_on, std::sync::atomic::Ordering::Relaxed);
     tokio::spawn(orch::reminders(agent.clone()));
     tokio::spawn(notify::watch(agent.clone(), cfg.clone()));
+    tokio::spawn(mailwatch::watch(agent.clone(), cfg.clone()));
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
     hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);

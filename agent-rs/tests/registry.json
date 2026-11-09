@@ -61,6 +61,20 @@
   "timeout_s": 30.0
  },
  {
+  "name": "calendar_events",
+  "description": "List Saber's calendar events.",
+  "params": [
+   [
+    "when",
+    "'today', 'tomorrow', 'this week', 'next week', 'the weekend', 'next 3 days' or a date",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
   "name": "get_clipboard",
   "description": "Read the text on the clipboard.",
   "params": [],
@@ -246,6 +260,34 @@
   ],
   "side_effect": true,
   "confirm": true,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "mail_list",
+  "description": "List new mail, or search mail.",
+  "params": [
+   [
+    "about",
+    "Optional: what to search for, e.g. 'exam' or 'from Dr Perera'. Empty = new mail",
+    false
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
+  "timeout_s": 30.0
+ },
+ {
+  "name": "read_mail",
+  "description": "Read one mail from the last list in full.",
+  "params": [
+   [
+    "number",
+    "The mail's number in the last list, e.g. '2'",
+    true
+   ]
+  ],
+  "side_effect": false,
+  "confirm": false,
   "timeout_s": 30.0
  },
  {

@@ -275,12 +275,15 @@ pub struct Agent {
     gate: Mutex<Vec<(String, oneshot::Sender<bool>)>>,
     reactor: Mutex<Reactor>,
     pub picker: Arc<Picker>,
+    /// [processes] voice: when off, the morning briefing doesn't wait for the voice to connect
+    pub voice_expected: std::sync::atomic::AtomicBool,
 }
 
 impl Agent {
     pub fn new(hub: Arc<Hub>, llm: Arc<Ollama>, mem: Option<Arc<Memory>>, picker: Arc<Picker>) -> Arc<Agent> {
         Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()),
-                         reactor: Mutex::new(Reactor::default()), picker })
+                         reactor: Mutex::new(Reactor::default()), picker,
+                         voice_expected: std::sync::atomic::AtomicBool::new(true) })
     }
 
     fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
@@ -388,6 +391,22 @@ impl Agent {
                     self.push_state();
                 }
                 "notif_access" => { tokio::spawn(crate::notify::ask_access(self.clone())); }
+                "google_signin" => {
+                    if crate::google::begin_sign_in() { // one sign-in at a time
+                        let me = self.clone();
+                        tokio::spawn(async move {
+                            let (ok, line) = crate::google::tray_sign_in().await;
+                            crate::google::end_sign_in();
+                            me.tell(if ok { "Confirmed." } else { "Warning." }, &line);
+                            me.push_state();
+                        });
+                    }
+                }
+                "google_signout" => {
+                    let arg = s("arg");
+                    tokio::task::block_in_place(|| crate::google::sign_out(Some(&arg)));
+                    self.push_state();
+                }
                 other => info!("controller", "command {other}: not in the Rust agent prototype"),
             },
             _ => {}
@@ -402,7 +421,7 @@ impl Agent {
             (st.muted, st.gaming, if st.notif_access.is_empty() { "unknown".to_string() } else { st.notif_access.clone() })
         };
         self.overlay("state", json!({"muted": muted, "gaming": gaming, "autostart": false,
-                                     "google_accounts": Vec::<String>::new(), "notif_access": access}));
+                                     "google_accounts": crate::google::accounts(), "notif_access": access}));
     }
 
     pub fn notif_access(&self) -> String {
@@ -555,9 +574,21 @@ impl Agent {
         b
     }
 
-    /// Calendar events for the briefing (Google, once connected).
-    async fn briefing_events(&self, _now: chrono::NaiveDateTime) -> Vec<crate::briefing::Event> {
-        Vec::new()
+    /// Calendar events for the briefing: the next 72 h of every signed-in account.
+    async fn briefing_events(&self, now: chrono::NaiveDateTime) -> Vec<crate::briefing::Event> {
+        tools::google::briefing_events(now).await
+    }
+
+    /// The morning briefing waits until she can speak it.
+    pub fn voice_ready(&self) -> bool {
+        self.hub.has("voice") || !self.voice_expected.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// control._tell: a marker and a line, shown and said.
+    fn tell(&self, marker: &str, line: &str) {
+        self.overlay("bubble", json!({"text": format!("{marker} {line}"), "done": true}));
+        self.say(marker, true);
+        self.say(line, false);
     }
 
     /// orchestrator.report: composed sentences (briefing, urgent mail); the marker plays from its

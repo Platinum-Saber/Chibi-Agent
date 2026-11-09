@@ -8,6 +8,11 @@ mod when;
 /// Wakes the reminders loop (orch.rs) when one is added or cancelled.
 pub static REMINDERS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// when.rs as it is: (known phrase, its time) (calendar dates use it too).
+pub fn when_parse(text: &str, now: NaiveDateTime) -> (bool, Option<NaiveDateTime>) {
+    when::parse(text, now)
+}
+
 pub fn parse_when(text: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
     let without_next = regex::Regex::new(r"(?i)\bnext\s+").unwrap().replace_all(text, "").to_string();
     for cand in [text.to_string(), without_next] {

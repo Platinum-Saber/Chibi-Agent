@@ -124,7 +124,7 @@ fn ago(when: DateTime<FixedOffset>, now: DateTime<Utc>) -> String {
 }
 
 /// html.unescape for what Google News sends: the XML entities and numeric references.
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|amp|lt|gt|quot|apos|nbsp);").unwrap());
     re.replace_all(s, |c: &regex::Captures| {
