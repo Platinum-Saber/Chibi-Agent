@@ -151,6 +151,25 @@ fn screen_claim_re() -> &'static fancy_regex::Regex { rx(&SCREEN_RE, SCREEN_CLAI
 static LOOKUP_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
 fn lookup_claim_re() -> &'static fancy_regex::Regex { rx(&LOOKUP_RE, LOOKUP_CLAIM) }
 
+/// orchestrator.BRIEFING: Saber calls it the "status report".
+const BRIEFING: &str = concat!(
+    r"(?i)^\W*(?:raphael\W*)?(?:(?:give me|start|read|do)\s+)?(?:the |my |a |your )?",
+    r"(?:morning |status )?(?:briefing|report)\W*(?:please\W*)?$",
+    r"|\bwhat needs my attention\b|\banything (?:important|i should know)\b",
+);
+static BRIEFING_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
+fn briefing_re() -> &'static fancy_regex::Regex { rx(&BRIEFING_RE, BRIEFING) }
+/// mailwatch.BRIEF_LABELS / NOTICE_LABELS
+pub const BRIEF_LABELS: [&str; 3] = ["urgent", "reply", "bill"];
+pub const NOTICE_LABELS: [&str; 2] = ["urgent", "reply"];
+
+/// A unix time as local wall-clock time (Python's naive datetime.fromtimestamp).
+pub fn local(ts: f64) -> chrono::NaiveDateTime {
+    chrono::DateTime::from_timestamp(ts as i64, ((ts.fract() * 1e9) as u32).min(999_999_999))
+        .map(|t| t.with_timezone(&chrono::Local).naive_local())
+        .unwrap_or_default()
+}
+
 fn form_re() -> &'static fancy_regex::Regex { rx(&FORM, r"(?i)\b(serious|chibi)\s+(?:mode|form)\b") }
 fn yes_re() -> &'static fancy_regex::Regex { rx(&YES, r"(?i)^\W*(yes|yeah|yep|do it|go ahead|confirm(ed)?|proceed|ok(ay)?|sure)\b") }
 fn no_re() -> &'static fancy_regex::Regex { rx(&NO, r"(?i)^\W*(no|nope|cancel|stop|don'?t|abort|never mind)\b") }
@@ -446,7 +465,67 @@ impl Agent {
         let me = self.clone();
         let mut st = self.st.lock().unwrap();
         if let Some(t) = st.turn.take() { t.abort(); }
-        st.turn = Some(tokio::spawn(async move { me.run_turn(text).await }));
+        // the briefing is composed in code (briefing.rs), so it skips the model entirely
+        st.turn = Some(if self.mem.is_some() && hit(briefing_re(), &text) {
+            tokio::spawn(async move { me.briefing().await })
+        } else {
+            tokio::spawn(async move { me.run_turn(text).await })
+        });
+    }
+
+    /// orchestrator._briefing: the status report, asked for.
+    async fn briefing(self: Arc<Self>) {
+        let b = self.brief(chrono::Local::now().naive_local()).await;
+        let titles: Vec<String> = b.items.iter().map(|i| i.title.clone()).collect();
+        self.report(&b.sentences, "Status report", &titles, false);
+    }
+
+    /// mailwatch.Briefer.run: 72 h of calendar, labelled mail and toasts of the last day, today's
+    /// reminders; what it reports is marked "briefed".
+    pub async fn brief(&self, now: chrono::NaiveDateTime) -> crate::briefing::Briefing {
+        use crate::briefing::{compose, Mail, Notice, Reminder};
+        let Some(mem) = self.mem.as_deref() else { return compose(now, &[], &[], &[], 0, &[]) };
+        let ts = now.and_local_timezone(chrono::Local).single().map(|t| t.timestamp() as f64).unwrap_or_else(crate::memory::now);
+        let events = self.briefing_events(now).await;
+        let mails: Vec<Mail> = mem.mail_since(ts - 86400.0, &BRIEF_LABELS, &["new", "announced"]).into_iter()
+            .map(|r| Mail { key: r.key, sender: r.sender, subject: r.subject, label: r.label, at: local(r.received) }).collect();
+        let reminders: Vec<Reminder> = mem.pending_reminders().into_iter()
+            .map(|r| Reminder { key: r.id.to_string(), text: r.text, due: local(r.due) }).collect();
+        let notices: Vec<Notice> = mem.notif_since(ts - 86400.0, &NOTICE_LABELS, &["new"]).into_iter()
+            .map(|r| Notice { key: r.key, app: r.app, title: r.title, label: r.label, at: local(r.received) }).collect();
+        let b = compose(now, &events, &mails, &reminders, (ts as i64) / 60, &notices);
+        mem.set_mail_state(&b.mail_keys, "briefed");
+        mem.set_notif_state(&b.notice_keys, "briefed");
+        info!("briefing", "status report: {} item(s)", b.items.len());
+        b
+    }
+
+    /// Calendar events for the briefing (Google, once connected).
+    async fn briefing_events(&self, _now: chrono::NaiveDateTime) -> Vec<crate::briefing::Event> {
+        Vec::new()
+    }
+
+    /// orchestrator.report: composed sentences (briefing, urgent mail); the marker plays from its
+    /// clip and the HUD lists the items for 12 s.
+    pub fn report(&self, sentences: &[String], title: &str, items: &[String], alert: bool) {
+        if sentences.is_empty() {
+            return;
+        }
+        self.overlay("mood", json!({"mood": if alert { "alert" } else { "working" }, "ttl_ms": 8000}));
+        if !items.is_empty() {
+            self.overlay("hud", json!({"title": title, "items": items.iter().take(6).collect::<Vec<_>>()}));
+        }
+        self.overlay("bubble", json!({"text": sentences.join(" "), "done": true}));
+        for (i, s) in sentences.iter().enumerate() {
+            self.say(s, i == 0);
+        }
+        if !items.is_empty() {
+            let hub = self.hub.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                hub.send("overlay", msg("hud", json!({"title": "", "items": []})));
+            });
+        }
     }
 
     async fn run_turn(self: Arc<Self>, text: String) {
@@ -796,6 +875,15 @@ mod tests {
             assert!(!drop_offers(&r[..i], true).contains("Would"), "{}", &r[..i]);
         }
         assert!(is_offer(" Would you like me to play something else?") && !is_offer("Which city?"));
+    }
+
+    #[test]
+    fn briefing_requests_like_python() {
+        for (t, want) in [("status report", true), ("Status report.", true), ("Raphael, give me the briefing please", true),
+                          ("morning briefing", true), ("What needs my attention?", true), ("anything important?", true),
+                          ("Weather report", false), ("report the bug to GitHub", false), ("What is my status?", false)] {
+            assert_eq!(hit(briefing_re(), t), want, "{t}");
+        }
     }
 
     #[test]

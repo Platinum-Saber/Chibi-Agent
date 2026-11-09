@@ -2,6 +2,7 @@
 //! with sqlite-vec (loaded from the Python agent's venv: sqlite_vec/vec0.dll), conversations
 //! logged, reminders stored. Mining finished conversations for facts stays with the Python agent.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -196,4 +197,122 @@ impl Memory {
     pub fn set_reminder_state(&self, id: i64, state: &str) {
         let _ = self.db.lock().unwrap().execute("UPDATE reminders SET state=? WHERE id=?", params![state, id]);
     }
+
+    // --- mail labels and Windows notifications (store.py), for the briefing and the watchers -----
+    fn known(&self, table: &str, keys: &[String]) -> HashSet<String> {
+        if keys.is_empty() {
+            return HashSet::new();
+        }
+        let db = self.db.lock().unwrap();
+        let sql = format!("SELECT key FROM {table} WHERE key IN ({})", vec!["?"; keys.len()].join(","));
+        let Ok(mut st) = db.prepare(&sql) else { return HashSet::new() };
+        st.query_map(rusqlite::params_from_iter(keys.iter()), |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn known_mail_keys(&self, keys: &[String]) -> HashSet<String> {
+        self.known("mail", keys)
+    }
+
+    pub fn known_notif_keys(&self, keys: &[String]) -> HashSet<String> {
+        self.known("notif", keys)
+    }
+
+    pub fn add_mail(&self, m: &MailRow) {
+        let _ = self.db.lock().unwrap().execute(
+            "INSERT OR IGNORE INTO mail(key, account, sender, subject, received, label, reason, state, seen) VALUES (?,?,?,?,?,?,?,?,?)",
+            params![m.key, m.account, m.sender, m.subject, m.received, m.label, m.reason, m.state, now()]);
+    }
+
+    pub fn add_notif(&self, n: &NotifRow) {
+        let _ = self.db.lock().unwrap().execute(
+            "INSERT OR IGNORE INTO notif(key, app, title, received, label, reason, state, seen) VALUES (?,?,?,?,?,?,?,?)",
+            params![n.key, n.app, n.title, n.received, n.label, n.reason, n.state, now()]);
+    }
+
+    fn since_sql(table: &str, cols: &str, labels: &[&str], states: &[&str]) -> String {
+        format!("SELECT {cols} FROM {table} WHERE received >= ? AND label IN ({}) AND state IN ({}) ORDER BY received",
+                vec!["?"; labels.len()].join(","), vec!["?"; states.len()].join(","))
+    }
+
+    pub fn mail_since(&self, since: f64, labels: &[&str], states: &[&str]) -> Vec<MailRow> {
+        let db = self.db.lock().unwrap();
+        let sql = Self::since_sql("mail", "key, account, sender, subject, received, label, reason, state", labels, states);
+        let mut args: Vec<rusqlite::types::Value> = vec![since.into()];
+        args.extend(labels.iter().chain(states).map(|s| rusqlite::types::Value::from(s.to_string())));
+        let Ok(mut st) = db.prepare(&sql) else { return vec![] };
+        st.query_map(rusqlite::params_from_iter(args), |r| Ok(MailRow {
+            key: r.get(0)?, account: r.get(1)?, sender: r.get(2)?, subject: r.get(3)?, received: r.get(4)?,
+            label: r.get(5)?, reason: r.get(6)?, state: r.get(7)?,
+        })).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn notif_since(&self, since: f64, labels: &[&str], states: &[&str]) -> Vec<NotifRow> {
+        let db = self.db.lock().unwrap();
+        let sql = Self::since_sql("notif", "key, app, title, received, label, reason, state", labels, states);
+        let mut args: Vec<rusqlite::types::Value> = vec![since.into()];
+        args.extend(labels.iter().chain(states).map(|s| rusqlite::types::Value::from(s.to_string())));
+        let Ok(mut st) = db.prepare(&sql) else { return vec![] };
+        st.query_map(rusqlite::params_from_iter(args), |r| Ok(NotifRow {
+            key: r.get(0)?, app: r.get(1)?, title: r.get(2)?, received: r.get(3)?,
+            label: r.get(4)?, reason: r.get(5)?, state: r.get(6)?,
+        })).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    fn set_state(&self, table: &str, keys: &[String], state: &str) {
+        let db = self.db.lock().unwrap();
+        for k in keys {
+            let _ = db.execute(&format!("UPDATE {table} SET state=? WHERE key=?"), params![state, k]);
+        }
+    }
+
+    pub fn set_mail_state(&self, keys: &[String], state: &str) {
+        self.set_state("mail", keys, state)
+    }
+
+    pub fn set_notif_state(&self, keys: &[String], state: &str) {
+        self.set_state("notif", keys, state)
+    }
+
+    pub fn prune_mail(&self, before: f64) {
+        let _ = self.db.lock().unwrap().execute("DELETE FROM mail WHERE received < ?", params![before]);
+    }
+
+    pub fn prune_notif(&self, before: f64) {
+        let _ = self.db.lock().unwrap().execute("DELETE FROM notif WHERE received < ?", params![before]);
+    }
+
+    pub fn get_kv(&self, key: &str) -> String {
+        self.db.lock().unwrap().query_row("SELECT value FROM kv WHERE key=?", params![key], |r| r.get(0)).unwrap_or_default()
+    }
+
+    pub fn set_kv(&self, key: &str, value: &str) {
+        let _ = self.db.lock().unwrap().execute(
+            "INSERT INTO kv(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]);
+    }
+}
+
+/// store.MailRow
+#[derive(Clone, Debug)]
+pub struct MailRow {
+    pub key: String,
+    pub account: String,
+    pub sender: String,
+    pub subject: String,
+    pub received: f64,
+    pub label: String,
+    pub reason: String,
+    pub state: String,
+}
+
+/// store.NotifRow
+#[derive(Clone, Debug)]
+pub struct NotifRow {
+    pub key: String,
+    pub app: String,
+    pub title: String,
+    pub received: f64,
+    pub label: String,
+    pub reason: String,
+    pub state: String,
 }

@@ -176,6 +176,47 @@ impl Ollama {
         let _ = self.http.post(format!("{}/api/generate", self.url)).json(&json!({"model": model, "keep_alive": 0})).send().await;
     }
 
+    /// llm.complete_json: one non-streamed answer shaped by a JSON schema (mail labels, memory mining).
+    pub async fn complete_json(&self, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+        let mut options = self.options.clone();
+        options["temperature"] = json!(0.2);
+        let body = json!({"model": self.pick(&[]).await, "stream": false, "think": false, "keep_alive": self.keep_alive,
+                          "format": schema, "options": options, "messages": [{"role": "user", "content": prompt}]});
+        let r = self.http.post(format!("{}/api/chat", self.url)).json(&body).send().await?;
+        if !r.status().is_success() {
+            anyhow::bail!("Ollama {}", r.status());
+        }
+        let v: Value = r.json().await?;
+        Ok(serde_json::from_str(v["message"]["content"].as_str().unwrap_or("null"))?)
+    }
+
+    /// llm.unload: both chat models off the GPU (gaming mode, memory relief, quitting).
+    pub async fn unload(&self) {
+        for m in self.models() {
+            self.unload_model(&m).await;
+        }
+        *self.vision_until.lock().unwrap() = None;
+        *self.on_vision.lock().unwrap() = false;
+    }
+
+    /// The embedding model out of RAM (memrelief.unload_embed).
+    pub async fn unload_embed(&self) {
+        let _ = self.http.post(format!("{}/api/embed", self.url))
+            .json(&json!({"model": self.embed_model, "input": [], "keep_alive": 0})).send().await;
+    }
+
+    pub fn embed_model(&self) -> &str {
+        &self.embed_model
+    }
+
+    /// Model names Ollama has loaded now (/api/ps), ":latest" dropped.
+    pub async fn loaded(&self) -> Vec<String> {
+        let Ok(r) = self.http.get(format!("{}/api/ps", self.url)).timeout(Duration::from_secs(5)).send().await else { return vec![] };
+        let v: Value = r.json().await.unwrap_or(json!({}));
+        v["models"].as_array().cloned().unwrap_or_default().iter()
+            .filter_map(|m| m["name"].as_str().map(|s| s.trim_end_matches(":latest").to_string())).collect()
+    }
+
     /// Models this Ollama can't see (main._check_models).
     pub async fn missing(&self, wanted: &[String]) -> anyhow::Result<Vec<String>> {
         let tags: Value = self.http.get(format!("{}/api/tags", self.url)).send().await?.json().await?;

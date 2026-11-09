@@ -130,6 +130,14 @@ async def main():
         await vo.send(p.encode(p.Transcript(text=text, ms=200)))
         return await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > t, 90)
 
+    # The status report is composed in code (briefing.rs): no model turn, and today's reminder is in it
+    n_select = log_text().count("select: tools")
+    t0 = time.time() * 1000
+    b = await turn("Status report")
+    hud = await wait_for(to_ov, lambda m: isinstance(m, p.Hud) and m.title == "Status report" and m.ts > t0, 5)
+    check(b and "stretch" in b.text and b.text.endswith("End of report.") and hud
+          and log_text().count("select: tools") == n_select, f"status report composed: {b.text if b else None!r}")
+
     b = await turn("What's my battery and RAM right now?")
     check("tool system_info" in log_text(), f"system_info called: {b.text if b else None!r}")
 

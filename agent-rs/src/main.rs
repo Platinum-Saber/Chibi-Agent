@@ -8,9 +8,11 @@
 //! tools behind the confirmation gate, reminders, tray quit/restart/mute. Not in it: the Google
 //! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
 
+mod briefing;
 mod hub;
 mod hotkey;
 mod llm;
+mod mail_labels;
 mod memory;
 mod orch;
 mod reactions;
