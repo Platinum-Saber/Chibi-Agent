@@ -44,6 +44,14 @@ LIVE = [
     {"say": "Open Wikipedia in browser", "expect": "open_url", "args": {"url": "wikipedia"}},
     {"say": "Search YouTube for lo-fi music", "expect": "web_search", "args": {"site": "youtube"}},
     {"say": "What's the weather in Kandy tomorrow?", "expect": "weather", "args": {"place": "kandy"}},
+    {"say": "Weather report", "expect": "weather"},
+    {"say": "Tell me the weather", "expect": "weather"},
+    {"say": "Check the weather", "expect": "weather"},
+    # 2026-11-09 14:13: after these (misheard) turns she answered "Weather report" with an invented 28 degrees
+    {"say": "Weather report", "expect": "weather", "before": [
+        "status report", "Check the Nvidia stock price in the description", "Check budget", "Thank you for watching!",
+        "Check whether in ending", "If it did", "Check the page there", "The video", "Check the visit",
+        "I'm sorry, I'm sorry"]},
     {"say": "How much is Nvidia stock?", "expect": "price", "args": {"what": "nv"}},
     {"say": "What's the latest news on the election?", "expect": "news", "args": {"topic": "election"}},
     {"say": "Who invented the transistor?", "expect": "look_up", "args": {"query": "transistor"}},
@@ -57,6 +65,7 @@ async def run_case(case, all_tools):
     (tmp / "Roaming" / "ChibiAgent").mkdir(parents=True)
     (tmp / "Roaming" / "ChibiAgent" / "config.toml").write_text(
         "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
+        "[web]\nhome = 'Kaduwela, Colombo'\n"  # as on Saber's PC: "the weather" means home
         + ("[tools]\nselect = false\n" if all_tools else ""), encoding="utf-8")
     proc = subprocess.Popen([str(EXE), "--root", str(REPO)], env=env)
     try:
@@ -72,17 +81,21 @@ async def run_case(case, all_tools):
             await ws.recv()
             socks[role] = ws
         ov = socks["overlay"]
-        await socks["voice"].send(p.encode(p.Transcript(text=case["say"], ms=200)))
-        end = time.monotonic() + 120
-        while time.monotonic() < end:
-            try:
-                m = p.decode(await asyncio.wait_for(ov.recv(), 1))
-            except asyncio.TimeoutError:
-                continue
-            if isinstance(m, p.Confirm):  # never let anything run
-                await ov.send(p.encode(p.ConfirmResult(call_id=m.call_id, ok=False)))
-            elif isinstance(m, p.Bubble) and m.done:
-                break
+        # "before": earlier turns of the same conversation (only the last turn is judged)
+        for text in [*case.get("before", []), case["say"]]:
+            await socks["voice"].send(p.encode(p.Transcript(text=text, ms=200)))
+            end = time.monotonic() + 120
+            while time.monotonic() < end:
+                try:
+                    m = p.decode(await asyncio.wait_for(ov.recv(), 1))
+                except asyncio.TimeoutError:
+                    continue
+                if isinstance(m, p.Confirm):  # never let anything run
+                    await ov.send(p.encode(p.ConfirmResult(call_id=m.call_id, ok=False)))
+                elif isinstance(m, p.Bubble) and m.done:
+                    if text == case["say"] and os.environ.get("CASES_VERBOSE"):
+                        print("    reply:", m.text[:160])
+                    break
         for ws in socks.values():
             await ws.close()
     finally:
@@ -96,7 +109,9 @@ async def run_case(case, all_tools):
     if os.environ.get("CASES_VERBOSE"):
         print("   ", " | ".join(ln.split(": ", 1)[1][:160] for ln in log.splitlines()
                                  if "select: tools" in ln or "pick missed" in ln or "claimed" in ln))
-    for line in log.splitlines():
+    lines = log.splitlines()
+    heard = [i for i, ln in enumerate(lines) if "orchestrator: heard" in ln]
+    for line in lines[heard[-1] if heard else 0:]:  # the judged (last) turn only
         hit = TOOL_LINE.search(line)
         if hit:
             calls.append((hit.group(1), json.loads(hit.group(2))))
