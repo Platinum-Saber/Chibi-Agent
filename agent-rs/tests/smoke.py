@@ -17,8 +17,22 @@ EXE = REPO / "agent-rs" / "target" / "release" / "raphael-agent.exe"
 tmp = Path(tempfile.mkdtemp(prefix="rs-agent-"))
 os.environ["APPDATA"], os.environ["LOCALAPPDATA"] = str(tmp / "Roaming"), str(tmp / "Local")
 (tmp / "Roaming" / "ChibiAgent").mkdir(parents=True)
+FILES = tmp / "files"  # the only folder the file tools may touch in this run
+FILES.mkdir()
+(FILES / "notes.txt").write_text("buy teal paint\n", encoding="utf-8")
 (tmp / "Roaming" / "ChibiAgent" / "config.toml").write_text(
-    "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n", encoding="utf-8")
+    "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
+    f"[tools]\nallowed_roots = ['{FILES}']\n", encoding="utf-8")
+AGENT_LOG = tmp / "Local" / "ChibiAgent" / "logs" / "agent.log"
+AUDIT = tmp / "Roaming" / "ChibiAgent" / "audit.jsonl"
+
+
+def log_text():
+    return AGENT_LOG.read_text(encoding="utf-8", errors="replace") if AGENT_LOG.exists() else ""
+
+
+def audit():
+    return [json.loads(line) for line in AUDIT.read_text(encoding="utf-8").splitlines()] if AUDIT.exists() else []
 sys.path.insert(0, str(REPO / "shared"))
 import websockets  # noqa: E402
 from chibi_shared import protocol as p  # noqa: E402
@@ -103,6 +117,31 @@ async def main():
     if cf:
         await ov.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=True)))
         await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > cf.ts, 90)
+    check(any(r["tool"] == "remember" and r["confirmed"] is True and r["status"] == "ok" for r in audit()),
+          "audit: remember confirmed and ok")
+
+    async def turn(text):
+        t = time.time() * 1000
+        await vo.send(p.encode(p.Transcript(text=text, ms=200)))
+        return await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > t, 90)
+
+    b = await turn("What's my battery and RAM right now?")
+    check("tool system_info" in log_text(), f"system_info called: {b.text if b else None!r}")
+
+    t0 = time.time() * 1000
+    await vo.send(p.encode(p.Transcript(text="Copy the word hello to my clipboard.", ms=200)))
+    cf = await wait_for(to_ov, lambda m: isinstance(m, p.Confirm) and m.ts > t0, 90)
+    check(cf and cf.tool == "set_clipboard" and cf.summary == "Copy text to the clipboard",
+          f"clipboard confirm: {cf.summary if cf else None!r}")
+    if cf:  # declined: the real clipboard is left alone, and the no is audited
+        await ov.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=False)))
+        await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > cf.ts, 90)
+        check(any(r["tool"] == "set_clipboard" and r["confirmed"] is False and r["status"] == "declined" for r in audit()),
+              "audit: set_clipboard declined")
+
+    b = await turn(f"List the files in the folder {FILES}")
+    check("tool list_folder" in log_text() and "chars of untrusted data" in log_text(),
+          f"list_folder called, result marked untrusted: {b.text if b else None!r}")
 
     priv = subprocess.run(["powershell", "-NoProfile", "-Command",
                            f"[int]((Get-Process -Id {proc.pid}).PrivateMemorySize64/1MB)"], capture_output=True, text=True).stdout.strip()
@@ -117,8 +156,7 @@ async def main():
     stop.set()
     for t in tasks:
         t.cancel()
-    log = (tmp / "Local" / "ChibiAgent" / "logs" / "agent.log").read_text(encoding="utf-8", errors="replace")
-    print("--- agent.log (tail)\n" + "\n".join(log.splitlines()[-12:]))
+    print("--- agent.log (tail)\n" + "\n".join(log_text().splitlines()[-12:]))
     print("ALL PASS" if ok else "SOME FAILED")
 
 

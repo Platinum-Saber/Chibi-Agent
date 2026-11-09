@@ -86,7 +86,8 @@ impl Matcher {
     }
 }
 
-pub fn ratio(a: &str, b: &str) -> f64 {
+#[cfg(test)]
+fn ratio(a: &str, b: &str) -> f64 {
     Matcher::new(a, b).ratio()
 }
 
