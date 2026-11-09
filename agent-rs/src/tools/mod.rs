@@ -7,8 +7,10 @@
 mod apps;
 mod clipboard;
 mod difflib;
+mod files;
 mod media;
 mod memory_tools;
+mod recycle_bin;
 mod reminders;
 mod shell;
 mod system;
@@ -21,6 +23,7 @@ use base64::Engine;
 use chrono::Local;
 use serde_json::{json, Map, Value};
 
+pub use files::configure;
 pub use reminders::{say_when, REMINDERS_CHANGED};
 
 use crate::llm::Ollama;
@@ -55,6 +58,18 @@ pub const TOOLS: &[Tool] = &[
     t("close_window", "Close a window.", &[TITLE], true),
     t("get_clipboard", "Read the text on the clipboard.", &[], false),
     t("set_clipboard", "Put text on the clipboard.", &[("text", "The text", true)], true),
+    t("search_files", "Find files by name, newest first.",
+      &[("query", "Part of the file name, e.g. 'resume' or '*.pdf'", true), ("folder", "Optional folder to search in", false)], false),
+    t("open_path", "Open a file or folder.", &[("path", "Full path", true)], true),
+    t("move_file", "Move or rename a file or folder.",
+      &[("source", "Current full path", true), ("destination", "New full path or a folder", true)], true),
+    t("copy_file", "Copy a file or folder.", &[("source", "Full path", true), ("destination", "New full path or a folder", true)], true),
+    t("grep_files", "Find text inside files.",
+      &[("text", "The text to look for", true), ("folder", "Folder to search in", true), ("pattern", "Optional file-name filter, e.g. '*.py'", false)], false),
+    t("list_folder", "List a folder, with sizes and dates.", &[("folder", "Full folder path", true), ("sort", "name, size or date", false)], false),
+    t("read_file", "Read a text file.", &[("path", "Full file path", true), ("lines", "How many lines (default 60)", false)], false),
+    t("create_folder", "Create a folder.", &[("path", "Full path of the new folder", true)], true),
+    t("create_file", "Create a new text file.", &[("path", "Full path of the new file", true), ("text", "What to write in it", false)], true),
     Tool { confirm: false, ..t("media", "Pause or resume whatever music or video is playing, or skip tracks.",
                                 &[("action", "play, pause, next or previous", true)], true) },
     Tool { confirm: false, ..t("set_volume", "Set or change the system volume.",
@@ -63,6 +78,9 @@ pub const TOOLS: &[Tool] = &[
     t("recall_memory", "Look up what you remember.", &[("topic", "What to look up", true)], false),
     t("set_reminder", "Set a reminder or timer.",
       &[("text", "What to remind about", true), ("when", "When, in Saber's words: 'in 20 minutes', 'at 6 pm', 'tomorrow 9am'", true)], true),
+    t("recycle_bin", "List the Recycle Bin.", &[], false),
+    t("recycle_bin_action", "Open the Recycle Bin, or restore an item.",
+      &[("action", "open or restore", true), ("name", "Item name, for restore", false)], true),
     t("look_at_screen", "See Saber's screen: for 'look at this', 'what's this' or a question about it.", &[("question", "What to look for", true)], false),
     Tool { timeout_s: 35, ..t("run_shell", "Run PowerShell (not cmd syntax).", &[("command", "The full command line", true)], true) },
     t("get_time", "The exact current date and time.", &[], false),
@@ -106,6 +124,18 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "arrange_window" => format!("{} {}", a("action"), a("title")),
         "close_window" => format!("Close the window '{}'", a("title")),
         "set_clipboard" => "Copy text to the clipboard".into(),
+        "open_path" => {
+            // Path(path).name or path
+            let p = a("path");
+            let name = p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("").to_string();
+            format!("Open {}", if name.is_empty() || name.ends_with(':') { p } else { name })
+        }
+        "move_file" => format!("Move {} to {}", a("source"), a("destination")),
+        "copy_file" => format!("Copy {} to {}", a("source"), a("destination")),
+        "create_folder" => format!("Create folder {}", a("path")),
+        "create_file" => format!("Create {} ({} chars)", a("path"), a("text").chars().count()),
+        "recycle_bin_action" if a("action").to_lowercase() == "open" => "Open the Recycle Bin".into(),
+        "recycle_bin_action" => format!("Restore '{}' from the Recycle Bin", a("name")),
         "run_shell" => format!("Run: {}", a("command")),
         // `f"{name} {args}"`: the dict's repr
         _ => format!("{name} {{{}}}", args.iter().map(|(k, v)| format!("'{k}': '{}'", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")),
@@ -209,6 +239,29 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
             let text = a.s("text");
             blocking(move || clipboard::set_clipboard(&text)).await
         }
+        "search_files" | "open_path" | "move_file" | "copy_file" | "grep_files" | "list_folder" | "read_file"
+        | "create_folder" | "create_file" => {
+            let (name, args, roots) = (name.to_string(), args.clone(), files::roots());
+            blocking(move || {
+                let a = Args(&args);
+                match name.as_str() {
+                    "search_files" => files::search_files(&a.s("query"), &a.s("folder"), &roots),
+                    "open_path" => files::open_path(&a.s("path"), &roots),
+                    "move_file" => files::move_file(&a.s("source"), &a.s("destination"), &roots),
+                    "copy_file" => files::copy_file(&a.s("source"), &a.s("destination"), &roots),
+                    "grep_files" => files::grep_files(&a.s("text"), &a.s("folder"), &a.s("pattern"), &roots),
+                    "list_folder" => files::list_folder(&a.s("folder"), &a.s("sort"), &roots),
+                    "read_file" => files::read_file(&a.s("path"), &a.s("lines"), &roots),
+                    "create_folder" => files::create_folder(&a.s("path"), &roots),
+                    _ => files::create_file(&a.s("path"), &a.s("text"), &roots),
+                }
+            }).await
+        }
+        "recycle_bin" => blocking(recycle_bin::recycle_bin).await,
+        "recycle_bin_action" => {
+            let (act, n) = (a.s("action"), a.s("name"));
+            blocking(move || recycle_bin::recycle_bin_action(&act, &n)).await
+        }
         "media" => media::media(&a.s("action")),
         "set_volume" => {
             let lv = a.s("level");
@@ -251,6 +304,13 @@ mod tests {
     fn probe() {
         for o in [system::system_info("all"), system::focused_window(), system::running_apps(), clipboard::get_clipboard()] {
             println!("{} (failed {}, untrusted {})", o.text, o.failed, o.untrusted);
+        }
+        let r = recycle_bin::recycle_bin();
+        println!("{} (failed {})", r.text.lines().take(4).collect::<Vec<_>>().join(" | "), r.failed);
+        for q in ["resume", "*.pdf"] {
+            let t = Instant::now();
+            let o = files::search_files(q, "", &files::roots());
+            println!("search_files {q}: {} hits in {:.2} s", o.text.lines().count(), t.elapsed().as_secs_f64());
         }
     }
 

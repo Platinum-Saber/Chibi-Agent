@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let root = root_dir();
     let cfg = util::load_config(&root);
+    tools::configure(&cfg);
     info!("main", "Rust agent starting (root {})", root.display());
     supervisor::kill_on_exit_job();
 
