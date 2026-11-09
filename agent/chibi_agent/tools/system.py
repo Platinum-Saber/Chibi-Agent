@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime as dt
+import re
 from ctypes import wintypes
 
 import psutil
@@ -34,19 +35,24 @@ def get_time() -> Result:
 @tool("system_info", "Battery, CPU, RAM, GPU memory, disk.",
       {"what": ("battery, cpu, ram, vram, disk or all", False)})
 def system_info(what: str = "all") -> Result:
-    what = (what or "all").lower()
+    # one part or several: the model also asks for "battery, ram" or "cpu and gpu"
+    parts = set(re.findall(r"[a-z]+", (what or "all").lower())) or {"all"}
+
+    def want(*names: str) -> bool:
+        return "all" in parts or any(n in parts for n in names)
+
     out = []
-    if what in ("battery", "all"):
+    if want("battery"):
         b = psutil.sensors_battery()
         if b:
             out.append(f"Battery {b.percent:.0f}%, {'charging' if b.power_plugged else 'on battery'}"
                        + (f", about {b.secsleft // 60} min left" if b.secsleft > 0 and not b.power_plugged else ""))
-    if what in ("cpu", "all"):
+    if want("cpu"):
         out.append(f"CPU {psutil.cpu_percent(interval=0.3):.0f}%")
-    if what in ("ram", "all"):
+    if want("ram"):
         m = psutil.virtual_memory()
         out.append(f"RAM {m.used / 2**30:.1f} of {m.total / 2**30:.1f} GB used")
-    if what in ("vram", "gpu", "all"):
+    if want("vram", "gpu"):
         try:
             import pynvml
             pynvml.nvmlInit()
@@ -54,7 +60,7 @@ def system_info(what: str = "all") -> Result:
             out.append(f"GPU memory {mem.used / 2**30:.1f} of {mem.total / 2**30:.1f} GB used")
         except Exception:
             out.append("GPU memory unavailable")
-    if what in ("disk", "all"):
+    if want("disk"):
         for p in psutil.disk_partitions():
             try:
                 u = psutil.disk_usage(p.mountpoint)

@@ -120,6 +120,14 @@ def test_shell_allows_normal_commands():
     assert "exit code 0" in shell.run_shell("Get-Date -Format yyyy").text
 
 
+def test_system_info_takes_several_parts():
+    from chibi_agent.tools import system
+    two = system.system_info("battery, RAM").text  # the model asks like this
+    assert "RAM " in two and "CPU" not in two and "Disk" not in two
+    assert system.system_info("cpu and disk").text.startswith("CPU ")
+    assert system.system_info("nonsense").text == "Nothing to report."
+
+
 class ToolLLM:
     """First call asks for get_time, second answers with the result."""
 

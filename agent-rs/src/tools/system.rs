@@ -117,10 +117,15 @@ fn disks() -> Vec<(String, u64, u64)> {
 }
 
 pub fn system_info(what: &str) -> Outcome {
-    let what = if what.is_empty() { "all".to_string() } else { what.to_lowercase() };
-    let is = |names: &[&str]| names.contains(&what.as_str());
+    // one part or several: the model also asks for "battery, ram" or "cpu and gpu"
+    let lower = what.to_lowercase();
+    let mut parts: Vec<&str> = lower.split(|c: char| !c.is_ascii_lowercase()).filter(|w| !w.is_empty()).collect();
+    if parts.is_empty() {
+        parts.push("all");
+    }
+    let is = |names: &[&str]| parts.contains(&"all") || names.iter().any(|n| parts.contains(n));
     let mut out: Vec<String> = Vec::new();
-    if is(&["battery", "all"]) {
+    if is(&["battery"]) {
         if let Some((pct, plugged, left)) = battery() {
             let mut s = format!("Battery {pct:.0}%, {}", if plugged { "charging" } else { "on battery" });
             if let Some(secs) = left.filter(|&s| s > 0) {
@@ -129,20 +134,20 @@ pub fn system_info(what: &str) -> Outcome {
             out.push(s);
         }
     }
-    if is(&["cpu", "all"]) {
+    if is(&["cpu"]) {
         out.push(format!("CPU {:.0}%", cpu_percent()));
     }
-    if is(&["ram", "all"]) {
+    if is(&["ram"]) {
         let (total, avail) = memory_status();
         out.push(format!("RAM {:.1} of {:.1} GB used", (total - avail) as f64 / GB, total as f64 / GB));
     }
-    if is(&["vram", "gpu", "all"]) {
+    if is(&["vram", "gpu"]) {
         out.push(match vram() {
             Some((used, total)) => format!("GPU memory {:.1} of {:.1} GB used", used as f64 / GB, total as f64 / GB),
             None => "GPU memory unavailable".into(),
         });
     }
-    if is(&["disk", "all"]) {
+    if is(&["disk"]) {
         for (root, free, total) in disks() {
             out.push(format!("Disk {root} {:.0} GB free of {:.0} GB", free as f64 / GB, total as f64 / GB));
         }
@@ -173,6 +178,9 @@ mod tests {
         assert!(s.starts_with("RAM ") && s.ends_with(" GB used"), "{s}");
         assert!(system_info("disk").text.contains("Disk C:\\ "));
         assert_eq!(system_info("nonsense").text, "Nothing to report.");
+        let two = system_info("battery, RAM").text; // several parts, as the model asks
+        assert!(two.contains("RAM ") && !two.contains("CPU") && !two.contains("Disk"), "{two}");
+        assert!(system_info("cpu and disk").text.starts_with("CPU "));
         let c = cpu_percent();
         assert!((0.0..=100.0).contains(&c));
     }
