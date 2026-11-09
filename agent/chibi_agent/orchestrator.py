@@ -64,6 +64,13 @@ LOOKUPS = {"news", "weather", "price", "look_up"}
 SCREEN_CLAIM = re.compile(
     r"\b(?:you(?:'re| are) (?:looking at|viewing|watching)|(?:your|the) screen (?:shows|has|displays|is showing)"
     r"|on (?:your|the) screen,? (?:there|i see)|i can see (?:a|an|the|your))\b", re.I)
+# Saber's own words asking about the screen: the screenshot is taken up front (see _run_turn).
+SCREEN_ASK = re.compile(
+    r"\b(?:what(?:'s| is)|what (?:can|do) you see|tell me what(?:'s| is)|describe|explain)\b[^.?!]*"
+    r"\b(?:on|in) (?:my |the )?screen\b"
+    r"|\b(?:take|create|make|grab|capture) (?:a |another )?screen ?shot\b"
+    r"|\blook at (?:this|my screen|the screen)\b|^\W*what(?:'s| is) this(?: error| window| page| message)?\W*$"
+    r"|^\W*what (?:can|do) you see\W*$", re.I)
 SCREEN_NUDGE = ("(System: you described the screen without looking at it, so it may be invented. "
                 "Call look_at_screen now.)")
 # Offers tacked onto a reply ("Would you like me to...?", "Do you need me to check for any specific
@@ -304,6 +311,15 @@ class Orchestrator:
             await self.hub.send("overlay", Bubble(text=reply, stream=True, done=False))
             await self._say("Warning.", first=True)
         try:
+            if self.runner and SCREEN_ASK.search(text) and "look_at_screen" in toolreg.REGISTRY:
+                # A plain screen question: the screenshot is taken before the model runs, so its
+                # first answer sees it (it had answered from an older screenshot in its history).
+                call = {"function": {"name": "look_at_screen", "arguments": {"question": text}}}
+                worked = True
+                await self.hub.send("overlay", MoodReq(mood="working"))
+                messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
+                called.add("look_at_screen")
+                await self._run_calls([call], messages, declined)
             for step in range(MAX_TOOL_STEPS + 1):
                 split = SentenceSplitter()
                 step_text, calls, before = "", [], reply

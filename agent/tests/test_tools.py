@@ -306,7 +306,7 @@ async def test_screen_described_without_a_screenshot_gets_a_nudge(tmp_path, monk
     monkeypatch.setattr(screen, "capture_b64", lambda *a, **k: "AAAA")
     llm = Scripted("Answer. You're looking at the Windows Start menu.", "tool:look_at_screen", "Answer. A film.")
     o = Orchestrator(FakeHub(), llm, Runner(AutoGate(True), audit_file=tmp_path / "a.jsonl"))
-    o.start_turn("what is on my screen?")
+    o.start_turn("what am I doing right now?")  # not a plain screen question: the model must look itself
     await o.turn
     assert "without looking at it" in llm.calls[1][-1]["content"]
     assert o.history[-1]["content"].endswith("A film.")
@@ -334,3 +334,25 @@ async def test_a_retry_that_calls_nothing_is_not_said_twice(tmp_path):
     said = [m.text for _, m in hub.sent if isinstance(m, p.Speak)]
     assert " ".join(said).count("browsing history") == 1
     assert o.history[-1]["content"] == same
+
+
+@pytest.mark.parametrize("text,screen", [
+    ("What is on my screen?", True), ("What can you see in my screen?", True), ("Take a screenshot and explain.", True),
+    ("Create a screenshot and explain", True), ("Take screenshot and tell me what you see", True), ("Look at this", True),
+    ("What's this error on my screen?", True), ("What's this?", True), ("What do you see?", True),
+    ("Summarise this text from my screen: 'Quarterly report draft.'", False), ("What is the weather today?", False),
+    ("What is this song", False), ("Open Wikipedia in browser", False)])
+def test_screen_questions(text, screen):
+    from chibi_agent.orchestrator import SCREEN_ASK
+    assert bool(SCREEN_ASK.search(text)) is screen
+
+
+async def test_screen_question_takes_the_screenshot_before_the_model(tmp_path, monkeypatch):
+    from chibi_agent.tools import screen
+    monkeypatch.setattr(screen, "capture_b64", lambda *a, **k: "AAAA")
+    llm = Scripted("Answer. A film is playing.")
+    o = Orchestrator(FakeHub(), llm, Runner(AutoGate(True), audit_file=tmp_path / "a.jsonl"))
+    o.start_turn("What is on my screen?")
+    await o.turn
+    assert len(llm.calls) == 1 and llm.calls[0][-1]["images"] == ["AAAA"]
+    assert o.history[-1]["content"] == "Answer. A film is playing."

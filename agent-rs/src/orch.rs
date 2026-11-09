@@ -135,6 +135,16 @@ const SCREEN_CLAIM: &str = concat!(
 );
 const SCREEN_NUDGE: &str = "(System: you described the screen without looking at it, so it may be invented. \
                             Call look_at_screen now.)";
+/// orchestrator.SCREEN_ASK: Saber's own words asking about the screen; the screenshot is taken up front.
+const SCREEN_ASK: &str = concat!(
+    r"(?i)\b(?:what(?:'s| is)|what (?:can|do) you see|tell me what(?:'s| is)|describe|explain)\b[^.?!]*",
+    r"\b(?:on|in) (?:my |the )?screen\b",
+    r"|\b(?:take|create|make|grab|capture) (?:a |another )?screen ?shot\b",
+    r"|\blook at (?:this|my screen|the screen)\b|^\W*what(?:'s| is) this(?: error| window| page| message)?\W*$",
+    r"|^\W*what (?:can|do) you see\W*$",
+);
+static SCREEN_ASK_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
+fn screen_ask_re() -> &'static fancy_regex::Regex { rx(&SCREEN_ASK_RE, SCREEN_ASK) }
 static SCREEN_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
 fn screen_claim_re() -> &'static fancy_regex::Regex { rx(&SCREEN_RE, SCREEN_CLAIM) }
 
@@ -484,6 +494,16 @@ impl Agent {
             self.say("Warning.", true);
         }
         let result: anyhow::Result<()> = async {
+            if hit(screen_ask_re(), &text) && tools::get("look_at_screen").is_some() {
+                // a plain screen question: the screenshot is taken before the model runs, so its
+                // first answer sees it (it had answered from an older screenshot in its history)
+                let call = json!({"function": {"name": "look_at_screen", "arguments": {"question": text}}});
+                worked = true;
+                self.mood("working");
+                messages.push(json!({"role": "assistant", "content": "", "tool_calls": [call.clone()]}));
+                called.insert("look_at_screen".into());
+                self.run_calls(&[call], &mut messages, &mut declined).await;
+            }
             for step in 0..=MAX_TOOL_STEPS {
                 let mut split = Splitter::new();
                 let (mut step_text, mut calls, before) = (String::new(), Vec::<Value>::new(), reply.clone());
@@ -776,6 +796,18 @@ mod tests {
             assert!(!drop_offers(&r[..i], true).contains("Would"), "{}", &r[..i]);
         }
         assert!(is_offer(" Would you like me to play something else?") && !is_offer("Which city?"));
+    }
+
+    #[test]
+    fn screen_questions_like_python() {
+        for (t, want) in [("What is on my screen?", true), ("What can you see in my screen?", true),
+                          ("Take a screenshot and explain.", true), ("Create a screenshot and explain", true),
+                          ("Take screenshot and tell me what you see", true), ("Look at this", true),
+                          ("What's this error on my screen?", true), ("What's this?", true), ("What do you see?", true),
+                          ("Summarise this text from my screen: 'Quarterly report draft.'", false),
+                          ("What is the weather today?", false), ("What is this song", false), ("Open Wikipedia in browser", false)] {
+            assert_eq!(hit(screen_ask_re(), t), want, "{t}");
+        }
     }
 
     #[test]
