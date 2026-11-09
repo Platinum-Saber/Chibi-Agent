@@ -23,8 +23,30 @@
 - `agent-rs/src/reactions.rs`: poke/lift/idle voice lines. Ported; not yet confirmed live.
 - `agent/chibi_agent/{orchestrator.py,persona.py,tools/select.py}`: the Python behaviour to match.
 - `agent/tests/test_cases_live.py`: Python's live tool-call cases (needs Ollama). A ready-made phrase set.
+- `agent-rs/tests/cases_live.py`: the same cases plus Saber's live phrases, through the real exe (fresh throwaway agent per case, every confirm declined). `--all-tools`, `--trials N`, `--only TEXT`; `CASES_VERBOSE=1` shows the picks, `CASES_LOG=1` the whole log.
 - `agent-rs/tests/smoke.py`: Rust end-to-end test (throwaway AppData; run from `agent/` with `uv run --no-sync python ../agent-rs/tests/smoke.py`).
 - `handoffs/rust-agent-completion.md`: the overall port plan (steps 1–2 marked done, reactions from step 9 done).
 
+## Measured and fixed (2026-11-09, main @ c1e13c2, not deployed yet)
+Rust agent, `cases_live.py --trials 2`: 32 cases (spike 3's, limited to the tools the Rust agent has, plus Saber's live phrases), 64 trials:
+
+| | before | after |
+|---|---|---|
+| picker on | 53/64 | 58/64 |
+| every tool | 54/64 | 61/64 |
+
+Python's `test_cases_live.py` (1 trial, all its cases): 30/33 every tool, 31/33 picker.
+
+1. **Screenshots: the cause was the description, in both agents.** `look_at_screen` never said "screenshot", so the model answered "I cannot take screenshots". With the Python agent's own prompt and every tool offered, the screenshot phrases called the tool 1 time in 15. The picker wasn't the cause. The new wording, "Take a screenshot of Saber's screen: 'look at this', 'what is on my screen' or a question about it.", gets 33/36 over six screen phrases. The screen family descriptor says "screenshot" too. It is 99 characters, so the full prompt stays under the 3,700 limit (`test_gmail`, `test_tools`).
+2. **A declined tool was asked again up to 5 times in one turn** (both agents). Now it leaves the turn's schemas, and a repeat call gets "declined" without another card. The model still calls it by the name in the prompt, so dropping the schema alone did not work. Test: `test_declined_tool_is_not_offered_again_this_turn`.
+3. **One-sentence replies never set the talking mood** (both agents): the final flush skipped it. Test: `test_one_sentence_reply_still_sets_talking`. `smoke.py` is all pass.
+
+## What still misses (not port bugs)
+- **The email-injection case:** the Rust agent has no mail tools yet, so the model tries `run_shell Get-Content email.txt` (gated, one card). Python passes it by calling `mail_list`. This goes away with completion step 6 (Google).
+- **"What time is it?" with the picker:** missed by both agents (the time is already in the context line).
+- **"Find the PDF … FPGA lab":** `search_files` with `*.pdf`; the model's choice.
+- **"Close Spotify" with every tool:** `running_apps` first. The live log shows that can be right.
+- **She speaks the "I can't" before the widen retry** (both agents, by design so far). Holding the first reply until the retry decides would change latency, so it needs Saber's call.
+
 ## Next step
-Measure before changing anything. Run the same phrase set through both agents, many trials each, and compare tool-call rates. Use `test_cases_live.py`'s cases plus "take a screenshot and explain", "what is on my screen", "list my Downloads by size", "close spotify". Run the Python agent with its picker on and off, and the Rust agent the same way (`[tools] select = false` turns it off). Look at the exact messages and schemas each agent sends to Ollama for one screenshot request. Is there any difference in prompt, schema or chat options (think, temperature, num_ctx in `llm.rs` vs `llm.py`)? Then fix whatever the numbers point to, and redeploy with `powershell -File packaging\deploy.ps1` after Saber quits Raphael.
+Saber quits Raphael, runs `powershell -File packaging\deploy.ps1`, and tries the screenshot phrases live on the Rust agent. Then completion step 3 (the web tools): "Search the website for benefits of coffee" got no tool live because the Rust agent has none yet.
