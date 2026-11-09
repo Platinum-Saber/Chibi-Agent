@@ -1,7 +1,10 @@
 """Plays buffers through the default output and reports lip RMS at 60 Hz while they play.
 
-One output stream stays open (opening one costs ~85 ms, and the default 'high'
-latency another ~180 ms on MME), playing silence between sentences. PortAudio pulls
+One output stream stays open while she talks (opening one costs ~85 ms, and the default 'high'
+latency another ~180 ms on MME), playing silence between sentences. After IDLE_CLOSE_S with
+nothing played it closes: an open stream's callback runs 60 times a second, and its two audio
+threads cost ~19 ms/s of CPU while she was silent (2026-11-09). Push-to-talk reopens it while
+Saber speaks, so a spoken turn doesn't wait for it. PortAudio pulls
 samples on its own thread (the callback); the asyncio side hands it a buffer, then
 samples the precomputed RMS curve on a 60 Hz clock, shifted by the output latency
 so the mouth matches what is heard.
@@ -11,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from collections.abc import Awaitable, Callable
 
 import numpy as np
@@ -21,6 +25,7 @@ from .lipsync import FPS, block_size, levels
 log = logging.getLogger(__name__)
 
 SR = 24000  # F5's output rate; anything else is resampled to it
+IDLE_CLOSE_S = 30.0
 OnLip = Callable[[float], Awaitable[object]]
 
 
@@ -38,6 +43,8 @@ class Player:
         self._buf: np.ndarray | None = None
         self._pos = 0
         self._on_drained: Callable[[], None] | None = None
+        self._open_lock = threading.Lock()  # open() runs on a thread at push-to-talk
+        self._last = time.monotonic()  # the last open or the end of the last buffer
 
     def _callback(self, outdata, frames, _time, status) -> None:
         if status:
@@ -58,22 +65,34 @@ class Player:
             drained()
 
     def open(self) -> None:
-        if self._stream is not None and self._stream.active:
-            return
-        if self._stream is not None:
-            self._stream.close()
-        self._stream = sd.OutputStream(samplerate=self.sr, channels=1, dtype="float32",
-                                       blocksize=block_size(self.sr), latency="low",
-                                       callback=self._callback)
-        self._stream.start()
-        log.info("output stream open: %s, %.0f ms latency",
-                 sd.query_devices(kind="output")["name"], self._stream.latency * 1000)
+        with self._open_lock:
+            self._last = time.monotonic()
+            if self._stream is not None and self._stream.active:
+                return
+            if self._stream is not None:
+                self._stream.close()
+            self._stream = sd.OutputStream(samplerate=self.sr, channels=1, dtype="float32",
+                                           blocksize=block_size(self.sr), latency="low",
+                                           callback=self._callback)
+            self._stream.start()
+            log.info("output stream open: %s, %.0f ms latency",
+                     sd.query_devices(kind="output")["name"], self._stream.latency * 1000)
 
     def close(self) -> None:
-        stream, self._stream = self._stream, None
-        if stream is not None:
-            stream.abort()
-            stream.close()
+        with self._open_lock:
+            stream, self._stream = self._stream, None
+            if stream is not None:
+                stream.abort()
+                stream.close()
+
+    def close_if_idle(self, idle_s: float = IDLE_CLOSE_S) -> bool:
+        """Closes the stream once nothing has played for idle_s; True if it closed it."""
+        with self._lock:
+            playing = self._buf is not None
+        if playing or self._stream is None or time.monotonic() - self._last < idle_s:
+            return False
+        self.close()
+        return True
 
     @property
     def latency(self) -> float:
@@ -125,5 +144,6 @@ class Player:
             self._clear()
             raise
         finally:
+            self._last = time.monotonic()
             if self._on_lip is not None:
                 await self._on_lip(0.0)

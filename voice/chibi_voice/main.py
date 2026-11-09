@@ -174,6 +174,14 @@ class VoiceApp:
             log.exception("no audio output; will retry on the first sentence")
         self.queue.start()
         self.loading = asyncio.gather(self.load_stt(), self.load_tts())
+        self._spawn(self._close_idle_output())
+
+    async def _close_idle_output(self) -> None:
+        """The output stream closes after 30 s of silence (its audio threads cost ~19 ms/s)."""
+        while True:
+            await asyncio.sleep(5)
+            if self.player.close_if_idle():
+                log.info("output stream closed (idle)")
 
     # --- speaking -------------------------------------------------------------------
     async def _render(self, item: Item) -> tuple[np.ndarray, int]:
@@ -213,11 +221,18 @@ class VoiceApp:
                  audio.size / 16000, peak, db, getattr(self.recorder, "device", "?"), ms, text)
         await self._send(Transcript(text=text, ms=ms))
 
+    def _reopen_output(self) -> None:
+        try:
+            self.player.open()
+        except Exception:
+            log.exception("no audio output; will retry on the next sentence")
+
     # --- messages -------------------------------------------------------------------
     async def handle(self, msg: Msg) -> None:
         if isinstance(msg, Ptt):
             if msg.down:
                 await asyncio.to_thread(self.recorder.start)
+                self._spawn(asyncio.to_thread(self._reopen_output))  # ready while Saber speaks
             elif self.recorder.recording:
                 self._spawn(self._ptt_up())
         elif isinstance(msg, Speak):
