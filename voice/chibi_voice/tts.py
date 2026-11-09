@@ -67,14 +67,95 @@ def _point(m: re.Match) -> str:
     return m.group(1) + "".join(" point " + " ".join(part) for part in m.group(2).split(".")[1:])
 
 
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+         "fifteen sixteen seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_SCALES = ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand"))
+
+
+def words(n: int) -> str:
+    """186 -> 'one hundred eighty-six'."""
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        return _TENS[n // 10] + ("-" + _ONES[n % 10] if n % 10 else "")
+    if n < 1000:
+        return _ONES[n // 100] + " hundred" + (" " + words(n % 100) if n % 100 else "")
+    for size, name in _SCALES:
+        if n >= size:
+            return words(n // size) + " " + name + (" " + words(n % size) if n % size else "")
+    return str(n)
+
+
+def _year(n: int) -> str:
+    """1947 -> 'nineteen forty-seven', 2026 -> 'twenty twenty-six', 2005 -> 'two thousand five'."""
+    hi, lo = divmod(n, 100)
+    if lo == 0:
+        return words(n) if n % 1000 == 0 else words(hi) + " hundred"
+    if hi % 10 == 0 and lo < 10:
+        return words(n)
+    return words(hi) + " " + (words(lo) if lo >= 10 else "oh " + words(lo))
+
+
+_ORD = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
+        "nine": "ninth", "twelve": "twelfth"}
+
+
+def _ordinal(m: re.Match) -> str:
+    w = words(int(m.group(1)))
+    head, _, last = w.rpartition(" ") if " " in w else ("", "", w)
+    pre, dash, tail = last.rpartition("-")
+    tail = _ORD.get(tail) or (tail[:-1] + "ieth" if tail.endswith("y") else tail + "th")
+    return (head + " " if head else "") + pre + dash + tail
+
+
+def _number(m: re.Match) -> str:
+    digits = m.group(0).replace(",", "")
+    n = int(digits)
+    if len(digits) > 1 and digits[0] == "0":  # '06 Nov', '007': as written, digit by digit past the zeros
+        return words(n) if len(digits) <= 2 else " ".join(_ONES[int(d)] for d in digits)
+    if "," not in m.group(0) and 1100 <= n <= 2099 and len(digits) == 4:
+        return _year(n)
+    return words(n)
+
+
+_MONTHS = {"jan": "January", "feb": "February", "mar": "March", "apr": "April", "jun": "June", "jul": "July",
+           "aug": "August", "sep": "September", "sept": "September", "oct": "October", "nov": "November",
+           "dec": "December"}
+_CURRENCY = {"USD": "US dollars", "EUR": "euros", "GBP": "pounds", "LKR": "rupees", "INR": "rupees",
+             "JPY": "yen", "AUD": "Australian dollars", "CAD": "Canadian dollars", "CNY": "yuan"}
+
+_ONE = {"US dollars": "US dollar", "euros": "euro", "pounds": "pound", "rupees": "rupee",
+        "Australian dollars": "Australian dollar", "Canadian dollars": "Canadian dollar"}
+
+
+def _currency(m: re.Match) -> str:
+    name = _CURRENCY[m[2]]
+    return f"{m[1]} {_ONE.get(name, name) if m[1] == '1' else name}"
+
+
 _SPEAK = [(re.compile(r"\$(\d[\d,]*)\.(\d\d)\b"), _money),           # $4.99 -> 4 dollars 99 cents
           (re.compile(r"\b(\d{1,2}):(\d\d)\b"), _clock),               # 10:30 -> 10 30, 9:05 -> 9 oh 5
-          (re.compile(r"(\d[\d,]*)((?:\.\d+)+)"), _point)]             # 3.14 -> 3 point 1 4, 2.1.3 too
+          (re.compile(r"(\d[\d,]*)((?:\.\d+)+)"), _point),             # 3.14 -> 3 point 1 4, 2.1.3 too
+          (re.compile(r"(\d)\s*-\s*(?=\d)"), r"\1 to "),               # 21-29 -> 21 to 29
+          (re.compile(r"(?<![\w.])-(?=\d)"), "minus "),                # -5 degrees
+          (re.compile(r"(?<![\w.])\+(?=\d)"), "plus "),                # +2.77%
+          (re.compile(r"\s*%"), " percent"),
+          (re.compile(r"\b(\d+) ?(" + "|".join(_CURRENCY) + r")\b"), _currency),
+          (re.compile(r"\s+=\s+"), " equals "),                          # 1 USD = 332.5 LKR
+          (re.compile(r"\b(\d{1,2}) (" + "|".join(_MONTHS) + r")\b", re.I),
+           lambda m: f"{m[1]} {_MONTHS[m[2].lower()]}"),               # 06 Nov -> 6 November
+          (re.compile(r"(?<=[A-Za-z])(?=\d)"), " "),                   # qwen3 -> qwen 3
+          (re.compile(r"\b(\d+)(?:st|nd|rd|th)\b"), _ordinal),         # 21st -> twenty-first
+          (re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)|\d+"), _number)]      # 186 -> one hundred eighty-six
 
 
 def speakable(text: str) -> str:
-    """Numbers as they're said. Both engines read the '.' in 3.5 as a full stop ("three. five",
-    Kokoro's phonemes show it) and the ':' in 10:30 as a break; integers, 1,200 and 50% are fine."""
+    """Numbers and symbols as they're said, in words. Both engines read the '.' in 3.5 as a full
+    stop ("three. five", Kokoro's phonemes show it) and the ':' in 10:30 as a break. And F5 sizes
+    each line by its length in bytes: '186.64 USD, 2.77%' is 17 bytes for about 20 syllables, so a
+    line full of digits came out fast, crammed and noisy (the Nvidia price, 2026-11-09). In words
+    the length matches what is said."""
     for pat, rep in _SPEAK:
         text = pat.sub(rep, text)
     return text
