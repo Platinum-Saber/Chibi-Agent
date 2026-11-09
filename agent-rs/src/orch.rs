@@ -90,6 +90,43 @@ static LEAD: OnceLock<fancy_regex::Regex> = OnceLock::new();
 static CANT_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
 
 fn cant_re() -> &'static fancy_regex::Regex { rx(&CANT_RE, CANT) }
+/// orchestrator.OFFER: offers tacked onto a reply ("Would you like me to...?", "Do you need me to
+/// check for any specific files?"), in 61 of her 263 logged replies and repeated from history.
+/// Neither spoken, shown nor kept; clarifying questions don't match.
+const OFFER: &str = concat!(
+    r"(?:would you like|do you (?:want|need|wish)|shall i|is there anything|anything else|let me know|",
+    r"if you(?:'d| would)? (?:like|need|want)|how (?:else )?can i help|what would you like to do|",
+    r"need (?:anything|me to)|feel free|can i help|want me to|",
+    r"is there something (?:specific |else )?(?:you(?:'d| would)? like|you need|i can))\b",
+);
+const OFFER_STARTS: [&str; 18] = ["would you like", "do you want", "do you need", "do you wish", "shall i", "is there anything",
+    "is there something", "anything else", "let me know", "if you", "how can i help", "how else can i help",
+    "what would you like to do", "need anything", "need me to", "feel free", "can i help", "want me to"];
+static OFFER_START_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
+static OFFER_SENT_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
+
+fn is_offer(sentence: &str) -> bool {
+    let re = OFFER_START_RE.get_or_init(|| fancy_regex::Regex::new(&format!("(?i)^{OFFER}")).expect("valid"));
+    hit(re, sentence.trim())
+}
+
+/// orchestrator.drop_offers: the reply without its offer sentences; one that is nothing but an
+/// offer stays. `streaming` also hides an unfinished last sentence that could still become one.
+fn drop_offers(text: &str, streaming: bool) -> String {
+    let re = OFFER_SENT_RE.get_or_init(|| {
+        fancy_regex::Regex::new(&format!(r"(?im)(?:(?<=[.?!])|^)\s*(?={OFFER})[^.?!]*(?:[.?!]+|$)")).expect("valid")
+    });
+    let mut out = re.replace_all(text, "").trim_end().to_string();
+    if streaming {
+        let cut = out.rfind(['.', '?', '!']).map(|i| i + 1).unwrap_or(0);
+        let frag = out[cut..].trim().to_lowercase();
+        if !frag.is_empty() && OFFER_STARTS.iter().any(|s| s.starts_with(&frag)) {
+            out = out[..cut].trim_end().to_string();
+        }
+    }
+    if out.is_empty() { text.to_string() } else { out }
+}
+
 static LOOKUP_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
 fn lookup_claim_re() -> &'static fancy_regex::Regex { rx(&LOOKUP_RE, LOOKUP_CLAIM) }
 
@@ -452,9 +489,11 @@ impl Agent {
                         strip = false;
                         if piece.is_empty() { continue; }
                     }
-                    reply = format!("{before} {step_text}").trim().to_string();
-                    self.overlay("bubble", json!({"text": reply, "stream": true, "done": false}));
+                    reply = format!("{before} {}", drop_offers(&step_text, false)).trim().to_string();
+                    let shown = format!("{before} {}", drop_offers(&step_text, true)).trim().to_string();
+                    self.overlay("bubble", json!({"text": shown, "stream": true, "done": false}));
                     for s in split.feed(&piece) {
+                        if is_offer(&s) { continue; }
                         if !talking { self.mood("talking"); talking = true; }
                         self.say(&s, !said);
                         said = true;
@@ -464,10 +503,11 @@ impl Agent {
                 if strip && !step_text.trim().is_empty() {
                     step_text = strip_lead(&step_text);
                     strip = false;
-                    reply = format!("{before} {step_text}").trim().to_string();
+                    reply = format!("{before} {}", drop_offers(&step_text, false)).trim().to_string();
                     held = split.feed(&step_text);
                 }
                 for s in held.into_iter().chain(split.flush()) {
+                    if is_offer(&s) { continue; }
                     // a one-sentence reply only arrives here: she still talks (smoke.py caught it)
                     if !talking { self.mood("talking"); talking = true; }
                     self.say(&s, !said);
@@ -688,6 +728,20 @@ mod tests {
         let rule = "look it up online instead of guessing";
         assert!(system_prompt(None).contains(rule));
         assert!(!system_prompt(Some(&["open_app", "remember"])).contains(rule));
+    }
+
+    #[test]
+    fn offers_are_dropped_like_python() {
+        assert_eq!(drop_offers("Answer. It is 28 degrees. Do you need me to check for any specific files?", false), "Answer. It is 28 degrees.");
+        assert_eq!(drop_offers("Answer. Paused. What would you like to do next?", false), "Answer. Paused.");
+        assert_eq!(drop_offers("Answer. Which one? Is that a file, an app, or a location?", false),
+                   "Answer. Which one? Is that a file, an app, or a location?");
+        assert_eq!(drop_offers("What would you like to do next?", false), "What would you like to do next?");
+        let r = "Answer. It is 28 degrees. Would you like me to check tomorrow?";
+        for i in 0..=r.len() {
+            assert!(!drop_offers(&r[..i], true).contains("Would"), "{}", &r[..i]);
+        }
+        assert!(is_offer(" Would you like me to play something else?") && !is_offer("Which city?"));
     }
 
     #[test]

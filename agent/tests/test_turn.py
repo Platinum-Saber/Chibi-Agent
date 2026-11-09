@@ -182,3 +182,26 @@ async def test_one_sentence_reply_still_sets_talking():
     await o.turn
     moods = [m.mood for _, m in hub.sent if isinstance(m, p.MoodReq)]
     assert "talking" in moods
+
+
+def test_offers_are_dropped_and_clarifications_kept():
+    from chibi_agent.orchestrator import drop_offers
+    assert drop_offers("Answer. It is 28 degrees. Do you need me to check for any specific files?") == \
+        "Answer. It is 28 degrees."
+    assert drop_offers("Answer. Paused. What would you like to do next?") == "Answer. Paused."
+    assert drop_offers("Answer. Which one? Is that a file, an app, or a location?") == \
+        "Answer. Which one? Is that a file, an app, or a location?"
+    assert drop_offers("What would you like to do next?") == "What would you like to do next?"  # nothing else to say
+    r = "Answer. It is 28 degrees. Would you like me to check tomorrow?"
+    assert all("Would" not in drop_offers(r[:i], streaming=True) for i in range(len(r) + 1))
+
+
+async def test_offer_is_not_spoken_shown_or_kept():
+    hub = FakeHub()
+    o = Orchestrator(hub, FakeLLM(["Answer. The video is paused.", " Would you like me to", " play something else?"]))
+    o.start_turn("pause the video")
+    await o.turn
+    said = " ".join(m.text for _, m in hub.sent if isinstance(m, p.Speak))
+    assert "Would" not in said and "paused" in said
+    assert all("Would" not in m.text for _, m in hub.sent if isinstance(m, p.Bubble))
+    assert o.history[-1]["content"] == "Answer. The video is paused."

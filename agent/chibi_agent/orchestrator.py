@@ -59,6 +59,33 @@ LOOKUP_CLAIM = re.compile(
 LOOKUP_NUDGE = ("(System: you stated current weather, prices or news without looking them up, so it may be "
                 "invented. Call the lookup tool now; never give these from memory.)")
 LOOKUPS = {"news", "weather", "price", "look_up"}
+# Offers tacked onto a reply ("Would you like me to...?", "Do you need me to check for any specific
+# files?"): 61 of her 263 logged replies had one, and in history they repeat turn after turn.
+# Saber doesn't want questions back, so they are neither spoken, shown nor kept. Clarifying
+# questions ("Is that a file, an app, or a location?") don't match.
+OFFER = re.compile(
+    r"^(?:would you like|do you (?:want|need|wish)|shall i|is there anything|anything else|let me know|"
+    r"if you(?:'d| would)? (?:like|need|want)|how (?:else )?can i help|what would you like to do|"
+    r"need (?:anything|me to)|feel free|can i help|want me to|"
+    r"is there something (?:specific |else )?(?:you(?:'d| would)? like|you need|i can))\b", re.I)
+_OFFER_SENTENCE = re.compile(r"(?:(?<=[.?!])|^)\s*(?=" + OFFER.pattern[1:] + r")[^.?!]*(?:[.?!]+|$)", re.I | re.M)
+
+
+_OFFER_STARTS = ("would you like", "do you want", "do you need", "do you wish", "shall i", "is there anything",
+                 "is there something", "anything else", "let me know", "if you", "how can i help", "how else can i help",
+                 "what would you like to do", "need anything", "need me to", "feel free", "can i help", "want me to")
+
+
+def drop_offers(text: str, streaming: bool = False) -> str:
+    """The reply without its offer sentences; a reply that is nothing but an offer stays as it is.
+    `streaming`: also hide an unfinished last sentence while it could still become one ("Would you")."""
+    out = _OFFER_SENTENCE.sub("", text).rstrip()
+    if streaming:
+        head, tail = re.match(r"(.*[.?!])?(.*)$", out, re.S).groups()
+        frag = tail.strip().lower()
+        if frag and any(s.startswith(frag) for s in _OFFER_STARTS):
+            out = (head or "").rstrip()
+    return out or text
 # She only saw the tools picked for this turn and says she can't: maybe the pick missed.
 # Narrow on purpose: a retry speaks a second reply, so "I can't feel emotions" must not match.
 CANT = re.compile(r"\b(?:can ?not|can'?t|unable to|not able to)\s+(?:do|open|access|control|check|see|read|"
@@ -285,9 +312,12 @@ class Orchestrator:
                         strip = False
                         if not piece:
                             continue
-                    reply = f"{before} {step_text}".strip()
-                    await self.hub.send("overlay", Bubble(text=reply, stream=True, done=False))
+                    reply = f"{before} {drop_offers(step_text)}".strip()
+                    shown = f"{before} {drop_offers(step_text, streaming=True)}".strip()
+                    await self.hub.send("overlay", Bubble(text=shown, stream=True, done=False))
                     for s in split.feed(piece):
+                        if OFFER.match(s.strip()):
+                            continue
                         if not talking:
                             await self.hub.send("overlay", MoodReq(mood="talking"))
                             talking = True
@@ -297,9 +327,11 @@ class Orchestrator:
                 if strip and step_text.strip():  # a reply too short to pass the check above
                     step_text = LEAD_MARKER.sub("", step_text, count=1)
                     strip = False
-                    reply = f"{before} {step_text}".strip()
+                    reply = f"{before} {drop_offers(step_text)}".strip()
                     held = split.feed(step_text)
                 for s in [*held, *split.flush()]:
+                    if OFFER.match(s.strip()):
+                        continue
                     if not talking:  # a one-sentence reply only arrives here: she still talks
                         await self.hub.send("overlay", MoodReq(mood="talking"))
                         talking = True
