@@ -187,6 +187,16 @@ async def main():
     priv = subprocess.run(["powershell", "-NoProfile", "-Command",
                            f"[int]((Get-Process -Id {proc.pid}).PrivateMemorySize64/1MB)"], capture_output=True, text=True).stdout.strip()
     print(f"raphael-agent private memory: {priv} MB")
+    # Gaming mode from the tray (vram.rs): she hides, the voice unloads, the tray shows it; and back
+    t0 = time.time() * 1000
+    await ov.send(p.encode(p.Command(name="gaming_on")))
+    on = await wait_for(to_ov, lambda m: isinstance(m, p.State) and m.gaming and m.ts > t0, 15)
+    hid = await wait_for(to_ov, lambda m: isinstance(m, p.Visibility) and m.hidden and m.ts > t0, 5)
+    unl = await wait_for(to_vo, lambda m: isinstance(m, p.Load) and m.t == "unload" and m.what == "all" and m.ts > t0, 5)
+    await ov.send(p.encode(p.Command(name="gaming_off")))
+    off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.gaming and m.ts > t0 and on and m.ts > on.ts, 30)
+    check(on and hid and unl and off, "gaming mode on and off from the tray")
+
     await ov.send(p.encode(p.Command(name="quit")))
     try:
         proc.wait(45)  # mining the conversation first: up to 30 s, then unloading the models

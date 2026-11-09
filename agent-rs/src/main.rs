@@ -16,14 +16,17 @@ mod llm;
 mod mailwatch;
 mod mail_labels;
 mod memory;
+mod memrelief;
 mod mining;
 mod notify;
+mod procs;
 mod orch;
 mod reactions;
 mod screen;
 mod supervisor;
 mod tools;
 mod util;
+mod vram;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -113,6 +116,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(notify::watch(agent.clone(), cfg.clone()));
     tokio::spawn(mailwatch::watch(agent.clone(), cfg.clone()));
     tokio::spawn(mining::run(agent.clone()));
+    tokio::spawn(memrelief::run(agent.clone(), cfg.clone()));
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
     hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);

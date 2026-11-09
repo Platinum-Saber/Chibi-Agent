@@ -175,6 +175,8 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "recycle_bin_action" if a("action").to_lowercase() == "open" => "Open the Recycle Bin".into(),
         "recycle_bin_action" => format!("Restore '{}' from the Recycle Bin", a("name")),
         "run_shell" => format!("Run: {}", a("command")),
+        // memrelief.CLOSE_TOOL: her offer to close an idle app (not a model tool)
+        "close_app" => format!("Close {} to free about {}", a("app"), a("size")),
         "calendar_events" => format!("Calendar: {}", if a("when").is_empty() { "today".to_string() } else { a("when") }),
         "mail_list" => format!("Mail: {}", if a("about").is_empty() { "new".to_string() } else { a("about") }),
         "read_mail" => format!("Read mail {}", a("number")),

@@ -277,18 +277,21 @@ pub struct Agent {
     pub picker: Arc<Picker>,
     /// [processes] voice: when off, the morning briefing doesn't wait for the voice to connect
     pub voice_expected: std::sync::atomic::AtomicBool,
+    last_active: Mutex<Instant>,
+    pub vram: Mutex<crate::vram::Vram>,
 }
 
 impl Agent {
     pub fn new(hub: Arc<Hub>, llm: Arc<Ollama>, mem: Option<Arc<Memory>>, picker: Arc<Picker>) -> Arc<Agent> {
         Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()),
                          reactor: Mutex::new(Reactor::default()), picker,
-                         voice_expected: std::sync::atomic::AtomicBool::new(true) })
+                         voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
+                         vram: Mutex::new(crate::vram::Vram::default()) })
     }
 
-    fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
-    fn voice(&self, t: &str, f: Value) { self.hub.send("voice", msg(t, f)); }
-    fn mood(&self, m: &str) { self.overlay("mood", json!({"mood": m})); }
+    pub(crate) fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
+    pub(crate) fn voice(&self, t: &str, f: Value) { self.hub.send("voice", msg(t, f)); }
+    pub(crate) fn mood(&self, m: &str) { self.overlay("mood", json!({"mood": m})); }
     fn confirming(&self) -> bool { !self.gate.lock().unwrap().is_empty() }
     fn turn_running(&self) -> bool { self.st.lock().unwrap().turn.as_ref().map(|t| !t.is_finished()).unwrap_or(false) }
 
@@ -307,8 +310,15 @@ impl Agent {
             self.voice("stop", json!({}));
             if !confirming { self.mood("listening"); }
             self.voice("ptt", json!({"down": true}));
-            let llm = self.llm.clone();
-            tokio::spawn(async move { llm.warm().await }); // the model loads while Saber speaks
+            self.touch();
+            if !self.gaming() {
+                let llm = self.llm.clone();
+                tokio::spawn(async move { llm.warm().await }); // the model loads while Saber speaks
+            }
+            let me = self.clone();
+            tokio::spawn(async move { crate::vram::on_ptt(&me).await }); // gaming mode: reload while Saber speaks
+            let me = self.clone();
+            tokio::spawn(async move { crate::memrelief::on_ptt(&me) }); // F5 dropped for memory: reload it
         } else {
             {
                 let mut st = self.st.lock().unwrap();
@@ -363,7 +373,12 @@ impl Agent {
                             st.pending.remove(&utt);
                             st.pending.is_empty()
                         };
-                        if idle && !self.turn_running() { self.mood("idle"); }
+                        self.touch();
+                        if idle && !self.turn_running() {
+                            self.mood("idle");
+                            let me = self.clone();
+                            tokio::spawn(async move { crate::vram::after_speech(&me).await });
+                        }
                     }
                     "start" => {
                         if let Some(t) = self.st.lock().unwrap().t_release.take() {
@@ -372,6 +387,11 @@ impl Agent {
                     }
                     _ => {}
                 }
+            }
+            "fullscreen" => {
+                let exe = if m["active"].as_bool().unwrap_or(false) { s("exe") } else { String::new() };
+                let me = self.clone();
+                tokio::spawn(async move { crate::vram::set_fullscreen(&me, exe).await });
             }
             "react" => self.react(&s("event"), m["picked"].as_bool().unwrap_or(false)),
             "voice_tune" if role == "overlay" => {
@@ -391,6 +411,10 @@ impl Agent {
                     self.push_state();
                 }
                 "notif_access" => { tokio::spawn(crate::notify::ask_access(self.clone())); }
+                "gaming_on" | "gaming_off" => {
+                    let (me, on) = (self.clone(), s("name") == "gaming_on");
+                    tokio::spawn(async move { crate::vram::set_manual(&me, on).await });
+                }
                 "google_signin" => {
                     if crate::google::begin_sign_in() { // one sign-in at a time
                         let me = self.clone();
@@ -446,6 +470,19 @@ impl Agent {
         self.st.lock().unwrap().gaming
     }
 
+    pub(crate) fn set_gaming(&self, on: bool) {
+        self.st.lock().unwrap().gaming = on;
+    }
+
+    /// last PTT, turn or sentence: memory relief's idle clock
+    pub(crate) fn touch(&self) {
+        *self.last_active.lock().unwrap() = Instant::now();
+    }
+
+    pub fn idle_for(&self) -> Duration {
+        self.last_active.lock().unwrap().elapsed()
+    }
+
     /// notifywatch.push_cloud: sent only when it changes.
     pub fn set_cloud(&self, items: Vec<String>) {
         let changed = {
@@ -471,7 +508,7 @@ impl Agent {
 
     /// reactions.Reactor.react: a cached voice line for a poke, a lift, an idle moment...
     fn react(&self, event: &str, picked: bool) {
-        let quiet = self.st.lock().unwrap().muted || self.busy();
+        let quiet = self.st.lock().unwrap().muted || self.busy() || self.gaming();
         let line = self.reactor.lock().unwrap().line_for(event, picked, quiet, &mut rand::thread_rng());
         if let Some(line) = line {
             info!("reactions", "reaction {event}{}: {line}", if picked { " (picked)" } else { "" });
@@ -500,7 +537,7 @@ impl Agent {
         }
     }
 
-    async fn ask(&self, name: &str, args: &Map<String, Value>) -> bool {
+    pub(crate) async fn ask(&self, name: &str, args: &Map<String, Value>) -> bool {
         let call_id = uuid_hex();
         let (tx, rx) = oneshot::channel();
         self.gate.lock().unwrap().push((call_id.clone(), tx));
@@ -515,7 +552,8 @@ impl Agent {
     }
 
     // --- the turn ------------------------------------------------------------------------------
-    fn say(&self, sentence: &str, first: bool) {
+    pub(crate) fn say(&self, sentence: &str, first: bool) {
+        self.touch();
         if self.st.lock().unwrap().muted { return; }
         let utt = uuid_hex();
         self.st.lock().unwrap().pending.insert(utt.clone());
@@ -524,9 +562,12 @@ impl Agent {
     }
 
     pub fn start_turn(self: &Arc<Self>, text: String) {
+        self.touch();
         let text = text.trim().to_string();
         if text.is_empty() {
             self.mood("idle");
+            let me = self.clone();
+            tokio::spawn(async move { crate::vram::after_speech(&me).await }); // nothing said: give the VRAM back
             return;
         }
         if let Ok(Some(c)) = form_re().captures(&text) {
@@ -615,6 +656,11 @@ impl Agent {
     }
 
     async fn run_turn(self: Arc<Self>, text: String) {
+        if !crate::vram::before_turn(&self).await {
+            self.say("Warning.", true); // not enough free VRAM next to the game
+            self.mood("idle");
+            return;
+        }
         // One embedding per turn picks the tools and recalls memory (tools/select.py).
         if self.picker.enabled() { self.picker.warm(&self.llm).await; }
         let vec: Option<Vec<f32>> = if self.picker.enabled() || self.mem.is_some() {
@@ -809,7 +855,10 @@ impl Agent {
             if n > keep { st.recent_tools.drain(..n - keep); }
         }
         if let Some(mem) = &self.mem { mem.log_turn(&text, &reply); }
-        if self.st.lock().unwrap().pending.is_empty() { self.mood("idle"); }
+        if self.st.lock().unwrap().pending.is_empty() {
+            self.mood("idle");
+            crate::vram::after_speech(&self).await;
+        }
     }
 
     /// Runs the calls in order; adds the tools Saber declines to `declined`, and answers any
