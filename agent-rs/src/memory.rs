@@ -155,6 +155,13 @@ impl Memory {
         }
     }
 
+    /// Store.all_facts: (id, text), oldest first (the Customize window's memory list).
+    pub fn all_facts(&self) -> Vec<(i64, String)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT id, text FROM facts ORDER BY created") else { return vec![] };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
     /// Store.delete_facts (forget_memory, which Saber confirmed).
     pub fn delete_facts(&self, ids: &[i64]) {
         let db = self.db.lock().unwrap();

@@ -9,6 +9,7 @@
 //! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
 
 mod briefing;
+mod control;
 mod google;
 mod hub;
 mod hotkey;
@@ -62,6 +63,10 @@ async fn main() -> anyhow::Result<()> {
     let cfg = util::load_config(&root);
     tools::configure(&cfg);
     info!("main", "Rust agent starting (root {})", root.display());
+    let Some(lock) = control::single_instance() else {
+        warn!("main", "another agent is running (Local\\ChibiAgent.agent): not starting a second one");
+        return Ok(());
+    };
     supervisor::kill_on_exit_job();
 
     let (inbox_tx, mut inbox) = unbounded_channel::<Inbound>();
@@ -147,5 +152,8 @@ async fn main() -> anyhow::Result<()> {
     hub.send("voice", util::msg("quit", json!({})));
     sup.stop(Duration::from_secs(3)).await;
     hub.stop();
+    if agent.restart.load(std::sync::atomic::Ordering::Relaxed) {
+        control::relaunch(Some(lock));
+    }
     Ok(())
 }

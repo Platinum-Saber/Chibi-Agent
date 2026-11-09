@@ -279,6 +279,8 @@ pub struct Agent {
     pub voice_expected: std::sync::atomic::AtomicBool,
     last_active: Mutex<Instant>,
     pub vram: Mutex<crate::vram::Vram>,
+    /// the tray's "Restart agent": main starts a fresh agent after shutting this one down
+    pub restart: std::sync::atomic::AtomicBool,
 }
 
 impl Agent {
@@ -286,7 +288,7 @@ impl Agent {
         Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()),
                          reactor: Mutex::new(Reactor::default()), picker,
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
-                         vram: Mutex::new(crate::vram::Vram::default()) })
+                         vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false) })
     }
 
     pub(crate) fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
@@ -388,6 +390,11 @@ impl Agent {
                     _ => {}
                 }
             }
+            "outfit_state" => {
+                if !m["ok"].as_bool().unwrap_or(true) {
+                    warn!("controller", "outfit change refused: {}", s("error"));
+                }
+            }
             "fullscreen" => {
                 let exe = if m["active"].as_bool().unwrap_or(false) { s("exe") } else { String::new() };
                 let me = self.clone();
@@ -400,11 +407,30 @@ impl Agent {
             }
             "command" => match s("name").as_str() {
                 "quit" => return false,
-                "restart" => {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).args(std::env::args().skip(1)).spawn();
-                    }
+                "restart" => { // main relaunches once this agent has shut down (and let go of the mutex)
+                    self.restart.store(true, std::sync::atomic::Ordering::Relaxed);
                     return false;
+                }
+                "memory_list" | "memory_delete" => {
+                    if let Some(mem) = self.mem.as_deref() {
+                        if s("name") == "memory_delete" {
+                            let ids: Vec<i64> = s("arg").split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                            mem.delete_facts(&ids);
+                            info!("controller", "tray: forgot {} fact(s)", ids.len());
+                        }
+                        self.overlay("memory_items", json!({"items": mem.all_facts()}));
+                    }
+                }
+                "open_settings" => crate::control::open_user_config(),
+                "autostart_on" | "autostart_off" => {
+                    crate::control::set_autostart(s("name") == "autostart_on");
+                    self.push_state();
+                }
+                "voice_test" => {
+                    let text: String = s("arg").trim().chars().take(300).collect();
+                    if !text.is_empty() {
+                        self.voice("speak", json!({"utt_id": format!("test-{}", &uuid_hex()[..8]), "text": text}));
+                    }
                 }
                 "mute" | "unmute" => {
                     self.st.lock().unwrap().muted = s("name") == "mute";
@@ -444,7 +470,7 @@ impl Agent {
             let st = self.st.lock().unwrap();
             (st.muted, st.gaming, if st.notif_access.is_empty() { "unknown".to_string() } else { st.notif_access.clone() })
         };
-        self.overlay("state", json!({"muted": muted, "gaming": gaming, "autostart": false,
+        self.overlay("state", json!({"muted": muted, "gaming": gaming, "autostart": crate::control::autostart(),
                                      "google_accounts": crate::google::accounts(), "notif_access": access}));
     }
 

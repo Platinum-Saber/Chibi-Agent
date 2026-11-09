@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 EXE = REPO / "agent-rs" / "target" / "release" / "raphael-agent.exe"
 tmp = Path(tempfile.mkdtemp(prefix="rs-agent-"))
 os.environ["APPDATA"], os.environ["LOCALAPPDATA"] = str(tmp / "Roaming"), str(tmp / "Local")
+os.environ["CHIBI_INSTANCE"] = tmp.name  # its own single-instance mutex, beside Saber's Raphael
 (tmp / "Roaming" / "ChibiAgent").mkdir(parents=True)
 FILES = tmp / "files"  # the only folder the file tools may touch in this run
 FILES.mkdir()
@@ -197,7 +198,57 @@ async def main():
     off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.gaming and m.ts > t0 and on and m.ts > on.ts, 30)
     check(on and hid and unl and off, "gaming mode on and off from the tray")
 
-    await ov.send(p.encode(p.Command(name="quit")))
+    # Tray extras (control.rs): the memory list, a voice test, autostart (in the throwaway APPDATA)
+    t0 = time.time() * 1000
+    await ov.send(p.encode(p.Command(name="memory_list")))
+    items = await wait_for(to_ov, lambda m: isinstance(m, p.MemoryItems) and m.ts > t0, 5)
+    check(items and any("teal" in t.lower() for _, t in items.items), f"memory_list: {items.items if items else None}")
+    await ov.send(p.encode(p.Command(name="voice_test", arg="Testing, one two.")))
+    vt = await wait_for(to_vo, lambda m: isinstance(m, p.Speak) and m.utt_id.startswith("test-") and m.ts > t0, 5)
+    check(vt and vt.text == "Testing, one two.", "voice_test speaks the line")
+    await ov.send(p.encode(p.Command(name="autostart_on")))
+    a_on = await wait_for(to_ov, lambda m: isinstance(m, p.State) and m.autostart and m.ts > t0, 20)
+    lnk = tmp / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Raphael (Chibi-Agent).lnk"
+    made = lnk.exists()
+    await ov.send(p.encode(p.Command(name="autostart_off")))
+    a_off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.autostart and a_on and m.ts > a_on.ts, 10)
+    check(a_on and made and a_off and not lnk.exists(), "autostart on and off (the Startup shortcut)")
+
+    # Restart: this agent quits, a fresh one starts (it must survive the old one's exit)
+    port0 = info["port"]
+    await ov.send(p.encode(p.Command(name="restart")))
+    try:
+        proc.wait(45)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    fresh = None
+    for _ in range(300):
+        await asyncio.sleep(0.1)
+        try:
+            i2 = json.loads(run.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if i2["port"] != port0:
+            fresh = i2
+            break
+    if fresh:
+        await asyncio.sleep(1.0)  # the old agent's exit must not take the fresh one down
+        try:
+            ov2 = await client("overlay", fresh["port"], fresh["token"])
+            st2 = p.decode(await asyncio.wait_for(ov2.recv(), 5))
+        except Exception:
+            ov2, st2 = None, None
+        check(isinstance(st2, p.State), "restart: a fresh agent answers")
+        if ov2:
+            await ov2.send(p.encode(p.Command(name="quit")))
+            await asyncio.sleep(3)
+    else:
+        check(False, "restart: a fresh agent answers")
+
+    try:  # the first agent already left at the restart; this is for a run without it
+        await ov.send(p.encode(p.Command(name="quit")))
+    except websockets.ConnectionClosed:
+        pass
     try:
         proc.wait(45)  # mining the conversation first: up to 30 s, then unloading the models
         check(True, "quits on the tray's quit")

@@ -61,7 +61,7 @@ TOOL_LINE = re.compile(r"orchestrator: tool (\w+) (\{.*\})$")
 
 async def run_case(case, all_tools):
     tmp = Path(tempfile.mkdtemp(prefix="rs-cases-"))
-    env = dict(os.environ, APPDATA=str(tmp / "Roaming"), LOCALAPPDATA=str(tmp / "Local"))
+    env = dict(os.environ, APPDATA=str(tmp / "Roaming"), LOCALAPPDATA=str(tmp / "Local"), CHIBI_INSTANCE=tmp.name)
     (tmp / "Roaming" / "ChibiAgent").mkdir(parents=True)
     (tmp / "Roaming" / "ChibiAgent" / "config.toml").write_text(
         "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
