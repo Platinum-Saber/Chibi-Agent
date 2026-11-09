@@ -89,7 +89,7 @@ pub const TOOLS: &[Tool] = &[
     t("recycle_bin", "List the Recycle Bin.", &[], false),
     t("recycle_bin_action", "Open the Recycle Bin, or restore an item.",
       &[("action", "open or restore", true), ("name", "Item name, for restore", false)], true),
-    t("look_at_screen", "See Saber's screen: for 'look at this', 'what's this' or a question about it.", &[("question", "What to look for", true)], false),
+    t("look_at_screen", "Take a screenshot of Saber's screen and see it: for 'look at this', 'what's this', 'what is on my screen' or a question about it.", &[("question", "What to look for", true)], false),
     Tool { timeout_s: 35, ..t("run_shell", "Run PowerShell (not cmd syntax).", &[("command", "The full command line", true)], true) },
     t("get_time", "The exact current date and time.", &[], false),
     t("system_info", "Battery, CPU, RAM, GPU memory, disk.", &[("what", "battery, cpu, ram, vram, disk or all", false)], false),

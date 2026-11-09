@@ -54,7 +54,7 @@ FAMILIES: dict[str, tuple[tuple[str, ...], str]] = {
                "The PC's state: time and date, battery, CPU, RAM, GPU memory, disk space, which apps are running, "
                "the window in front, internet connection, Wi-Fi, ping. How much battery is left? Is my internet down?"),
     "screen": (("look_at_screen",),
-               "Look at the screen and see what Saber sees: look at this, what's this error, read what's on screen."),
+               "Take a screenshot and see what Saber sees: look at this, what's this error, read what's on screen, what is on my screen."),
     "clipboard": (("get_clipboard", "set_clipboard"),
                   "The clipboard: what did I copy, read the clipboard, copy this text, paste."),
     "shell": (("run_shell",),

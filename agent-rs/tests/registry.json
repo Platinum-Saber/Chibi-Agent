@@ -407,7 +407,7 @@
  },
  {
   "name": "look_at_screen",
-  "description": "See Saber's screen: for 'look at this', 'what's this' or a question about it.",
+  "description": "Take a screenshot of Saber's screen and see it: for 'look at this', 'what's this', 'what is on my screen' or a question about it.",
   "params": [
    [
     "question",
