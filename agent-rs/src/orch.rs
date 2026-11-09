@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use crate::hub::Hub;
 use crate::llm::Ollama;
 use crate::memory::Memory;
+use crate::reactions::{self, Reactor};
 use crate::tools;
 use crate::util::{msg, uuid_hex};
 use crate::{error, info, warn};
@@ -152,11 +153,12 @@ pub struct Agent {
     pub mem: Option<Arc<Memory>>,
     st: Mutex<St>,
     gate: Mutex<Vec<(String, oneshot::Sender<bool>)>>,
+    reactor: Mutex<Reactor>,
 }
 
 impl Agent {
     pub fn new(hub: Arc<Hub>, llm: Arc<Ollama>, mem: Option<Arc<Memory>>) -> Arc<Agent> {
-        Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()) })
+        Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()), reactor: Mutex::new(Reactor::default()) })
     }
 
     fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
@@ -243,6 +245,7 @@ impl Agent {
                     _ => {}
                 }
             }
+            "react" => self.react(&s("event"), m["picked"].as_bool().unwrap_or(false)),
             "voice_tune" if role == "overlay" => {
                 self.st.lock().unwrap().voice_tune = Some(m.clone());
                 self.hub.send("voice", m.clone());
@@ -265,6 +268,23 @@ impl Agent {
             _ => {}
         }
         true
+    }
+
+    /// Saber is talking to her, she is still speaking, a confirm is open or a turn is running.
+    fn busy(&self) -> bool {
+        let (listening, speaking) = { let st = self.st.lock().unwrap(); (st.listening, !st.pending.is_empty()) };
+        listening || speaking || self.confirming() || self.turn_running()
+    }
+
+    /// reactions.Reactor.react: a cached voice line for a poke, a lift, an idle moment...
+    fn react(&self, event: &str, picked: bool) {
+        let quiet = self.st.lock().unwrap().muted || self.busy();
+        let line = self.reactor.lock().unwrap().line_for(event, picked, quiet, &mut rand::thread_rng());
+        if let Some(line) = line {
+            info!("reactions", "reaction {event}{}: {line}", if picked { " (picked)" } else { "" });
+            let utt = format!("{}{}", reactions::PREFIX, &uuid_hex()[..8]);
+            self.voice("speak", json!({"utt_id": utt, "text": line, "clip": line, "only_cached": true}));
+        }
     }
 
     // --- the confirmation gate (tools/runner.py Gate) ------------------------------------------

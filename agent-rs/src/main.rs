@@ -13,6 +13,7 @@ mod hotkey;
 mod llm;
 mod memory;
 mod orch;
+mod reactions;
 mod screen;
 mod supervisor;
 mod tools;
