@@ -70,6 +70,12 @@ def agent_kind(root: Path) -> str:
 
 
 def start_agent(root: Path) -> None:
+    # PyInstaller's one-file exe points the DLL search at its temp folder (_MEI…), and processes
+    # started from here inherit that: raphael-agent.exe and Godot loaded VCRUNTIME140.dll from it,
+    # so the folder couldn't be deleted when this launcher exited ("Failed to remove temporary
+    # directory", 2026-11-09). PyInstaller's advice: reset it before starting anything that lives on.
+    if getattr(sys, "frozen", False):
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
     rust = root / "bin" / "raphael-agent.exe"
     if agent_kind(root) == "rust" and rust.exists():  # an installer built without cargo has no exe: Python
         subprocess.Popen([str(rust), "--root", str(root)], cwd=root, creationflags=DETACHED,
