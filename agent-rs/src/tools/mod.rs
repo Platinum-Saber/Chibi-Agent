@@ -13,6 +13,7 @@ mod memory_tools;
 mod network;
 mod recycle_bin;
 mod reminders;
+pub mod select;
 mod shell;
 mod system;
 mod win;
@@ -100,8 +101,13 @@ pub fn get(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.name == name)
 }
 
-pub fn schemas() -> Value {
-    Value::Array(TOOLS.iter().map(|t| {
+fn wanted(t: &Tool, names: Option<&[&str]>) -> bool {
+    names.map_or(true, |n| n.contains(&t.name))
+}
+
+/// Every tool's schema, or only `names` (select.rs), in registry order.
+pub fn schemas(names: Option<&[&str]>) -> Value {
+    Value::Array(TOOLS.iter().filter(|t| wanted(t, names)).map(|t| {
         let props: Map<String, Value> = t.params.iter().map(|(k, d, _)| (k.to_string(), json!({"type": "string", "description": d}))).collect();
         let req: Vec<&str> = t.params.iter().filter(|p| p.2).map(|p| p.0).collect();
         json!({"type": "function", "function": {"name": t.name, "description": t.description,
@@ -109,8 +115,8 @@ pub fn schemas() -> Value {
     }).collect())
 }
 
-pub fn listing() -> Vec<(&'static str, &'static str)> {
-    TOOLS.iter().map(|t| (t.name, t.description)).collect()
+pub fn listing(names: Option<&[&str]>) -> Vec<(&'static str, &'static str)> {
+    TOOLS.iter().filter(|t| wanted(t, names)).map(|t| (t.name, t.description)).collect()
 }
 
 /// The arguments, as runner.py passes them: declared parameters only, all strings.
@@ -362,8 +368,9 @@ mod tests {
 
     #[test]
     fn schemas_match_registry_shape() {
-        let s = schemas();
+        let s = schemas(None);
         assert_eq!(s.as_array().unwrap().len(), TOOLS.len());
+        assert_eq!(schemas(Some(&["media", "get_time"])).as_array().unwrap().len(), 2);
         let open = s.as_array().unwrap().iter().find(|f| f["function"]["name"] == "open_app").unwrap();
         assert_eq!(open["function"]["parameters"]["required"], json!(["name"]));
     }

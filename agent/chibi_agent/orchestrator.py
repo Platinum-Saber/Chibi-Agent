@@ -17,13 +17,14 @@ import logging
 import re
 import time
 import uuid
+from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, ConfirmResult, FormReq, Hud, Message, MoodReq, Ptt, Role,
                                    Speak, SpeakState, Stop, TextInput, Transcript)
 
 from . import tools as toolreg
 from .llm import Ollama, SentenceSplitter
-from .persona import MARKERS, system_prompt
+from .persona import MARKERS, USER_NAME, system_prompt
 from .schedulers import say_when
 from .server import Hub
 from .tools.runner import Runner
@@ -232,7 +233,8 @@ class Orchestrator:
         prompt = system_prompt(toolreg.listing(names) if self.runner else None, partial=names is not None)
         # Static persona first (Ollama reuses its cache across turns), then what changes:
         # the clock and what she remembers that relates to this question.
-        context = f"It is now {time.strftime('%A %d %B %Y, %H:%M')}."
+        # the user folder too: without it she guessed C:\Users\Saber for "my Downloads"
+        context = f"It is now {time.strftime('%A %d %B %Y, %H:%M')}. {USER_NAME}'s user folder is {Path.home()}."
         if self.memory is not None:
             recalled = await self.memory.recall(text, vec)
             if recalled:

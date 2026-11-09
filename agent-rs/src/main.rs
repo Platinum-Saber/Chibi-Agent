@@ -89,7 +89,18 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
-    let agent = orch::Agent::new(hub.clone(), llm.clone(), mem);
+    let picker = Arc::new(tools::select::Picker::new(&cfg));
+    {
+        // the family descriptors are embedded once, while Saber hasn't spoken yet
+        let (picker, llm) = (picker.clone(), llm.clone());
+        tokio::spawn(async move {
+            for _ in 0..30 {
+                if !picker.enabled() || picker.warm(&llm).await { return; }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
+    let agent = orch::Agent::new(hub.clone(), llm.clone(), mem, picker);
     tokio::spawn(orch::reminders(agent.clone()));
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();

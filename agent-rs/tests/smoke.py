@@ -143,6 +143,34 @@ async def main():
     check("tool list_folder" in log_text() and "chars of untrusted data" in log_text(),
           f"list_folder called, result marked untrusted: {b.text if b else None!r}")
 
+    # requests that called no tool before the tool picker (2026-11-09, live)
+    async def tool_turn(text, tool):
+        t = time.time() * 1000
+        before = log_text().count(f"tool {tool} ")
+        await vo.send(p.encode(p.Transcript(text=text, ms=200)))
+        cf = await wait_for(to_ov, lambda m: (isinstance(m, p.Confirm) and m.ts > t)
+                            or (isinstance(m, p.Bubble) and m.done and m.ts > t), 90)
+        if isinstance(cf, p.Confirm):  # declined: nothing on the real PC changes
+            await ov.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=False)))
+            await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > cf.ts, 90)
+        check(log_text().count(f"tool {tool} ") > before, f"{text!r} calls {tool}")
+
+    await tool_turn("Close Spotify", "close_window")
+    await tool_turn("List my Downloads folder by size", "list_folder")
+    # last: after an image she stays on the vision model for a while (llm.rs), as in Python
+    await tool_turn("Take a screenshot and tell me what you see", "look_at_screen")
+    home = os.path.expanduser("~").replace("\\", "\\\\")
+    check(f'"folder":"{home}' in log_text(), "she knows the user folder (not C:\\Users\\Saber)")
+    check("chibi_agent_rs.select: tools: " in log_text(), "the tool picker ran")
+
+    # the fake voice says each line has finished, as the real one does; she reacts only when idle
+    for m in [m for m in to_vo if isinstance(m, p.Speak)]:
+        await vo.send(p.encode(p.SpeakState(utt_id=m.utt_id, state="end")))
+    await asyncio.sleep(0.5)
+    await ov.send(p.encode(p.React(event="poke")))
+    sp = await wait_for(to_vo, lambda m: isinstance(m, p.Speak) and m.utt_id.startswith("react-"), 5)
+    check(sp and sp.only_cached and sp.clip == sp.text, f"a poke gets a cached voice line: {sp.text if sp else None!r}")
+
     priv = subprocess.run(["powershell", "-NoProfile", "-Command",
                            f"[int]((Get-Process -Id {proc.pid}).PrivateMemorySize64/1MB)"], capture_output=True, text=True).stdout.strip()
     print(f"raphael-agent private memory: {priv} MB")
