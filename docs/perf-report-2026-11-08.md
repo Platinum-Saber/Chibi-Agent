@@ -177,7 +177,7 @@ What this shows:
 - **Idle CPU is near zero for both without an overlay and voice.** With the real overlay, voice, Google and both watchers, live and deployed:
   - the Rust agent idled at 0.91 ms/s, 7.7 MB private and 31 MB working set (2 minutes, 2026-11-09 18:30);
   - the Python agent measured 1.0 ms/s and 46 MB in phase B (2026-11-08).
-- **Disk:** the Rust agent still loads sqlite-vec's `vec0.dll` from the Python agent's venv, so setup still makes that venv (`handoffs/rust-agent-completion.md` step 10).
+- **Disk:** sqlite-vec is compiled into the exe since 2026-11-09 (it used to load `vec0.dll` from the Python venv), so the 9.2 MB exe stands alone. It reads the vector tables the Python agent's sqlite-vec 0.1.9 wrote: a copy of the real `memory.db`, with 64 fact and 60 summary vectors, searched correctly. The venv stays for the Python fallback.
 
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 

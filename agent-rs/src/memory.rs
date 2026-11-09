@@ -1,10 +1,10 @@
 //! Her memory (agent/chibi_agent/memory/): the same memory.db, its facts and summaries searched
-//! with sqlite-vec (loaded from the Python agent's venv: sqlite_vec/vec0.dll), conversations
+//! with sqlite-vec (compiled into the exe: the sqlite-vec crate, the same 0.1.9 as Python), conversations
 //! logged, reminders stored; finished conversations are mined for facts in mining.rs.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Mutex, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection};
@@ -72,24 +72,30 @@ fn blob(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-fn find_vec0(root: &Path) -> Option<PathBuf> {
-    let p = root.join("agent").join(".venv").join("Lib").join("site-packages").join("sqlite_vec").join("vec0.dll");
-    p.exists().then_some(p)
+/// sqlite-vec for every connection this process opens: compiled in, so no vec0.dll is loaded
+/// (it used to come from the Python agent's venv).
+fn register_sqlite_vec() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        type Init = unsafe extern "C" fn(*mut rusqlite::ffi::sqlite3, *mut *mut std::os::raw::c_char,
+                                         *const rusqlite::ffi::sqlite3_api_routines) -> std::os::raw::c_int;
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<*const (), Init>(sqlite_vec::sqlite3_vec_init as *const ())));
+    });
 }
 
 impl Memory {
-    pub fn open(root: &Path) -> anyhow::Result<Memory> {
+    pub fn open(_root: &Path) -> anyhow::Result<Memory> {
         std::fs::create_dir_all(data_dir())?;
-        let db = Connection::open(data_dir().join("memory.db"))?;
-        let vec0 = find_vec0(root).ok_or_else(|| anyhow::anyhow!("sqlite-vec (vec0.dll) not found in the agent venv"))?;
-        unsafe {
-            db.load_extension_enable()?;
-            db.load_extension(&vec0, None::<&str>)?;
-            db.load_extension_disable()?;
-        }
+        Self::open_at(&data_dir().join("memory.db"))
+    }
+
+    pub fn open_at(path: &Path) -> anyhow::Result<Memory> {
+        register_sqlite_vec();
+        let db = Connection::open(path)?;
+        let version: String = db.query_row("SELECT vec_version()", [], |r| r.get(0))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         db.execute_batch(SCHEMA)?;
-        info!("memory", "memory.db open (sqlite-vec from {})", vec0.display());
+        info!("memory", "memory.db open (sqlite-vec {version}, built in)");
         Ok(Memory { db: Mutex::new(db), conv: Mutex::new(Conv { id: None, last: 0.0 }) })
     }
 
@@ -360,4 +366,41 @@ pub struct NotifRow {
     pub label: String,
     pub reason: String,
     pub state: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh database: sqlite-vec is there without any DLL, and a stored fact is found again.
+    #[test]
+    fn sqlite_vec_is_built_in() {
+        let dir = std::env::temp_dir().join(format!("rs-mem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = Memory::open_at(&dir.join("memory.db")).unwrap();
+        let v: Vec<f32> = (0..768).map(|i| if i == 3 { 1.0 } else { 0.0 }).collect();
+        assert_eq!(m.store_fact("Saber's favourite colour is teal.", &v, "test"), "added");
+        let hits = m.search_facts(&v, 1, 0.9);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].text, "Saber's favourite colour is teal.");
+        drop(m);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The real memory.db, copied (MEMORY_DB_COPY set by the caller): what the Python agent's
+    /// sqlite-vec 0.1.9 wrote, read and searched by the built-in one.
+    #[test]
+    #[ignore]
+    fn reads_the_python_agents_database() {
+        let m = Memory::open_at(Path::new(&std::env::var("MEMORY_DB_COPY").unwrap())).unwrap();
+        let db = m.db.lock().unwrap();
+        let facts: i64 = db.query_row("SELECT COUNT(*) FROM vec_facts", [], |r| r.get(0)).unwrap();
+        let convs: i64 = db.query_row("SELECT COUNT(*) FROM vec_convs", [], |r| r.get(0)).unwrap();
+        let probe: Vec<u8> = db.query_row("SELECT embedding FROM vec_facts LIMIT 1", [], |r| r.get(0)).unwrap();
+        drop(db);
+        let v: Vec<f32> = probe.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let hits = m.search_facts(&v, 3, 0.0);
+        println!("vec_facts {facts}, vec_convs {convs}; nearest to the first fact: {:?}", hits.iter().map(|h| &h.text).collect::<Vec<_>>());
+        assert!(facts > 0 && !hits.is_empty());
+    }
 }

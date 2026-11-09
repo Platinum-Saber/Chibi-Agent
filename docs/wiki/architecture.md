@@ -337,4 +337,4 @@ Measured side by side on 2026-11-09 by `spikes/perf/compare_agents.py`:
 - **Clear wins:** memory, startup and quitting. That's the agent's own work.
 - **Turn times:** in both runs the Rust agent was as fast or faster, but most of a turn is the model's (the same Ollama for both), so turn times swing from run to run.
 - **Live, deployed, with the overlay, voice, Google and both watchers:** the Rust agent idles at 0.91 ms/s, 7.7 MB private and 31 MB working set.
-- **Still to do:** the Rust agent borrows sqlite-vec's `vec0.dll` from the Python agent's venv, so setup still makes that venv.
+- **Self-contained:** sqlite-vec and the C runtime are compiled into the exe, so it needs no DLL from the Python agent's venv (that venv stays for the fallback).
