@@ -27,10 +27,10 @@ How Raphael looks and moves on the desktop: her 2D and 3D bodies, how the overla
 | 3D body | `overlay/chibi_overlay/godot3d.py`, `overlay3d/`, `overlay/rigs/raphael_3d.toml` | `overlay3d/models/*.vrm`, `overlay3d/anims/mixamo/` |
 | Pose wheel | `overlay/chibi_overlay/wheel.py`, `overlay/icons/wheel/` | |
 | Panels and core | `overlay/chibi_overlay/hud.py`, `core_fx.py` | fonts in `ChibiAgent\fonts` |
-| Voice reactions | `shared/chibi_shared/reactions.py`, `agent/chibi_agent/reactions.py` | clip cache in `%LOCALAPPDATA%\ChibiAgent\clips` |
+| Voice reactions | `shared/chibi_shared/reactions.py`, `agent-rs/src/reactions.rs` (Python: `agent/chibi_agent/reactions.py`) | clip cache in `%LOCALAPPDATA%\ChibiAgent\clips` |
 | UI sounds | `overlay/chibi_overlay/sounds.py` | `[overlay] sounds_dir` |
 | Frame pacing | `overlay/chibi_overlay/stage.py` (`calm`), `window.py`, `overlay3d/main.gd` (`_set_fps`) | |
-| Rust modules | `native/` (`chibi_native`, the agent), `overlay3d/native/` (`chibi_godot`, coat clearance) | built by `packaging\deploy.ps1`; `overlay3d/bin/` |
+| Rust agent and modules | `agent-rs/` (`raphael-agent.exe`, the agent since 2026-11-09), `native/` (`chibi_native`, the Python agent's hot loops), `overlay3d/native/` (`chibi_godot`, coat clearance) | `bin\raphael-agent.exe`; `[processes] agent`; built by `packaging\build.ps1` / `deploy.ps1` |
 
 The sources of truth stay `docs/character.md` (her design and the mood table), `docs/architecture.md` (the processes, messages and internals), `overlay3d/README.md` (the 3D body) and `docs/perf-report-2026-11-08.md` (the measurements). These pages pull them together and add the details from the code.
 

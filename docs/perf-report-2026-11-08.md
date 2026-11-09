@@ -9,6 +9,7 @@
 - **The biggest wins came from configuration, not a new language:** the voice process went from about 6.2 GB to about 3.9 GB private, starts 16 s sooner and speaks each sentence about 33 % faster.
 - **Rust helps where Python does heavy CPU work in a loop:** the process snapshot in memory relief went from 1.7 s of CPU to 25–35 ms (×50). It doesn't save memory (psutil costs about 5 MB).
 - **Speed round (the goal is now speed as well as RAM):** her idle CPU went from about 1,020 to about 360 ms per second (one core → a third of one), measured live in 3D mode.
+- **The Rust agent (2026-11-09, now the default):** the same features in a 9 MB exe instead of a 73 MB Python environment. It starts answering in 0.25 s instead of 2.6 s, holds 4 MB of private memory instead of 43 MB, and quits in 6.5 s instead of 14.8 s. Her first spoken sentence came 0.0–0.6 s sooner, but most of that time is the model's ([the comparison below](#python-agent-vs-rust-agent-2026-11-09)).
 
 ## Speed round: idle CPU, live (ms of CPU per second, 60 s samples, 3D body)
 | Process | Before | After | What did it |
@@ -146,6 +147,37 @@ The first-audio times aren't a controlled comparison: they're different turns, a
 | Threads / handles | — | 19 / 195 | — |
 
 The Rust agent holds the notification listing and the mail poll on tokio's blocking pool, so the turn loop never waits on them, as Python's `asyncio.to_thread` did.
+
+## Python agent vs Rust agent (2026-11-09)
+Both agents with every feature (the Rust one complete since completion step 9), measured side by side by `spikes/perf/compare_agents.py`:
+- **Setup:** the same machine, model and settings, a throwaway profile each, and a fake overlay and voice on the hub instead of the real ones. Memory relief was off, and Raphael was quit (both agents take the same single-instance mutex).
+- **What's measured:** each agent's whole process tree, not Ollama. uv's venv `python.exe` is a launcher that starts the real interpreter, so the Python agent is more than one process, and all of them are counted.
+- **Phases:** 30 s to settle, 180 s idle, a warm-up turn, then 5 questions and 3 tool turns ("What's my battery level?", "What time is it?", "Which apps are open?"). Turns are timed from the transcript to her first `Speak`, and to the final bubble.
+- **Runs:** two. The table shows the second; the first run's figure is in brackets where it differed.
+
+| | Python agent | Rust agent | Change |
+|---|---|---|---|
+| Start → `run.json` | 1.16 s (1.78) | 0.16 s (0.58) | ~7× sooner |
+| Start → the hub answers (State on connect) | 2.60 s (3.67) | 0.25 s (0.67) | ~10× sooner |
+| Private memory, idle | 43.0 MB | 4.1 MB | −39 MB (−91 %) |
+| Working set, idle | 72.1 MB | 16.1 MB | −56 MB (−78 %) |
+| Private memory after the turns | 44.7 MB | 13.0 MB | −32 MB (−71 %) |
+| Processes / threads / handles | 3 / 10 / 454 | 1 / 19 / 198 | |
+| Idle CPU (no overlay or voice) | 0.09 ms/s | 0.09 ms/s (0.00) | both negligible |
+| Question: first spoken sentence (median of 5) | 1.68 s (1.16) | 1.06 s (1.10) | 0.06–0.62 s sooner |
+| Question: final bubble | 2.03 s (1.43) | 1.25 s (1.34) | |
+| Tool turn: first spoken sentence (median of 3) | 1.92 s (1.33) | 1.31 s (1.33) | 0–0.61 s sooner |
+| Tool turn: final bubble | 2.65 s (1.78) | 1.92 s (1.91) | |
+| Quit (mines the conversation, unloads the models) | 14.8 s (13.2) | 6.5 s (5.8) | ~2× sooner |
+| On disk | 73 MB venv, 4,384 files | one 9.0 MB exe | |
+
+What this shows:
+- **Memory, startup and quitting are clear wins.** They're the agent's own work.
+- **Turn times are mostly the model's.** The chat model and the embedding run in Ollama, identical for both, so turn times swing from run to run (the Python agent's first sentence was 1.16 s in one run and 1.68 s in the other). In both runs the Rust agent was as fast or faster. Its share of a turn is the hub, the prompt, the tool picker, the JSON and the sentence splitting, which take a few milliseconds instead of Python's tens.
+- **Idle CPU is near zero for both without an overlay and voice.** With the real overlay, voice, Google and both watchers, live and deployed:
+  - the Rust agent idled at 0.91 ms/s, 7.7 MB private and 31 MB working set (2 minutes, 2026-11-09 18:30);
+  - the Python agent measured 1.0 ms/s and 46 MB in phase B (2026-11-08).
+- **Disk:** the Rust agent still loads sqlite-vec's `vec0.dll` from the Python agent's venv, so setup still makes that venv (`handoffs/rust-agent-completion.md` step 10).
 
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 

@@ -17,7 +17,7 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 - Her idle CPU in 3D mode went from about 1,020 to about 360 ms per second (one core to a third of one).
 
 ### Agent
-- Her agent is now a Rust program (`agent-rs/`, `bin\raphael-agent.exe`) instead of a Python process: it does everything the Python agent did, with the same tools, memory, Google sign-ins and settings, and uses 4–5 MB of memory instead of ~46 MB and almost no CPU while idle. `[processes] agent = "python"` in your `%APPDATA%\ChibiAgent\config.toml` brings back the Python agent; an installer built without a Rust toolchain falls back to it by itself.
+- Her agent is now a Rust program (`agent-rs/`, `bin\raphael-agent.exe`) instead of a Python process: it does everything the Python agent did, with the same tools, memory, Google sign-ins and settings, and, measured side by side, uses 4 MB of memory instead of 43 MB, answers 0.25 s after starting instead of 2.6 s and quits in 6.5 s instead of 14.8 s (`docs/perf-report-2026-11-08.md`). `[processes] agent = "python"` in your `%APPDATA%\ChibiAgent\config.toml` brings back the Python agent; an installer built without a Rust toolchain falls back to it by itself.
 - Restart from the tray works with the Rust agent (it used to quit and not come back).
 - Memory writes and tool selection take less time on each turn (memory writes ~6 → ~1.3 ms each).
 - Memory relief no longer freezes her for ~1.9 s while it lists processes (25–35 ms with the Rust module).

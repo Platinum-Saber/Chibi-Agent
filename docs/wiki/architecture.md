@@ -15,7 +15,7 @@ How Raphael is put together: first the whole system, then each core component fr
 graph LR
   user(["Saber: hotkey, mouse, voice"])
   subgraph app["Raphael"]
-    agent["agent<br/>orchestrator, tools, memory,<br/>schedulers, WS hub, supervisor"]
+    agent["agent: raphael-agent.exe (Rust)<br/>orchestrator, tools, memory,<br/>watchers, WS hub, supervisor"]
     overlay["overlay<br/>PySide6 window per monitor<br/>brain, physics, 2D body, panels"]
     godot["3D renderer<br/>Godot 4.7 + Rust GDExtension"]
     voice["voice<br/>Whisper STT, F5 / Kokoro TTS,<br/>player, lip-sync"]
@@ -32,13 +32,13 @@ graph LR
 
 | Process | Job | Runtime | Memory (private) | Idle CPU |
 |---|---|---|---|---|
-| **agent** | The brain: turns, tools and their confirmations, memory, mail and notification watchers, briefings, the WebSocket hub, starting and restarting the others | Python 3.12, asyncio, no torch; Rust module `chibi_native` | ~50 MB | ~3 ms/s |
+| **agent** | The brain: turns, tools and their confirmations, memory, mail and notification watchers, briefings, the WebSocket hub, starting and restarting the others | Rust (`raphael-agent.exe`, tokio) since 2026-11-09; the Python agent (3.12, asyncio) is the fallback | ~8 MB (Python: ~45 MB) | ~0.9 ms/s live (Python: ~1 ms/s) |
 | **overlay** | Her body on the desktop: a transparent click-through window per monitor, brain, physics, the 2D body, speech panel, HUD, pose wheel, tray, Customize | Python 3.12, PySide6, live2d-py | ~340–400 MB | ~71 ms/s |
 | **3D renderer** | Draws the 3D body in its own window under the overlay's | Godot 4.7.2 (GL Compatibility), GDScript, Rust GDExtension `chibi_godot` | ~370 MB | ~256 ms/s at 30 fps |
 | **voice** | Listens while the hotkey is held, speaks her replies, sends lip-sync levels | Python 3.12, faster-whisper (CTranslate2), F5-TTS (torch CUDA) or Kokoro (onnxruntime) | ~3.9 GB with F5 loaded | ~23 ms/s |
 | **Ollama** | Hosts the chat and embedding models; unloads them when idle | Ollama 0.40 (llama.cpp runners) | text model: 5.2 GB reserved (≈1.1 GB resident, the rest backs 3.1 GB of VRAM) | ~5 ms/s |
 
-Idle CPU is milliseconds of CPU per second, so 1,000 is one full core. All of Raphael at idle is about 360 ms/s (it was about 1,020 before 2026-11-08). Starting order: `Raphael.exe` (or `chibi.py`) starts the agent, and the agent's supervisor starts Ollama (if it's not running), the overlay and the voice, restarting any that exits (1 s backoff doubling to 30 s). The overlay starts the 3D renderer when an outfit needs it.
+Idle CPU is milliseconds of CPU per second, so 1,000 is one full core. All of Raphael at idle is about 360 ms/s (it was about 1,020 before 2026-11-08). Starting order: `Raphael.exe` (or `chibi.py`) starts the agent (the Rust one by default), and the agent's supervisor starts Ollama (if it's not running), the overlay and the voice, restarting any that exits (1 s backoff doubling to 30 s). The overlay starts the 3D renderer when an outfit needs it.
 
 ### How they talk
 - **WebSocket hub** (`agent/chibi_agent/server.py`): the agent listens on `127.0.0.1:<random port>` and writes the port and a random token to `%LOCALAPPDATA%\ChibiAgent\run.json`. The overlay and voice connect as `overlay` and `voice` and send the token in their first message (`Hello`); anything else is closed.
@@ -89,25 +89,27 @@ sequenceDiagram
 Measured from releasing the hotkey to her first sound: 1.8–2.5 s with the chat model loaded, 5.86 s when it has to load first (it was 11.35 s before it loaded during the speech).
 
 ### Where Rust sits
-Rust replaces specific hot loops, each with the original code kept as a fallback: if the Rust module isn't built, Raphael behaves exactly as before, only slower. Model weights and the CUDA runtime, which are most of her memory, are the same size whatever language drives them, so Rust saves CPU time, not RAM ([Native modules](#native-rust-modules)).
+- **The agent is a Rust program** (`raphael-agent.exe`), with the Python agent kept as a fallback. Its own memory went from about 43 MB to 4 MB and its startup from 2.6 s to 0.25 s ([Python agent vs Rust agent](#python-agent-vs-rust-agent)).
+- **Elsewhere Rust replaces specific hot loops,** each with the original code kept as a fallback: without the Rust module, Raphael behaves the same, only slower.
+- **The big memory is untouched:** model weights and the CUDA runtime (the voice, Ollama) are the same size whatever language drives them ([Native modules](#native-rust-modules)).
 
 ---
 
 ## Agent
-`agent/chibi_agent/`, one asyncio event loop. Anything slow runs in a thread, because a blocked loop delays every message and every turn.
+Since 2026-11-09 the agent is a Rust program, `raphael-agent.exe` (`agent-rs/`, one tokio runtime). The Python agent (`agent/chibi_agent/`, asyncio) does the same work and stays as the fallback: `[processes] agent = "python"` in config.toml runs it, and so does an install without the exe. The two share the protocol, `memory.db`, config.toml and the Google sign-ins, so you can switch back and forth. Anything slow runs off the main loop (tokio's blocking pool in Rust, threads in Python), because a blocked loop delays every message and every turn.
 
 ```mermaid
 graph TB
-  hub["server.py<br/>WebSocket hub"]
-  orch["orchestrator.py<br/>one turn at a time"]
-  picker["tools/select.py<br/>tool families by similarity"]
-  mem["memory/<br/>SQLite + sqlite-vec"]
+  hub["hub.rs<br/>WebSocket hub"]
+  orch["orch.rs<br/>one turn at a time"]
+  picker["tools/select.rs<br/>tool families by similarity"]
+  mem["memory.rs, mining.rs<br/>SQLite + sqlite-vec"]
   gate["tools/ registry<br/>+ confirmation gate"]
-  llm["llm.py<br/>Ollama client"]
-  watch["mailwatch.py, notifywatch.py,<br/>schedulers.py, briefing"]
-  relief["memrelief.py<br/>memory relief"]
-  vram["vram.py<br/>gaming mode"]
-  sup["supervisor.py"]
+  llm["llm.rs<br/>Ollama client"]
+  watch["mailwatch.rs, notify.rs,<br/>briefing.rs, reminders"]
+  relief["memrelief.rs<br/>memory relief"]
+  vram["vram.rs<br/>gaming mode"]
+  sup["supervisor.rs"]
   hub --> orch
   orch --> picker
   orch --> mem
@@ -119,26 +121,27 @@ graph TB
   sup -.starts.-> hub
 ```
 
-| Module | Job |
-|---|---|
-| `main.py` | Wires everything up: config, hub, supervisor, Ollama client, memory, tools, watchers; warms the chat model at start; checks Ollama can see her models |
-| `server.py` | The WebSocket hub: token handshake, one connection per role, routes messages to handlers; relays `lip` straight to the overlay |
-| `supervisor.py` | Starts and restarts Ollama, the overlay and the voice (job object, so they never outlive her) |
-| `orchestrator.py` | The turn loop: inputs (transcript, typed text, file drop, scheduler events) → prompt → stream → sentences to the voice, text to the bubble; up to 5 tool steps; barge-in on push-to-talk; warms the chat model on push-to-talk |
-| `persona.py` | The system prompt (under 3,400 characters), generated from the tool registry so prompt and tools always match |
-| `llm.py` | Ollama client: streaming chat with tools and images, JSON answers for background jobs, the text/vision model switch, warm and unload |
-| `tools/` | The registry (`@tool`) and its modules: system, apps, files, recycle bin, network, memory, shell, media, clipboard, web, screen, calendar, Gmail. `runner.py` runs a call through the **gate**: every tool that changes something asks Saber first (a card on the HUD, or a spoken yes/no), a timeout counts as no, and every call goes to `audit.jsonl` |
-| `tools/select.py` | Sends only the 3 most relevant tool *families* (plus a core set and recently used ones) to keep the prompt small; the turn's text is embedded once and also feeds memory recall |
-| `memory/` | `memory.db` (SQLite + sqlite-vec): facts, conversation summaries, messages, reminders, mail and notification labels. Recall puts the top 5 facts and 2 summaries above a similarity threshold into the prompt; a quiet conversation is mined for new facts every minute |
-| `mailwatch.py`, `notifywatch.py`, `briefing.py`, `schedulers.py` | Poll Gmail (5 min) and Windows notifications (60 s, on a thread), label each item (rules, then the model on one item), announce urgent mail, compose the morning briefing ("Notice. … End of report."), fire reminders |
-| `vram.py` | Gaming mode: a fullscreen app (or the tray) unloads the chat model and the voice; push-to-talk reloads what a turn needs if it fits |
-| `memrelief.py` | Memory relief: when RAM stays ≥ 90 %, frees her own idle models first, then trims idle apps, then offers to close the largest idle app (through the gate, never a kill) |
-| `hotkey.py` | The global hold-to-talk hook (pynput low-level keyboard hook, Alt+1) |
+| Rust module (`agent-rs/src/`) | Python counterpart (`agent/chibi_agent/`) | Job |
+|---|---|---|
+| `main.rs` | `main.py` | Wires everything up: config, the single-instance lock, hub, supervisor, Ollama client, memory, watchers; warms the chat model at start; checks Ollama can see her models; at quit mines the last conversation and unloads the models; the tray's restart |
+| `hub.rs` | `server.py` | The WebSocket hub: token handshake, one connection per role, routes messages; relays `lip` straight to the overlay |
+| `supervisor.rs` | `supervisor.py` | Starts and restarts Ollama, the overlay and the voice (a job object, so they never outlive her) |
+| `orch.rs` | `orchestrator.py`, `persona.py`, `control.py` | The turn loop: inputs (transcript, typed text, scheduler events) → prompt → stream → sentences to the voice, text to the bubble; up to 5 tool steps; barge-in; the status report composed in code; guards against claimed actions, made-up lookups and screen descriptions without a screenshot; offers dropped; every tray command and the State the tray shows |
+| `llm.rs` | `llm.py` | Ollama client: streaming chat with tools and images, JSON answers for background jobs, the text/vision model switch, warm and unload |
+| `tools/` | `tools/` | All 41 tools (system, apps, files, recycle bin, network, memory, shell, media, clipboard, web and lookups, screen, calendar, Gmail) with the same names, schemas and summaries (a test checks them against the Python registry). Every tool that changes something goes through the **gate** (a card or a spoken yes/no; a timeout counts as no), and every call goes to `audit.jsonl` |
+| `tools/select.rs` | `tools/select.py` | Sends only the most relevant tool *families* (plus a core set and recently used ones); the turn's text is embedded once and also feeds memory recall |
+| `memory.rs`, `mining.rs` | `memory/` | `memory.db` (SQLite + sqlite-vec): facts, conversation summaries, messages, reminders, mail and notification labels. Recall puts the top 5 facts and 2 summaries into the prompt; a quiet conversation is mined for new facts every minute |
+| `mailwatch.rs`, `notify.rs`, `briefing.rs`, `mail_labels.rs` | `mailwatch.py`, `notifywatch.py`, `briefing.py`, `mail_labels.py` | Poll Gmail (5 min) and Windows notifications (60 s), label each item (rules, then the model), announce urgent mail, compose the status report and the morning briefing ("Notice. … End of report.") |
+| `google.rs` | `google_auth.py`, `tools/_google.py` | Google sign-in in the browser; refresh tokens in Credential Manager in keyring's format, so both agents share them |
+| `vram.rs` | `vram.py` | Gaming mode: a fullscreen app (or the tray) unloads the chat models and the voice; push-to-talk reloads what a turn needs if NVML shows room |
+| `memrelief.rs`, `procs.rs` | `memrelief.py` | Memory relief: when RAM stays ≥ 90 %, frees her own idle models first, then trims idle apps, then offers to close the largest idle app (through the gate, never a kill) |
+| `hotkey.rs` | `hotkey.py` | The global hold-to-talk hook (a low-level keyboard hook, Alt+1) |
+| `reactions.rs` | `reactions.py` | Short cached voice lines for pokes, lifts, drops and idle moments |
 
 **Speed notes**
-- Tool-family scoring runs in Rust: 0.056 ms a turn instead of 2.76 ms.
-- `memory.db` is in WAL mode with `synchronous=NORMAL`: a write takes 1.3 ms instead of 6.0 ms, and a turn makes 2–3.
-- Memory relief's process listing runs in Rust: ~30 ms instead of psutil's ~1.7 s, which used to freeze the event loop for that long.
+- The Rust agent answers on the hub 0.25 s after it starts (the Python agent: 2.6 s), holds 4 MB of private memory (43 MB) and quits in 6.5 s (14.8 s); see [Python agent vs Rust agent](#python-agent-vs-rust-agent).
+- `memory.db` is in WAL mode with `synchronous=NORMAL`: a write takes ~1.3 ms instead of 6.0 ms, and a turn makes 2–3.
+- In the Python agent, tool-family scoring and memory relief's process listing run in the Rust module `chibi_native` (0.056 ms instead of 2.76 ms a turn; ~30 ms instead of psutil's ~1.7 s).
 
 ## Chat models (Ollama)
 
@@ -310,4 +313,28 @@ graph LR
   - **The overlay's frame loop:** its cost was inside Qt, so drawing less often was the fix.
 
 ### The Rust agent (`agent-rs/`)
-A third Rust piece is a whole process: `raphael-agent.exe` can replace the Python agent. It speaks the same protocol to the same overlay and voice, uses the same `memory.db`, and shares the Google sign-ins. Since 2026-11-09 it does everything the Python agent does (all 41 tools, briefings, the mail and notification watchers, Google, memory mining, gaming mode, memory relief, the tray). Idle, it uses about 0.26 ms of CPU per second and 4–5 MB of private memory, against about 1 ms/s and 46 MB for the Python agent. It's the default since 2026-11-09; `[processes] agent = "python"` in your config.toml brings back the Python agent.
+A third Rust piece is a whole process: `raphael-agent.exe` replaces the Python agent ([Agent](#agent)). It speaks the same protocol to the same overlay and voice, uses the same `memory.db`, and shares the Google sign-ins. Since 2026-11-09 it does everything the Python agent does and is the default; `[processes] agent = "python"` in your config.toml brings back the Python agent.
+
+#### Python agent vs Rust agent
+Measured side by side on 2026-11-09 by `spikes/perf/compare_agents.py`:
+- **Setup:** the same machine, model and settings, a throwaway profile each, a fake overlay and voice on the hub, and memory relief off.
+- **What's counted:** each agent's whole process tree, not Ollama.
+- **Runs:** two. The first run's figure is in brackets where it differed.
+
+| | Python agent | Rust agent | Change |
+|---|---|---|---|
+| Start → the hub answers | 2.60 s (3.67) | 0.25 s (0.67) | ~10× sooner |
+| Private memory, idle | 43.0 MB | 4.1 MB | −91 % |
+| Working set, idle | 72.1 MB | 16.1 MB | −78 % |
+| Private memory after 9 turns | 44.7 MB | 13.0 MB | −71 % |
+| Processes / threads / handles | 3 / 10 / 454 | 1 / 19 / 198 | |
+| Idle CPU (no overlay or voice) | 0.09 ms/s | 0.09 ms/s | both negligible |
+| Question: first spoken sentence (median of 5) | 1.68 s (1.16) | 1.06 s (1.10) | 0.06–0.62 s sooner |
+| Tool turn: first spoken sentence (median of 3) | 1.92 s (1.33) | 1.31 s (1.33) | 0–0.61 s sooner |
+| Quit (mines the conversation, unloads the models) | 14.8 s (13.2) | 6.5 s (5.8) | ~2× sooner |
+| On disk | 73 MB venv, 4,384 files | one 9.0 MB exe | |
+
+- **Clear wins:** memory, startup and quitting. That's the agent's own work.
+- **Turn times:** in both runs the Rust agent was as fast or faster, but most of a turn is the model's (the same Ollama for both), so turn times swing from run to run.
+- **Live, deployed, with the overlay, voice, Google and both watchers:** the Rust agent idles at 0.91 ms/s, 7.7 MB private and 31 MB working set.
+- **Still to do:** the Rust agent borrows sqlite-vec's `vec0.dll` from the Python agent's venv, so setup still makes that venv.

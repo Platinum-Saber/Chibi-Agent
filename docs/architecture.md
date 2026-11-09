@@ -14,7 +14,7 @@ graph LR
     godot["Godot renderer (3D body)<br/>overlay3d/ + chibi_godot (Rust)"]
   end
   subgraph CPU
-    agent["agent (asyncio)<br/>orchestrator, persona, tools,<br/>memory, schedulers, PTT hotkey<br/>+ chibi_native (Rust)"]
+    agent["agent: raphael-agent.exe (Rust, tokio)<br/>orchestrator, persona, tools,<br/>memory, watchers, PTT hotkey<br/>(Python agent/ as the fallback)"]
   end
   subgraph dGPU["RTX 4060"]
     voice["voice<br/>faster-whisper STT, F5-TTS,<br/>audio I/O, FX, lip-sync RMS"]
@@ -32,12 +32,12 @@ graph LR
 |---|---|---|
 | `overlay` | Python 3.12, current PySide6 (6.12; no flicker in spike 1, so the 6.4.3 pin isn't needed), live2d-py 1.0.0, pywin32 | It never blocks on models. It draws at 30 fps while she's calm and every vsync (60 fps) while anything moves (~0.3 GB VRAM); see Overlay internals → Frame pacing |
 | Godot renderer | Godot 4.7.2 (`overlay3d/`), optional GDExtension `chibi_godot` | Only for the 3D body. The overlay starts, places and paces it (30 fps calm, 60 moving, 5 hidden); `overlay3d/README.md` |
-| `agent` | Python 3.12, asyncio, no torch | The brain of the agent stays light. It starts in ~1 s and owns every decision and side effect |
+| `agent` | Rust: `raphael-agent.exe` (`agent-rs/`, tokio), the default since 2026-11-09; or Python 3.12 asyncio (`agent/chibi_agent`, no torch) with `[processes] agent = "python"` | The brain stays light: it owns every decision and side effect. The Rust agent answers on the hub 0.25 s after start (Python 2.6 s) and holds 4 MB private (Python 43 MB); both speak the same protocol, so the rest doesn't care which runs |
 | `voice` | Python 3.12, torch CUDA, F5-TTS, faster-whisper, sounddevice | Heavy CUDA stack. It can be unloaded or restarted in gaming mode without touching the rest |
 | `ollama` | Ollama service (≥ current 0.40.x) | Model hosting with keep-alive unloading. It's swappable for llama-server (OpenAI API) if spike 3 favours it |
 | Rust modules (in-process) | `chibi_native` (PyO3 wheel in the agent venv), `chibi_godot` (GDExtension DLL in `overlay3d/bin/`) | Not processes: libraries loaded when present, each with a Python/GDScript fallback. Built by `packaging/deploy.ps1`, not shipped in the installer; see Native (Rust) modules |
 
-- **Launcher:** `chibi.py` (or a tray launcher) starts `agent`, which starts and supervises `overlay` and `voice`, restarting them with backoff. Ollama runs as its own service.
+- **Launcher:** `Raphael.exe` (or `chibi.py`) starts the agent `[processes] agent` names (Rust by default, Python if its exe is missing), which starts and supervises `overlay` and `voice`, restarting them with backoff. Ollama runs as its own service.
 - **Shutdown:** a clean `quit` message, then a kill after 3 s.
 
 ## IPC: local WebSocket, JSON
@@ -339,7 +339,7 @@ Added 2026-11-08 where profiling found heavy CPU work in a loop (`docs/perf-repo
 - `snapshot` leaves exe path and memory empty for other users' and SYSTEM processes (memory relief skips them anyway), and three Claude-app processes have no command line (memory relief recognises the Claude app by name and exe path).
 
 ### The Rust agent (`agent-rs/`, `raphael-agent.exe`)
-A whole agent process in Rust (tokio, reqwest, rusqlite with sqlite-vec), the default agent since 2026-11-09: `[processes] agent = "rust"` (`"python"` runs `agent/chibi_agent` instead), started by `Raphael.exe` or `python chibi.py` (`--agent-py` / `--agent-rs` pick one); without the exe they start the Python agent. It speaks the same protocol, reads and writes the same `memory.db`, and shares the Google sign-ins (Credential Manager, keyring's format), so the Python overlay and voice run against it unchanged and you can switch back and forth. Since 2026-11-09 it has everything the Python agent has: all 41 tools (the parity test `same_tools_as_python` checks them against a dump of the Python registry), the tool picker, the status report and morning briefing, mail labels, the mail and notification watchers, Google sign-in, memory mining, gaming mode with the NVML check, memory relief, reactions and every tray command. Measured idle with every watcher on: 0.26 ms/s of CPU and 4–5 MB private, against ~1 ms/s and 46 MB for the Python agent. Tests: `cargo test --release` in `agent-rs/`, `agent-rs/tests/smoke.py` (end to end against throwaway AppData), `agent-rs/tests/cases_live.py` (tool choice on the same cases as `agent/tests/test_cases_live.py`). `packaging/build.ps1` builds it into `bin\` when cargo is installed. It still loads sqlite-vec (`vec0.dll`) from the agent venv, which setup keeps making.
+A whole agent process in Rust (tokio, reqwest, rusqlite with sqlite-vec), the default agent since 2026-11-09: `[processes] agent = "rust"` (`"python"` runs `agent/chibi_agent` instead), started by `Raphael.exe` or `python chibi.py` (`--agent-py` / `--agent-rs` pick one); without the exe they start the Python agent. It speaks the same protocol, reads and writes the same `memory.db`, and shares the Google sign-ins (Credential Manager, keyring's format), so the Python overlay and voice run against it unchanged and you can switch back and forth. Since 2026-11-09 it has everything the Python agent has: all 41 tools (the parity test `same_tools_as_python` checks them against a dump of the Python registry), the tool picker, the status report and morning briefing, mail labels, the mail and notification watchers, Google sign-in, memory mining, gaming mode with the NVML check, memory relief, reactions and every tray command. Measured side by side (`spikes/perf/compare_agents.py`, 2026-11-09): it answers on the hub 0.25 s after start instead of 2.6 s, holds 4 MB private instead of 43 MB (16 MB working set instead of 72), quits in 6.5 s instead of 14.8 s, and spoke her first sentence 0–0.6 s sooner (the model sets most of that); live with every watcher on it idles at 0.91 ms/s. The full table is in `docs/perf-report-2026-11-08.md`. Tests: `cargo test --release` in `agent-rs/`, `agent-rs/tests/smoke.py` (end to end against throwaway AppData), `agent-rs/tests/cases_live.py` (tool choice on the same cases as `agent/tests/test_cases_live.py`). `packaging/build.ps1` builds it into `bin\` when cargo is installed. It still loads sqlite-vec (`vec0.dll`) from the agent venv, which setup keeps making.
 
 ## Spikes before building
 1. **Overlay:** PySide6 + live2d-py with a sample model (Hiyori) in a transparent, always-on-top, click-through window on the iGPU, on both monitors.
