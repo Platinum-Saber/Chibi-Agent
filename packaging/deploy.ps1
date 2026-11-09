@@ -80,23 +80,10 @@ if (Test-Path (Join-Path $cargo "cargo.exe")) {
         New-Item -ItemType Directory -Force "$Dest\overlay3d\bin" | Out-Null
         Copy-Item target\release\chibi_godot.dll, chibi_godot.gdextension "$Dest\overlay3d\bin\" -Force
     } finally { Pop-Location }
-    # The Rust agent experiment: bin\raphael-agent.exe and its own Start menu shortcut
-    Write-Host "== Rust agent (raphael-agent)" -ForegroundColor Cyan
-    Push-Location (Join-Path $Root "agent-rs")
-    try {
-        & cargo build --release
-        if ($LASTEXITCODE -ne 0) { throw "building raphael-agent failed" }
-        New-Item -ItemType Directory -Force "$Dest\bin" | Out-Null
-        Copy-Item target\release\raphael-agent.exe "$Dest\bin\" -Force
-    } finally { Pop-Location }
-    $lnk = Join-Path ([Environment]::GetFolderPath("Programs")) "Raphael (Rust agent).lnk"
-    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-    $sc.TargetPath = "$Dest\bin\raphael-agent.exe"
-    $sc.Arguments = "--root `"$Dest`""
-    $sc.WorkingDirectory = $Dest
-    $sc.IconLocation = "$Dest\assets\icon\raphael-launcher.ico"
-    $sc.Description = "Raphael with the Rust agent (opt-in: local tools, no Google, web or briefings yet)"
-    $sc.Save()
+    # The Rust agent (bin\raphael-agent.exe) comes with the staged app now (build.ps1), and "Raphael"
+    # starts it; the old "Raphael (Rust agent)" shortcut, which deploy made, goes.
+    $old = Join-Path ([Environment]::GetFolderPath("Programs")) "Raphael (Rust agent).lnk"
+    if (Test-Path $old) { Remove-Item $old }
 } else {
     Write-Host "== No Rust toolchain: the agent uses psutil for its process snapshot" -ForegroundColor Yellow
 }

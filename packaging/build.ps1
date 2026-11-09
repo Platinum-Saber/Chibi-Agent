@@ -57,6 +57,19 @@ $uv = (Get-Command uv).Source
 Copy-Item $uv "$Stage\bin\uv.exe"
 Copy-Item $Godot "$Stage\godot\Godot_v4.7.2-stable_win64.exe"
 Set-Content "$Stage\godot\README.txt" -Value "Godot Engine 4.7.2 (MIT licence, https://godotengine.org/license), runs Raphael's 3D body."
+# Her agent (agent-rs/, Rust): bin\raphael-agent.exe, which Raphael.exe starts by default. Without cargo the
+# installer has no exe and the launcher starts the Python agent instead.
+$cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+if (Test-Path $cargo) {
+    Push-Location (Join-Path $Root "agent-rs")
+    try {
+        & $cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "building raphael-agent failed" }
+        Copy-Item target\release\raphael-agent.exe "$Stage\bin\raphael-agent.exe"
+    } finally { Pop-Location }
+} else {
+    Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"
+}
 
 # 4. Nothing private: her cloned voice, the VRMs (rurune's licence), Blender files, Mixamo
 #    takes, fonts (not ours to ship), Live2D samples

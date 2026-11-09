@@ -40,7 +40,7 @@ Without a 3D model she stays in her chibi form: the task panel and confirm butto
 Everything runs locally. Nothing leaves the PC except the Google Calendar/Gmail reads you sign in to (read-only), web searches you ask for, and model downloads. Memory, chats and settings are in `%APPDATA%\ChibiAgent`; logs in `%LOCALAPPDATA%\ChibiAgent\logs`. Uninstalling keeps them.
 
 ## For developers
-- Run from the repo: `uv sync` in `agent/`, `overlay/`, `voice/` (add `--extra f5` in `voice/` for F5), then `python chibi.py`.
+- Run from the repo: `uv sync` in `agent/`, `overlay/`, `voice/` (add `--extra f5` in `voice/` for F5), then `python chibi.py` (the Rust agent when `agent-rs/target/release/raphael-agent.exe` is built, `cargo build --release` in `agent-rs/`; else the Python agent; `--agent-py` / `--agent-rs` pick one).
 - Tests: `uv run pytest` in each package.
 - Build the installer: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` (needs Inno Setup 6, uv, the sprite pack and Godot 4.7.2; see the script's parameters).
 - Design docs: `docs/scope.md`, `docs/architecture.md`, `docs/character.md`.

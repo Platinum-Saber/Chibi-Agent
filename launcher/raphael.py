@@ -56,10 +56,10 @@ def run_setup(root: Path) -> bool:
 
 
 def agent_kind(root: Path) -> str:
-    """[processes] agent: "python" (default) or "rust" (the agent-rs experiment, bin/raphael-agent.exe),
-    from config.toml with %APPDATA%\\ChibiAgent\\config.toml over it."""
+    """[processes] agent: "rust" (default: bin/raphael-agent.exe, built from agent-rs/) or "python"
+    (agent/chibi_agent), from config.toml with %APPDATA%\\ChibiAgent\\config.toml over it."""
     import tomllib
-    kind = "python"
+    kind = "rust"
     for f in (root / "config.toml",
               Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "ChibiAgent" / "config.toml"):
         try:
@@ -71,7 +71,7 @@ def agent_kind(root: Path) -> str:
 
 def start_agent(root: Path) -> None:
     rust = root / "bin" / "raphael-agent.exe"
-    if agent_kind(root) == "rust" and rust.exists():
+    if agent_kind(root) == "rust" and rust.exists():  # an installer built without cargo has no exe: Python
         subprocess.Popen([str(rust), "--root", str(root)], cwd=root, creationflags=DETACHED,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return
