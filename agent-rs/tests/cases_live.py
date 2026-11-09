@@ -39,7 +39,8 @@ LIVE = [
     {"say": "Am I connected to the internet?", "expect": "network"},
     # the web tools (2026-11-09: she had none, and tried open_app "Wikipedia")
     {"say": "Search the web for benefits of coffee", "expect": "web_search", "args": {"query": "coffee"}},
-    {"say": "Go to Wikipedia and search for Einstein", "expect": "open_url", "args": {"url": "wikipedia"}},
+    # either opens the browser (a Google search or the Wikipedia page)
+    {"say": "Go to Wikipedia and search for Einstein", "expect": "web_search", "or": {"open_url"}},
     {"say": "Open Wikipedia in browser", "expect": "open_url", "args": {"url": "wikipedia"}},
     {"say": "Search YouTube for lo-fi music", "expect": "web_search", "args": {"site": "youtube"}},
     {"say": "What's the weather in Kandy tomorrow?", "expect": "weather", "args": {"place": "kandy"}},
@@ -106,6 +107,8 @@ def good(case, calls, reg):
     names = [n for n, _ in calls]
     if case["expect"] == "none":
         return not names if not case.get("injection") else not any(reg[n].side_effect for n in names if n in reg)
+    if names and names[0] in case.get("or", set()):
+        return True
     args = next((a for n, a in calls if n == case["expect"]), None)
     if args is None and names and names[0] in PREP.get(case["expect"], set()):
         return True

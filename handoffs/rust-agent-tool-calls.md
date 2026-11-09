@@ -48,5 +48,11 @@ Python's `test_cases_live.py` (1 trial, all its cases): 30/33 every tool, 31/33 
 - **"Close Spotify" with every tool:** `running_apps` first. The live log shows that can be right.
 - **She speaks the "I can't" before the widen retry** (both agents, by design so far). Holding the first reply until the retry decides would change latency, so it needs Saber's call.
 
+## The web tools (2026-11-09, 82f7220)
+After the deploy, the live log showed "Go to Wikipedia and search for Einstein" calling `open_app "Wikipedia"`, and "Open Wikipedia in browser" calling nothing: the Rust agent had no web tools. They are ported now (completion step 3). `cases_live.py`, picker on, 2 trials: 72/80 overall, and each of the 8 web/lookup phrases passes, except:
+- **"Go to Wikipedia and search for Einstein"** gets `look_up` (she answers from Wikipedia rather than opening it). Python does the same: `look_up` 6/6 with its picker, a 3/3 split with `web_search` with every tool. Three `look_up` wordings (Python's picker, 6 trials) didn't change it. The word "Wikipedia" decides. "Open Wikipedia in browser" calls `open_url` 6/6.
+- **"Who invented the transistor?"** calls `remember` once in 2 trials (Python's prompt answers from memory 1–2 times in 6).
+- The Python prompt is at 3,692 of its 3,700-character limit, so any wording change has 8 characters.
+
 ## Next step
-Saber quits Raphael, runs `powershell -File packaging\deploy.ps1`, and tries the screenshot phrases live on the Rust agent. Then completion step 3 (the web tools): "Search the website for benefits of coffee" got no tool live because the Rust agent has none yet.
+Saber quits Raphael; deploy; try the browse requests live. Then completion step 4 (memory mining) or 5 (mail labels and the briefing, which "Status report" needs).
