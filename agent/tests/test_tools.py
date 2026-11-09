@@ -283,3 +283,54 @@ async def test_the_lookup_guard_leaves_other_numbers_alone(tmp_path):
     assert not LOOKUP_CLAIM.search("Answer. Your battery is at 96% and charging.")
     assert LOOKUP_CLAIM.search("Answer. Nvidia stock is at $186.64, up 2.77% today.")
     assert LOOKUP_CLAIM.search("Answer. Light rain this evening in Kaduwela.")
+
+
+class Scripted:
+    """Replies from a script, one entry per model call: text or a tool name."""
+
+    def __init__(self, *steps):
+        self.steps, self.calls = list(steps), []
+
+    async def chat(self, messages, tools=None, think=False):
+        self.calls.append(list(messages))
+        step = self.steps.pop(0) if self.steps else "Answer. Done."
+        if step.startswith("tool:"):
+            yield Chunk(tool_calls=[{"function": {"name": step[5:], "arguments": {"question": "x"}}}])
+        else:
+            yield Chunk(text=step)
+        yield Chunk(done=True)
+
+
+async def test_screen_described_without_a_screenshot_gets_a_nudge(tmp_path, monkeypatch):
+    from chibi_agent.tools import screen
+    monkeypatch.setattr(screen, "capture_b64", lambda *a, **k: "AAAA")
+    llm = Scripted("Answer. You're looking at the Windows Start menu.", "tool:look_at_screen", "Answer. A film.")
+    o = Orchestrator(FakeHub(), llm, Runner(AutoGate(True), audit_file=tmp_path / "a.jsonl"))
+    o.start_turn("what is on my screen?")
+    await o.turn
+    assert "without looking at it" in llm.calls[1][-1]["content"]
+    assert o.history[-1]["content"].endswith("A film.")
+
+
+async def test_a_retry_that_calls_nothing_is_not_said_twice(tmp_path):
+    from chibi_agent.tools.select import ToolPicker  # noqa: F401  (the retry needs a narrowed pick)
+    hub = FakeHub()
+    same = "Answer. I cannot access your browsing history."
+    llm = Scripted(same, same)
+    o = Orchestrator(hub, llm, Runner(AutoGate(True), audit_file=tmp_path / "a.jsonl"))
+
+    class Pick:
+        sticky_turns = 2
+
+        async def query_vec(self, text):
+            return [1.0]
+
+        def pick(self, vec, prev=None, sticky=()):
+            return ["open_app"]
+    o.picker = Pick()
+    o.start_turn("check the visit")
+    await o.turn
+    assert len(llm.calls) == 2  # it did retry with every tool
+    said = [m.text for _, m in hub.sent if isinstance(m, p.Speak)]
+    assert " ".join(said).count("browsing history") == 1
+    assert o.history[-1]["content"] == same

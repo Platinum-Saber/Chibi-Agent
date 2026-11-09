@@ -127,6 +127,17 @@ fn drop_offers(text: &str, streaming: bool) -> String {
     if out.is_empty() { text.to_string() } else { out }
 }
 
+/// orchestrator.SCREEN_CLAIM: the screen described without a screenshot this turn ("You're
+/// looking at the Windows Start menu" while a film played, 2026-11-09).
+const SCREEN_CLAIM: &str = concat!(
+    r"(?i)\b(?:you(?:'re| are) (?:looking at|viewing|watching)|(?:your|the) screen (?:shows|has|displays|is showing)",
+    r"|on (?:your|the) screen,? (?:there|i see)|i can see (?:a|an|the|your))\b",
+);
+const SCREEN_NUDGE: &str = "(System: you described the screen without looking at it, so it may be invented. \
+                            Call look_at_screen now.)";
+static SCREEN_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
+fn screen_claim_re() -> &'static fancy_regex::Regex { rx(&SCREEN_RE, SCREEN_CLAIM) }
+
 static LOOKUP_RE: OnceLock<fancy_regex::Regex> = OnceLock::new();
 fn lookup_claim_re() -> &'static fancy_regex::Regex { rx(&LOOKUP_RE, LOOKUP_CLAIM) }
 
@@ -462,6 +473,7 @@ impl Agent {
         let mut schemas = tools::schemas(names.as_deref());
         let mut called: HashSet<String> = HashSet::new();
         let mut declined: Vec<String> = Vec::new();
+        let mut widened = false;  // the last step was the retry with every tool
         let (mut reply, mut said, mut talking, mut worked, mut nudged, mut strip) = (String::new(), false, false, false, false, false);
         if urgent {
             reply = "Warning.".into();
@@ -475,12 +487,16 @@ impl Agent {
             for step in 0..=MAX_TOOL_STEPS {
                 let mut split = Splitter::new();
                 let (mut step_text, mut calls, before) = (String::new(), Vec::<Value>::new(), reply.clone());
+                // the retry with every tool, after "I can't": she already said why, so its words are
+                // kept back and dropped unless it calls a tool (it repeated the same reply)
+                let hold = std::mem::replace(&mut widened, false);
                 let mut stream = self.llm.chat(&messages, if step < MAX_TOOL_STEPS { Some(&schemas) } else { None }).await?;
                 while let Some(chunk) = stream.next().await {
                     let chunk = chunk?;
                     calls.extend(chunk.tool_calls);
                     if chunk.text.is_empty() { continue; }
                     step_text.push_str(&chunk.text);
+                    if hold { continue; }
                     let mut piece = chunk.text.clone();
                     if strip {
                         if !step_text.contains('.') && step_text.trim().chars().count() < 12 { continue; }
@@ -498,6 +514,13 @@ impl Agent {
                         self.say(&s, !said);
                         said = true;
                     }
+                }
+                if hold {
+                    if calls.is_empty() {
+                        info!("orchestrator", "the retry with every tool called nothing: keeping the first reply");
+                        break;
+                    }
+                    step_text.clear();  // words before its tool call: dropped like the rest
                 }
                 let mut held = Vec::new();
                 if strip && !step_text.trim().is_empty() {
@@ -521,6 +544,16 @@ impl Agent {
                         messages.push(json!({"role": "user", "content": NUDGE}));
                         continue;
                     }
+                    let offered = |n: &str| schemas.as_array().is_some_and(|a| a.iter().any(|s| s["function"]["name"] == n));
+                    // no exemption for an earlier screenshot: the screen changes
+                    if !nudged && !called.contains("look_at_screen") && offered("look_at_screen")
+                        && hit(screen_claim_re(), &step_text) {
+                        nudged = true;
+                        warn!("orchestrator", "described the screen without looking: {:?}", step_text.chars().take(80).collect::<String>());
+                        messages.push(json!({"role": "assistant", "content": step_text}));
+                        messages.push(json!({"role": "user", "content": SCREEN_NUDGE}));
+                        continue;
+                    }
                     let lookup_offered = schemas.as_array().is_some_and(|a| a.iter().any(|s| {
                         LOOKUPS.contains(&s["function"]["name"].as_str().unwrap_or(""))
                     }));
@@ -540,6 +573,7 @@ impl Agent {
                         messages[0] = json!({"role": "system", "content": system_prompt(None)});
                         messages.push(json!({"role": "assistant", "content": step_text}));
                         messages.push(json!({"role": "user", "content": WIDEN}));
+                        widened = true;
                         continue;
                     }
                     break;
@@ -742,6 +776,16 @@ mod tests {
             assert!(!drop_offers(&r[..i], true).contains("Would"), "{}", &r[..i]);
         }
         assert!(is_offer(" Would you like me to play something else?") && !is_offer("Which city?"));
+    }
+
+    #[test]
+    fn screen_claims_like_python() {
+        let r = screen_claim_re();
+        assert!(hit(r, "Answer. You're looking at the Windows Start menu."));
+        assert!(hit(r, "Answer. Your screen shows a GitHub page."));
+        assert!(hit(r, "Answer. I can see a film playing."));
+        assert!(!hit(r, "Answer. Your favorite color is teal."));
+        assert!(!hit(r, "Answer. Tell me what to look at."));
     }
 
     #[test]

@@ -60,3 +60,20 @@ unsafe fn grab() -> anyhow::Result<(usize, usize, Vec<u8>)> {
     }
     Ok((w as usize, h as usize, buf))
 }
+
+#[cfg(test)]
+mod tests {
+    /// Saves one capture where SCREEN_PNG says (DPI-aware like main.rs), to compare with screen.py:
+    /// SCREEN_PNG=... cargo test --release capture_to_file -- --ignored
+    #[test]
+    #[ignore]
+    fn capture_to_file() {
+        unsafe {
+            windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        let b64 = super::capture_png_b64().unwrap();
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
+        std::fs::write(std::env::var("SCREEN_PNG").unwrap(), png).unwrap();
+    }
+}

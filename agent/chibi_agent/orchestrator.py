@@ -59,6 +59,13 @@ LOOKUP_CLAIM = re.compile(
 LOOKUP_NUDGE = ("(System: you stated current weather, prices or news without looking them up, so it may be "
                 "invented. Call the lookup tool now; never give these from memory.)")
 LOOKUPS = {"news", "weather", "price", "look_up"}
+# The screen described without a screenshot this turn: "What is on my screen?" got "You're
+# looking at the Windows Start menu" (invented; a film was playing, 2026-11-09).
+SCREEN_CLAIM = re.compile(
+    r"\b(?:you(?:'re| are) (?:looking at|viewing|watching)|(?:your|the) screen (?:shows|has|displays|is showing)"
+    r"|on (?:your|the) screen,? (?:there|i see)|i can see (?:a|an|the|your))\b", re.I)
+SCREEN_NUDGE = ("(System: you described the screen without looking at it, so it may be invented. "
+                "Call look_at_screen now.)")
 # Offers tacked onto a reply ("Would you like me to...?", "Do you need me to check for any specific
 # files?"): 61 of her 263 logged replies had one, and in history they repeat turn after turn.
 # Saber doesn't want questions back, so they are neither spoken, shown nor kept. Clarifying
@@ -289,6 +296,7 @@ class Orchestrator:
         reply, said_anything, talking, worked, nudged = "", False, False, False, False
         called: set[str] = set()
         declined: set[str] = set()
+        widened = False  # the last step was the retry with every tool
         strip = False  # drop the model's own opener once "Warning." is out
         if urgent:
             reply, said_anything, strip = "Warning.", True, True
@@ -299,11 +307,16 @@ class Orchestrator:
             for step in range(MAX_TOOL_STEPS + 1):
                 split = SentenceSplitter()
                 step_text, calls, before = "", [], reply
+                # The retry with every tool, after "I can't": she already said why, so its words are
+                # kept back and dropped unless it calls a tool (it repeated the same reply).
+                hold, widened = widened, False
                 async for chunk in self.llm.chat(messages, tools=tools if step < MAX_TOOL_STEPS else None):
                     calls += chunk.tool_calls
                     if not chunk.text:
                         continue
                     step_text += chunk.text
+                    if hold:
+                        continue
                     piece = chunk.text
                     if strip:
                         if "." not in step_text and len(step_text.strip()) < 12:
@@ -323,6 +336,11 @@ class Orchestrator:
                             talking = True
                         await self._say(s, not said_anything)
                         said_anything = True
+                if hold:
+                    if not calls:
+                        log.info("the retry with every tool called nothing: keeping the first reply")
+                        break
+                    step_text = ""  # words before its tool call: dropped like the rest
                 held = []
                 if strip and step_text.strip():  # a reply too short to pass the check above
                     step_text = LEAD_MARKER.sub("", step_text, count=1)
@@ -345,6 +363,15 @@ class Orchestrator:
                         messages += [{"role": "assistant", "content": step_text},
                                      {"role": "user", "content": NUDGE}]
                         continue
+                    if (self.runner and not nudged and "look_at_screen" not in called
+                            and SCREEN_CLAIM.search(step_text)
+                            and any(t["function"]["name"] == "look_at_screen" for t in tools or [])):
+                        # No exemption for an earlier screenshot: the screen changes.
+                        nudged = True
+                        log.warning("described the screen without looking: %r", step_text[:80])
+                        messages += [{"role": "assistant", "content": step_text},
+                                     {"role": "user", "content": SCREEN_NUDGE}]
+                        continue
                     if (self.runner and not worked and not nudged and LOOKUP_CLAIM.search(step_text)
                             and any(t["function"]["name"] in LOOKUPS for t in tools or [])
                             and not LOOKUPS & set().union(*self.recent_tools)):
@@ -360,6 +387,7 @@ class Orchestrator:
                         messages[0] = {"role": "system", "content": system_prompt(toolreg.listing())}
                         messages += [{"role": "assistant", "content": step_text},
                                      {"role": "user", "content": WIDEN}]
+                        widened = True
                         continue
                     break
                 if not worked:
