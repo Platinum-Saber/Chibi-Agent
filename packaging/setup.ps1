@@ -110,11 +110,11 @@ try {
     $Kokoro = $dirs[0]
     New-Item -ItemType Directory -Force $Kokoro | Out-Null
     $base = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
-    # The release publishes no checksums, so a download is checked against what this version was
-    # built with: the size always, the SHA-256 once it is filled in here (Get-FileHash on a known copy).
+    # The release publishes no checksums, so a download is checked against the files this version
+    # was built and tested with (Saber's copies, downloaded 2026-10-23): size and SHA-256.
     $kokoroFiles = @{
-        "kokoro-v1.0.onnx" = @{ Size = 325532387; Sha256 = "" }
-        "voices-v1.0.bin"  = @{ Size = 28214398;  Sha256 = "" }
+        "kokoro-v1.0.onnx" = @{ Size = 325532387; Sha256 = "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5" }
+        "voices-v1.0.bin"  = @{ Size = 28214398;  Sha256 = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d" }
     }
     foreach ($f in "kokoro-v1.0.onnx", "voices-v1.0.bin") {
         $dest = Join-Path $Kokoro $f
@@ -135,7 +135,7 @@ try {
     Step "Speech recognition (Whisper small.en)"
     $env:HF_HOME = $dirs[1]
     $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
-    & (Join-Path $Root "voice\.venv\Scripts\python.exe") -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small.en')"
+    & (Join-Path $Root "voice\.venv\Scripts\python.exe") -c "from huggingface_hub import snapshot_download; from chibi_voice.env import STT_REVISIONS; snapshot_download('Systran/faster-whisper-small.en', revision=STT_REVISIONS['small.en'])"
     if ($LASTEXITCODE -ne 0) { throw "Whisper download failed" }
 
     Set-Content -Path (Join-Path $Data "setup-$Version.done") -Value (Get-Date -Format o)

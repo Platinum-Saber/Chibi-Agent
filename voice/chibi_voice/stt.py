@@ -72,13 +72,14 @@ class Stt:
             if not ok or ctranslate2.get_cuda_device_count() == 0:
                 device = "cpu"
         from faster_whisper import WhisperModel
+        from .env import STT_REVISIONS
         if self.model is not None and self.device == device:
             return
         t0 = time.perf_counter()
         self.model = None
         self.model = WhisperModel(self.model_name, device=device,
                                   compute_type="int8_float16" if device == "cuda" else "int8",
-                                  cpu_threads=8)
+                                  cpu_threads=8, revision=STT_REVISIONS.get(self.model_name))
         self.device = device
         # Warm up the model (without VAD, which would drop the silence before it ran),
         # then load the Silero VAD model, which faster-whisper loads on first use.

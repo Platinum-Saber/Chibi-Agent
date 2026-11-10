@@ -303,7 +303,7 @@ sequenceDiagram
 - **Google:** `token_uri` and `auth_uri` in the client file must be Google's own (`oauth2.googleapis.com`, `accounts.google.com`) over https.
 - **Windows programs** (`powershell`, `ping`, `netsh`, `taskkill`, `explorer`) are started by full path under `%SystemRoot%`.
 - **The Python fallback agent has none of the 2026-11-10 changes above**: it gates on each tool's own flag, reads anywhere under the allowed roots and logs transcripts.
-- **Setup downloads:** Python packages are locked (`uv sync --frozen`); a Kokoro download is checked by size (the release publishes no checksums; the SHA-256 slots in `setup.ps1` are empty). Ollama (winget), its model tags and Whisper are not pinned.
+- **Setup downloads:** Python packages are locked (`uv sync --frozen`); a Kokoro download is checked by size and SHA-256 against the copies this version was tested with (the release publishes no checksums; `setup.ps1`), and Whisper `small.en` is pinned to one commit for the download and the load (`chibi_voice.env.STT_REVISIONS`). Ollama (winget) and its model tags are not pinned.
 
 ## Packaging (v0.1.1)
 - `config.toml` is the shipped default: no machine paths. `config.load` expands `%VARS%`, `~` and app-relative paths (`config.path`, `config.rig_path`); Saber's machine settings live in `%APPDATA%\ChibiAgent\config.toml` (a copy is `ChibiAgent\config-saber.toml`).

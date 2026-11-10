@@ -7,6 +7,10 @@ from pathlib import Path
 
 # The Hub repos her models load from (F5, its vocoder, Whisper as "Systran/faster-whisper-<size>").
 HUB_REPOS = ["SWivid/F5-TTS", "charactr/vocos-mel-24khz"]
+# The Whisper commit setup downloads and Stt loads, so a changed "main" on the Hub is never
+# picked up unseen (a commit id also loads offline without the cache's refs). Other sizes
+# ([voice] stt_model) are not pinned.
+STT_REVISIONS = {"small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f"}
 
 
 def cached(hf_home: str, repos: list[str]) -> bool:
