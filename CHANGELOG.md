@@ -24,6 +24,15 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 - Memory relief no longer freezes her for ~1.9 s while it lists processes (25–35 ms with the Rust module).
 - Optional Rust modules (`native/`, `overlay3d/native/`) for the process list, tool scoring and coat clearance. `packaging/deploy.ps1` builds them when a Rust toolchain is installed; the installer doesn't include them yet, and without them the same work runs in Python/GDScript.
 
+### Safety (Rust agent; the Python fallback is unchanged)
+- After she has read outside content in a turn (a mail, a web page, the screen, a file, command output), she asks before any further tool that reads your data or sends text out. The card says "After reading outside content:".
+- Confirm cards show what you approve: the whole path, the text of a new file or the clipboard, and "Run the program …" for programs and scripts.
+- A spoken yes has to be the whole answer ("yes", "okay, go ahead"). Shell commands and programs need a click on the card.
+- She never reads or writes `AppData` or credential folders such as `.ssh` (`[tools] denied_paths` adds more).
+- A shell command or ping that runs past its time is stopped for real.
+- Logs no longer hold what you said or the text of files and the clipboard, and stop growing at about 10 MB each.
+- A card left open by an interrupted request no longer swallows your next sentence.
+
 ## 0.1.1 (2026-10-27)
 The first installable release.
 
