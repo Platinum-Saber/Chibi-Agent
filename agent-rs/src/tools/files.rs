@@ -22,16 +22,43 @@ const GREP_MAX_BYTES: u64 = 2_000_000;
 const GREP_HITS: usize = 30;
 
 static ALLOWED_ROOTS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+static DENIED: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+/// In the user profile, but never for the file tools: her own data (the Google client secret,
+/// the hub token, the audit log, logs), every app's data including browser profiles, and the
+/// usual credential files. The Python agent has no such list. Reading is unconfirmed, so text
+/// planted in a mail could otherwise have her read these.
+const DENIED_IN_HOME: &[&str] = &["AppData", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".git-credentials",
+    ".netrc", "_netrc", ".npmrc", ".pypirc"];
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default())
 }
 
-/// files.configure: [tools].allowed_roots, else the user profile.
+fn default_denied() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = DENIED_IN_HOME.iter().map(|n| resolve(&home().join(n).to_string_lossy())).collect();
+    // usually inside AppData already; not when the folders were redirected
+    v.extend(["APPDATA", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var(k).ok()).filter(|s| !s.is_empty()).map(|s| resolve(&s)));
+    v
+}
+
+/// files.configure: [tools].allowed_roots, else the user profile; [tools].denied_paths adds to
+/// the folders and files that are never touched.
 pub fn configure(cfg: &Value) {
-    let roots: Vec<PathBuf> = cfg.get("tools").and_then(|t| t.get("allowed_roots")).and_then(|r| r.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str()).map(resolve).collect()).unwrap_or_default();
+    let list = |key: &str| -> Vec<PathBuf> {
+        cfg.get("tools").and_then(|t| t.get(key)).and_then(|r| r.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).map(resolve).collect()).unwrap_or_default()
+    };
+    let roots = list("allowed_roots");
     *ALLOWED_ROOTS.write().unwrap() = if roots.is_empty() { vec![home()] } else { roots };
+    let mut denied = default_denied();
+    denied.extend(list("denied_paths"));
+    *DENIED.write().unwrap() = denied;
+}
+
+fn denied() -> Vec<PathBuf> {
+    let d = DENIED.read().unwrap();
+    if d.is_empty() { default_denied() } else { d.clone() }
 }
 
 pub fn roots() -> Vec<PathBuf> {
@@ -88,9 +115,23 @@ fn within(p: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| lp.starts_with(lower(r)))
 }
 
+/// Under a denied folder, unless an allowed root inside that folder covers it (Saber chose it).
+fn is_denied(p: &Path, roots: &[PathBuf], denied: &[PathBuf]) -> bool {
+    let lp = lower(p);
+    denied.iter().map(|d| lower(d)).any(|ld| {
+        lp.starts_with(&ld) && !roots.iter().map(|r| lower(r)).any(|lr| lr.starts_with(&ld) && lp.starts_with(&lr))
+    })
+}
+
 fn allowed(s: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let rp = resolve(s);
-    if within(&rp, roots) { Ok(rp) } else { Err(format!("PermissionError: {} is outside the folders I may touch.", rp.display())) }
+    if !within(&rp, roots) {
+        return Err(format!("PermissionError: {} is outside the folders I may touch.", rp.display()));
+    }
+    if is_denied(&rp, roots, &denied()) {
+        return Err(format!("PermissionError: {} is app data or credentials, which I never touch.", rp.display()));
+    }
+    Ok(rp)
 }
 
 fn os_err(e: std::io::Error) -> String {
@@ -355,7 +396,10 @@ pub fn human(n: f64) -> String {
 /// A text file's lines as Python's text mode reads them: UTF-8 with replacement, universal
 /// newlines; each line with whether it ended in a newline.
 fn text_lines(p: &Path) -> std::io::Result<Vec<(String, bool)>> {
-    let bytes = std::fs::read(p)?;
+    use std::io::Read;
+    // read_file shows at most 400 lines of it: a huge log isn't loaded whole
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)?.take(GREP_MAX_BYTES).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
     let mut out: Vec<(String, bool)> = text.split_inclusive('\n').map(|l| match l.strip_suffix('\n') {
         Some(s) => (s.to_string(), true),
@@ -379,9 +423,11 @@ pub fn grep_files(text: &str, folder: &str, pattern: &str, roots: &[PathBuf]) ->
         let mut hits: Vec<String> = Vec::new();
         let mut files_seen = 0usize;
         let t0 = Instant::now();
+        let never = denied();
         walk(&base, |files| {
             for p in files {
-                if !fnmatch(&name_lower(p), &pat) {
+                // the walk skips AppData and dot-folders; this is for files like ~\.git-credentials
+                if !fnmatch(&name_lower(p), &pat) || is_denied(p, roots, &never) {
                     continue;
                 }
                 let Ok(m) = std::fs::metadata(p) else { continue };
@@ -562,6 +608,39 @@ mod tests {
         let r = move_file("C:/Windows/win.ini", &roots[0].to_string_lossy(), &roots);
         assert!(r.failed && r.text.contains("outside"), "{}", r.text);
         assert!(read_file(r"..\..\..\..\..\..\Windows\win.ini", "", &roots).text.contains("outside"));
+    }
+
+    #[test]
+    fn app_data_and_credentials_refused() {
+        let roots = vec![resolve(&home().to_string_lossy())];
+        let secret = std::env::var("APPDATA").unwrap() + r"\ChibiAgent\google_client.json";
+        let never = "never touch";
+        assert!(read_file(&secret, "", &roots).text.contains(never));
+        assert!(read_file(r"~\Documents\..\AppData\Roaming\ChibiAgent\audit.jsonl", "", &roots).text.contains(never));
+        assert!(list_folder(r"%LOCALAPPDATA%\ChibiAgent", "", &roots).text.contains(never));
+        assert!(grep_files("token", r"~\AppData", "", &roots).text.contains(never));
+        assert!(open_path(r"~\.ssh\id_ed25519", &roots).text.contains(never));
+        assert!(copy_file(&secret, r"~\Documents", &roots).text.contains(never));
+        // a move or copy's destination (move_file looks at its source first)
+        let startup = r"~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
+        assert!(target(Path::new("x.cmd"), startup, &roots).unwrap_err().contains(never));
+        assert!(create_file(r"~\.ssh\authorized_keys", "x", &roots).text.contains(never));
+        assert!(create_folder(r"~\AppData\Local\x", &roots).text.contains(never));
+        assert!(!read_file(r"~\Documents\nothing-here.txt", "", &roots).text.contains(never));
+    }
+
+    #[test]
+    fn a_root_inside_app_data_is_saber_s_choice() {
+        let p = |s: &str| PathBuf::from(s);
+        let denied = [p(r"C:\Users\s\AppData"), p(r"C:\Users\s\.netrc")];
+        let home = [p(r"C:\Users\s")];
+        assert!(is_denied(&p(r"C:\Users\s\appdata\Local\x.txt"), &home, &denied));
+        assert!(is_denied(&p(r"C:\Users\s\.netrc"), &home, &denied));
+        assert!(!is_denied(&p(r"C:\Users\s\AppDataNotes\x.txt"), &home, &denied));
+        assert!(!is_denied(&p(r"C:\Users\s\Documents\x.txt"), &home, &denied));
+        let chosen = [p(r"C:\Users\s"), p(r"C:\Users\s\AppData\Local\MyNotes")];
+        assert!(!is_denied(&p(r"C:\Users\s\AppData\Local\MyNotes\a.txt"), &chosen, &denied));
+        assert!(is_denied(&p(r"C:\Users\s\AppData\Local\Other\a.txt"), &chosen, &denied));
     }
 
     #[test]
