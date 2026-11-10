@@ -110,11 +110,24 @@ try {
     $Kokoro = $dirs[0]
     New-Item -ItemType Directory -Force $Kokoro | Out-Null
     $base = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+    # The release publishes no checksums, so a download is checked against what this version was
+    # built with: the size always, the SHA-256 once it is filled in here (Get-FileHash on a known copy).
+    $kokoroFiles = @{
+        "kokoro-v1.0.onnx" = @{ Size = 325532387; Sha256 = "" }
+        "voices-v1.0.bin"  = @{ Size = 28214398;  Sha256 = "" }
+    }
     foreach ($f in "kokoro-v1.0.onnx", "voices-v1.0.bin") {
         $dest = Join-Path $Kokoro $f
         if (Test-Path $dest) { Write-Host "-- $f (already here)"; continue }
         Write-Host "-- $f"
         Invoke-WebRequest "$base/$f" -OutFile "$dest.part"
+        $want = $kokoroFiles[$f]
+        $bad = (Get-Item "$dest.part").Length -ne $want.Size
+        if (-not $bad -and $want.Sha256) { $bad = (Get-FileHash "$dest.part" -Algorithm SHA256).Hash -ne $want.Sha256.ToUpper() }
+        if ($bad) {
+            Remove-Item "$dest.part" -Force
+            throw "$f is not the file this version expects (size or checksum); nothing was installed from it"
+        }
         Move-Item "$dest.part" $dest
     }
 
