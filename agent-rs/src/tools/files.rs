@@ -230,6 +230,15 @@ pub fn search_files(query: &str, folder: &str, roots: &[PathBuf]) -> Outcome {
 }
 
 // --- opening, moving, copying -------------------------------------------------------------------
+/// What Windows runs rather than shows when it is opened. `.lnk` and `.url` can point at any of them.
+const PROGRAM_EXTS: &[&str] = &["exe", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msix",
+    "scr", "lnk", "url", "reg", "pif", "cpl", "jar", "py", "pyw", "appref-ms"];
+
+pub fn is_program(path: &str) -> bool {
+    Path::new(path.trim().trim_end_matches(['.', ' '])).extension()
+        .is_some_and(|e| PROGRAM_EXTS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+}
+
 pub fn shell_open(target: &str) -> bool {
     let w = wide(target);
     unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), w.as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32 }

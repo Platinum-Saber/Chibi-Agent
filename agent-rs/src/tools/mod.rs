@@ -174,10 +174,10 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "close_window" => format!("Close the window '{}'", a("title")),
         "set_clipboard" => "Copy text to the clipboard".into(),
         "open_path" => {
-            // Path(path).name or path
-            let p = a("path");
-            let name = p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("").to_string();
-            format!("Open {}", if name.is_empty() || name.ends_with(':') { p } else { name })
+            // The whole resolved path, not Python's file name: "Open cv.pdf" hid which cv.pdf, and
+            // opening a program or script runs it.
+            let p = files::resolve(&a("path"));
+            format!("{} {}", if files::is_program(&a("path")) { "Run the program" } else { "Open" }, p.display())
         }
         "move_file" => format!("Move {} to {}", a("source"), a("destination")),
         "copy_file" => format!("Copy {} to {}", a("source"), a("destination")),
@@ -204,8 +204,26 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
 }
 
 /// Cards a spoken yes can't approve, only the panel's button: what runs code.
-pub fn click_only(name: &str, _args: &Map<String, Value>) -> bool {
-    name == "run_shell"
+pub fn click_only(name: &str, args: &Map<String, Value>) -> bool {
+    name == "run_shell" || (name == "open_path" && files::is_program(&Args(args).s("path")))
+}
+
+const DETAIL_CHARS: usize = 300;
+
+/// The text under the card's summary: what Saber approves. For a new file or the clipboard it is
+/// the text itself (the summary only counts its characters), for run_shell nothing (the summary
+/// is the whole command), else the arguments.
+pub fn detail(name: &str, args: &Map<String, Value>) -> String {
+    let cut = |s: String| {
+        if s.chars().count() > DETAIL_CHARS { s.chars().take(DETAIL_CHARS).collect::<String>() + "…" } else { s }
+    };
+    match name {
+        "create_file" | "set_clipboard" => cut(Args(args).s("text")),
+        "run_shell" => String::new(),
+        // no arguments (weather at home): no "{}" under the summary
+        _ if args.is_empty() => String::new(),
+        _ => cut(serde_json::to_string(args).unwrap_or_default()),
+    }
 }
 
 pub struct Outcome {
@@ -435,10 +453,26 @@ mod tests {
     }
 
     #[test]
+    fn cards_show_what_is_approved() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(detail("create_file", &m(json!({"path": "C:\\a.bat", "text": "echo hi"}))), "echo hi");
+        assert_eq!(detail("set_clipboard", &m(json!({"text": "x".repeat(400)}))).chars().count(), 301);
+        assert_eq!(detail("run_shell", &m(json!({"command": "Get-Date"}))), "");
+        assert_eq!(detail("weather", &m(json!({}))), "");
+        assert_eq!(detail("open_app", &m(json!({"name": "Spotify"}))), r#"{"name":"Spotify"}"#);
+        assert!(click_only("run_shell", &m(json!({"command": "Get-Date"}))));
+        assert!(click_only("open_path", &m(json!({"path": "C:\\Users\\x\\run.ps1"}))));
+        assert!(!click_only("open_path", &m(json!({"path": "C:\\Users\\x\\cv.pdf"}))));
+        assert!(!click_only("create_file", &m(json!({"path": "C:\\a.bat"}))));
+    }
+
+    /// Python's summaries, except open_path: the Rust card shows the whole path and names programs.
+    #[test]
     fn summaries_like_python() {
         let m = |v: Value| v.as_object().unwrap().clone();
-        assert_eq!(summary("open_path", &m(json!({"path": "C:\\Users\\x\\cv.pdf"}))), "Open cv.pdf");
+        assert_eq!(summary("open_path", &m(json!({"path": "C:\\Users\\x\\cv.pdf"}))), "Open C:\\Users\\x\\cv.pdf");
         assert_eq!(summary("open_path", &m(json!({"path": "C:\\"}))), "Open C:\\");
+        assert_eq!(summary("open_path", &m(json!({"path": "C:\\Users\\x\\Setup.EXE"}))), "Run the program C:\\Users\\x\\Setup.EXE");
         assert_eq!(summary("create_file", &m(json!({"path": "C:\\a.txt", "text": "héllo"}))), "Create C:\\a.txt (5 chars)");
         assert_eq!(summary("recycle_bin_action", &m(json!({"action": "Open"}))), "Open the Recycle Bin");
         assert_eq!(summary("remember", &m(json!({"fact": "x"}))), "remember {'fact': 'x'}");

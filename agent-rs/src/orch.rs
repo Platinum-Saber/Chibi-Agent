@@ -607,9 +607,7 @@ impl Agent {
         let (tx, rx) = oneshot::channel();
         self.gate.lock().unwrap().push(Pending { call_id: call_id.clone(), tx, click_only: tools::click_only(name, args) });
         let mut card = CardGuard { agent: self, call_id: call_id.clone(), answered: false };
-        // no arguments (weather at home): no "{}" under the summary
-        let detail: String = if args.is_empty() { String::new() }
-                             else { serde_json::to_string(args).unwrap_or_default().chars().take(300).collect() };
+        let detail = tools::detail(name, args);
         let summary = format!("{}{}", if tainted { TAINTED_PREFIX } else { "" }, tools::summary(name, args));
         self.overlay("confirm", json!({"call_id": call_id, "tool": name, "summary": summary, "detail": detail}));
         let ok = matches!(tokio::time::timeout(CONFIRM_TIMEOUT, rx).await, Ok(Ok(true)));
