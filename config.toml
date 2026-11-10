@@ -104,9 +104,17 @@ trim_min_mb = 300
 offer_close = true
 close_min_mb = 700
 
+[logging]
+# agent.log normally records what you said, text she writes or remembers and shell commands
+# only as a length. true writes them in full, for debugging (Rust agent).
+content = false
+
 [tools]
 # Folders file tools may read and change (no deleting in v1).
 allowed_roots = ['~']
+# Never touched, even inside allowed_roots: AppData and credential folders such as ~\.ssh
+# (Rust agent). More folders or files to keep her out of:
+denied_paths = []
 # Per-turn tool selection (agent/chibi_agent/tools/select.py): send only the top
 # families for the request. select = false sends every tool, as before.
 select = true

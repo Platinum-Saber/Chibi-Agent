@@ -24,6 +24,14 @@ pub fn logs_dir() -> PathBuf {
 // --- logging: the Python agent's format, into the same agent.log -------------------------------
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 
+/// [logging] content: what Saber said, written and remembered text and shell commands go into
+/// agent.log in full instead of as a length (debugging; cases_live.py reads arguments from it).
+pub static LOG_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn log_content() -> bool {
+    LOG_CONTENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 const LOG_MAX_BYTES: u64 = 5_000_000;
 
 /// Before a log is opened for appending: past 5 MB it becomes `<name>.1` (the one before is

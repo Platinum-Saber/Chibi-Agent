@@ -67,6 +67,7 @@ async def run_case(case, all_tools):
         "[processes]\noverlay = false\nvoice = false\n[ollama]\nstart_if_down = false\n"
         "[memory_relief]\nenabled = false\n"  # a test agent never trims or offers to close Saber's apps
         "[web]\nhome = 'Kaduwela, Colombo'\n"  # as on Saber's PC: "the weather" means home
+        "[logging]\ncontent = true\n"  # the cases read each call's arguments from the log, in full
         + ("[tools]\nselect = false\n" if all_tools else ""), encoding="utf-8")
     proc = subprocess.Popen([str(EXE), "--root", str(REPO)], env=env)
     try:

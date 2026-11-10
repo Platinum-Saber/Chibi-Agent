@@ -304,6 +304,9 @@ fn audit_args(args: &Map<String, Value>) -> Value {
 
 /// agent.log's arguments: content and shell commands as a length, the rest cut to 80 characters.
 pub fn log_args(args: &Map<String, Value>) -> Value {
+    if crate::util::log_content() {
+        return Value::Object(args.clone());
+    }
     Value::Object(args.iter().map(|(k, v)| {
         let s = v.as_str().unwrap_or("");
         let shown = if CONTENT_ARGS.contains(&k.as_str()) || k == "command" { chars(v) }

@@ -394,7 +394,11 @@ impl Agent {
         match t {
             "transcript" => {
                 // what Saber said stays in memory.db's messages, not in the log
-                info!("orchestrator", "heard ({} ms): {} chars", m["ms"].as_i64().unwrap_or(0), s("text").chars().count());
+                if crate::util::log_content() {
+                    info!("orchestrator", "heard ({} ms): {}", m["ms"].as_i64().unwrap_or(0), s("text"));
+                } else {
+                    info!("orchestrator", "heard ({} ms): {} chars", m["ms"].as_i64().unwrap_or(0), s("text").chars().count());
+                }
                 if self.confirming() {
                     self.spoken_answer(&s("text"));
                 } else {
@@ -974,7 +978,7 @@ impl Agent {
             if res.untrusted {
                 *tainted = true;
                 info!("orchestrator", "tool {name} -> <{} chars of untrusted data>", res.text.chars().count());
-            } else if tools::PRIVATE_RESULTS.contains(&name.as_str()) && !res.failed {
+            } else if tools::PRIVATE_RESULTS.contains(&name.as_str()) && !res.failed && !crate::util::log_content() {
                 // "Remembered: <the fact>", her reminders: Saber's own words again
                 info!("orchestrator", "tool {name} -> <{} chars>", res.text.chars().count());
             } else {

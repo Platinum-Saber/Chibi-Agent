@@ -62,6 +62,7 @@ async fn main() -> anyhow::Result<()> {
     let root = root_dir();
     let cfg = util::load_config(&root);
     tools::configure(&cfg);
+    util::LOG_CONTENT.store(cfg["logging"]["content"].as_bool().unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
     info!("main", "Rust agent starting (root {})", root.display());
     let Some(lock) = control::single_instance() else {
         warn!("main", "another agent is running (Local\\ChibiAgent.agent): not starting a second one");
