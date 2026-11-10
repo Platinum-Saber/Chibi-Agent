@@ -289,6 +289,8 @@ pub fn declined(tool: &Tool, args: &Map<String, Value>) -> Outcome {
 
 /// Arguments that are content, not what was done: logged and audited as a length.
 const CONTENT_ARGS: &[&str] = &["text", "fact"];
+/// Tools whose result repeats what Saber told her: agent.log gets its length.
+pub const PRIVATE_RESULTS: &[&str] = &["remember", "recall_memory", "forget_memory", "set_reminder", "list_reminders", "cancel_reminder"];
 
 fn chars(v: &Value) -> Value {
     json!(format!("<{} chars>", v.as_str().unwrap_or("").chars().count()))

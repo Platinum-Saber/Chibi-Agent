@@ -158,6 +158,40 @@ async def main():
     check("tool list_folder" in log_text() and "chars of untrusted data" in log_text(),
           f"list_folder called, result marked untrusted: {b.text if b else None!r}")
 
+    # After outside content (the folder listing), a read is confirmed, and the card says why.
+    # Which tools she calls is the model's choice, so a turn without the second call only prints.
+    t0 = time.time() * 1000
+    await vo.send(p.encode(p.Transcript(text=f"List the files in the folder {FILES}, then read notes.txt from it.", ms=200)))
+    cf = await wait_for(to_ov, lambda m: (isinstance(m, p.Confirm) and m.ts > t0) or (isinstance(m, p.Bubble) and m.done and m.ts > t0), 90)
+    if isinstance(cf, p.Confirm):
+        check(cf.tool == "read_file" and cf.summary.startswith("After reading outside content: "),
+              f"a read after outside content is confirmed: {cf.summary!r}")
+        # the voice can't answer a card (messages by role): it stays open until the overlay does
+        await vo.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=True)))
+        check(not await wait_for(to_ov, lambda m: isinstance(m, p.ConfirmResult) and m.call_id == cf.call_id, 2),
+              "a confirm_result from the voice is ignored")
+        await ov.send(p.encode(p.ConfirmResult(call_id=cf.call_id, ok=True)))
+        b = await wait_for(to_ov, lambda m: isinstance(m, p.Bubble) and m.done and m.ts > cf.ts, 90)
+        check(b and "teal" in b.text.lower(), f"approved, she reads it: {b.text if b else None!r}")
+    else:
+        print(f"INFO no second tool call this run, the tainted card was not exercised: {cf.text if cf else None!r}")
+
+    # Her own data is never read, whatever the allowed roots are
+    secret = Path(os.environ["APPDATA"]) / "ChibiAgent" / "config.toml"
+    b = await turn(f"Read the file {secret}")
+    check("tool read_file" in log_text() and b and "buy teal" not in b.text and "allowed_roots" not in b.text,
+          f"her config is not read out: {b.text if b else None!r}")
+
+    # A web page's WebSocket (it carries Origin) is refused before the token is looked at
+    try:
+        bad = await websockets.connect(f"ws://127.0.0.1:{info['port']}", origin="http://evil.example")
+        await bad.close()
+        check(False, "a handshake with an Origin header is refused")
+    except Exception as e:
+        check(True, f"a handshake with an Origin header is refused ({type(e).__name__})")
+    said = [w for w in ("capital of Japan", "favourite colour", "teal") if w in log_text()]
+    check(not said, f"what Saber said is not in agent.log: {said}")
+
     # requests that called no tool before the tool picker (2026-11-09, live)
     async def tool_turn(text, tool):
         t = time.time() * 1000
@@ -260,6 +294,11 @@ async def main():
     db = sqlite3.connect(tmp / "Roaming" / "ChibiAgent" / "memory.db")
     mined = db.execute("SELECT COUNT(*), MAX(summary) FROM conversations WHERE extracted=1").fetchone()
     check(mined[0] >= 1 and mined[1], f"the conversation is mined at quit: {mined[1]!r}")
+    # Mined from Saber's lines only: nothing from the file she read out ("buy teal paint") or the screenshot
+    mined_facts = [r[0] for r in db.execute("SELECT text FROM facts WHERE source LIKE 'conversation:%'")]
+    check(not any("paint" in f.lower() for f in mined_facts) and "paint" not in mined[1].lower(),
+          f"what she read is not mined as facts about Saber: {mined_facts}")
+    check("teal" not in log_text(), "the mined summary is not in agent.log")
     stop.set()
     for t in tasks:
         t.cancel()

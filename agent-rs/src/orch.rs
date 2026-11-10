@@ -974,6 +974,9 @@ impl Agent {
             if res.untrusted {
                 *tainted = true;
                 info!("orchestrator", "tool {name} -> <{} chars of untrusted data>", res.text.chars().count());
+            } else if tools::PRIVATE_RESULTS.contains(&name.as_str()) && !res.failed {
+                // "Remembered: <the fact>", her reminders: Saber's own words again
+                info!("orchestrator", "tool {name} -> <{} chars>", res.text.chars().count());
             } else {
                 info!("orchestrator", "tool {name} -> {}", res.text.chars().take(200).collect::<String>().replace('\n', " | "));
             }
