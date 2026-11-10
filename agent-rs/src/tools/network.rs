@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{Ipv4Addr, Ipv6Addr, ToSocketAddrs};
-use std::os::windows::process::CommandExt;
 use std::time::Duration;
 
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -12,7 +11,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 
 use super::win::{from_wide, process_names};
-use super::{data, fail, ok, Outcome, NO_WINDOW};
+use super::{data, fail, ok, Outcome};
 
 fn units(n: f64, units: &[&str]) -> String {
     let mut n = n;
@@ -191,14 +190,9 @@ fn traffic() -> String {
 // --- ping and Wi-Fi ------------------------------------------------------------------------------
 /// A command's stdout, or Err after `secs` (subprocess.run's timeout).
 fn run(cmd: &str, args: &[&str], secs: u64) -> Result<String, String> {
-    let child = std::process::Command::new(cmd).args(args).creation_flags(NO_WINDOW)
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
-    match rx.recv_timeout(Duration::from_secs(secs)) {
-        Ok(Ok(o)) => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(format!("Command '{cmd}' timed out after {secs} seconds")),
+    match super::run_capture(cmd, args, secs)? {
+        Some(o) => Ok(o.stdout),
+        None => Err(format!("Command '{cmd}' timed out after {secs} seconds")),
     }
 }
 

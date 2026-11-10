@@ -71,6 +71,18 @@ pub fn load_config(root: &Path) -> Value {
     serde_json::to_value(cfg).unwrap_or(json!({}))
 }
 
+/// A Windows program by its full path. By bare name, the search starts in the folder of her own
+/// exe, which Saber's account can write to: a `powershell.exe` planted there would run instead.
+pub fn sys_exe(name: &str) -> PathBuf {
+    let root = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let p = match name {
+        "powershell" => root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        "explorer" => root.join("explorer.exe"),
+        n => root.join("System32").join(format!("{n}.exe")),
+    };
+    if p.is_file() { p } else { PathBuf::from(name) }
+}
+
 /// %VARS% expanded (config.path's first step).
 pub fn expand_vars(s: &str) -> String {
     let mut out = String::new();

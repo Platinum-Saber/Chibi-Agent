@@ -53,7 +53,7 @@ pub fn set_autostart(on: bool) {
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); $s.TargetPath = {}; $s.Arguments = {}; \
          $s.WorkingDirectory = {}; $s.Description = 'Raphael, the Chibi-Agent desktop companion'; $s.Save()",
         ps_quote(&link.to_string_lossy()), ps_quote(&exe.to_string_lossy()), ps_quote(&args.join(" ")), ps_quote(&dir.to_string_lossy()));
-    match std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    match std::process::Command::new(crate::util::sys_exe("powershell")).args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(NO_WINDOW).status() {
         Ok(s) if s.success() => info!("controller", "autostart on: {}", link.display()),
         other => error!("controller", "autostart failed: {other:?}"),
@@ -97,7 +97,7 @@ pub fn relaunch(lock: Option<isize>) {
     let line = std::iter::once(format!("\"{}\"", exe.display())).chain(args.iter().map(|a| format!("\"{a}\""))).collect::<Vec<_>>().join(" ");
     let script = format!("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine={}; CurrentDirectory={}}}; exit $r.ReturnValue",
                          ps_quote(&line), ps_quote(&cwd.to_string_lossy()));
-    match std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    match std::process::Command::new(crate::util::sys_exe("powershell")).args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(NO_WINDOW).status() {
         Ok(s) if s.success() => info!("main", "restarting: a fresh agent is starting (WMI)"),
         other => error!("main", "restart failed ({other:?}): start Raphael again by hand"),

@@ -25,7 +25,7 @@ fn start_apps() -> Vec<(String, String)> {
             return a.clone();
         }
     }
-    let out = std::process::Command::new("powershell")
+    let out = std::process::Command::new(crate::util::sys_exe("powershell"))
         .args(["-NoProfile", "-Command", "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"])
         .creation_flags(NO_WINDOW).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let v: Value = serde_json::from_str(&out).unwrap_or(json!([]));
@@ -125,7 +125,7 @@ pub fn open_app(name: &str) -> Outcome {
     match best_app(&apps, name) {
         None => ok(format!("No installed application matches '{name}'.")),
         Some(i) => {
-            let _ = std::process::Command::new("explorer.exe").arg(format!("shell:AppsFolder\\{}", apps[i].1))
+            let _ = std::process::Command::new(crate::util::sys_exe("explorer")).arg(format!("shell:AppsFolder\\{}", apps[i].1))
                 .creation_flags(NO_WINDOW).spawn();
             ok(format!("Opened {}.", apps[i].0))
         }

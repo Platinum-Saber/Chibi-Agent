@@ -105,7 +105,7 @@ impl Supervisor {
         tokio::time::sleep(grace).await;
         for (name, pid) in self.procs.lock().unwrap().iter() {
             if name != "ollama" {
-                let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"])
+                let _ = std::process::Command::new(crate::util::sys_exe("taskkill")).args(["/PID", &pid.to_string(), "/T", "/F"])
                     .creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
             }
         }

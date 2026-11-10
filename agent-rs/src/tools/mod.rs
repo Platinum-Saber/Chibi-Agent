@@ -395,6 +395,43 @@ async fn run(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Outcome {
     }
 }
 
+pub struct Captured {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// subprocess.run(capture_output, timeout): a Windows program's output, or Ok(None) when it ran
+/// past `secs` and was killed with everything it started (it used to be left running).
+pub fn run_capture(program: &str, args: &[&str], secs: u64) -> Result<Option<Captured>, String> {
+    capture(program, args, secs).1
+}
+
+fn capture(program: &str, args: &[&str], secs: u64) -> (u32, Result<Option<Captured>, String>) {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let child = Command::new(crate::util::sys_exe(program)).args(args).creation_flags(NO_WINDOW)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = match child {
+        Ok(c) => c,
+        Err(e) => return (0, Err(e.to_string())),
+    };
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
+    let res = match rx.recv_timeout(Duration::from_secs(secs)) {
+        Ok(Ok(o)) => Ok(Some(Captured { code: o.status.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&o.stdout).to_string(),
+                                        stderr: String::from_utf8_lossy(&o.stderr).to_string() })),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => {
+            let _ = Command::new(crate::util::sys_exe("taskkill")).args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            Ok(None)
+        }
+    };
+    (pid, res)
+}
+
 pub fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
@@ -450,6 +487,17 @@ mod tests {
         for n in SAFE_AFTER_UNTRUSTED.iter().chain(CONFIRMED_WHEN_TAINTED) {
             assert!(get(n).is_some(), "{n} is not a tool");
         }
+    }
+
+    #[test]
+    fn a_command_past_its_time_is_killed() {
+        let t = Instant::now();
+        let (pid, res) = capture("ping", &["-n", "30", "127.0.0.1"], 1);
+        assert!(matches!(res, Ok(None)) && t.elapsed() < Duration::from_secs(10));
+        let left = run_capture("tasklist", &["/FI", &format!("PID eq {pid}"), "/NH"], 10).unwrap().unwrap().stdout;
+        assert!(!left.contains(&pid.to_string()), "{left}");
+        let out = run_capture("powershell", &["-NoProfile", "-Command", "Write-Output hi; exit 3"], 20).unwrap().unwrap();
+        assert_eq!((out.code, out.stdout.trim()), (3, "hi"));
     }
 
     #[test]
