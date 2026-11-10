@@ -191,6 +191,11 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
     }
 }
 
+/// Cards a spoken yes can't approve, only the panel's button: what runs code.
+pub fn click_only(name: &str, _args: &Map<String, Value>) -> bool {
+    name == "run_shell"
+}
+
 pub struct Outcome {
     pub text: String,
     pub failed: bool,

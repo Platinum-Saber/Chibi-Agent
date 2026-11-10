@@ -171,7 +171,13 @@ pub fn local(ts: f64) -> chrono::NaiveDateTime {
 }
 
 fn form_re() -> &'static fancy_regex::Regex { rx(&FORM, r"(?i)\b(serious|chibi)\s+(?:mode|form)\b") }
-fn yes_re() -> &'static fancy_regex::Regex { rx(&YES, r"(?i)^\W*(yes|yeah|yep|do it|go ahead|confirm(ed)?|proceed|ok(ay)?|sure)\b") }
+/// A spoken yes is the whole utterance ("Yes.", "Okay, go ahead, please"): a sentence that only
+/// starts with "ok" ("Okay, so what about the weather") approved the open card. A no stays loose:
+/// declining by mistake is harmless.
+const YES_WORD: &str = r"(?:yes|yeah|yep|do it|go ahead|confirm(?:ed)?|proceed|ok(?:ay)?|sure)";
+fn yes_re() -> &'static fancy_regex::Regex {
+    rx(&YES, &format!(r"(?i)^\W*(?:raphael\W+)?{YES_WORD}(?:\W+(?:{YES_WORD}|please|sir|raphael|thanks|thank you))*\W*$"))
+}
 fn no_re() -> &'static fancy_regex::Regex { rx(&NO, r"(?i)^\W*(no|nope|cancel|stop|don'?t|abort|never mind)\b") }
 fn claim_re() -> &'static fancy_regex::Regex {
     rx(&CLAIM, r"(?i)\b(paused|resumed|opened|launched|started|moved|renamed|copied|closed|muted|unmuted|skipped|focused|minimi[sz]ed|maximi[sz]ed|snapped|searched|set the volume|turned (?:it )?(?:up|down))\b")
@@ -267,12 +273,39 @@ struct St {
     cloud: Option<Vec<String>>,          // the last Cloud sent (notifywatch.push_cloud)
 }
 
+/// An open confirm card. `click_only`: a spoken yes doesn't approve it (run_shell, programs).
+struct Pending {
+    call_id: String,
+    tx: oneshot::Sender<bool>,
+    click_only: bool,
+}
+
+/// Takes the card out of the gate when `ask` ends, also when its turn is aborted mid-wait
+/// (a typed message starts a new turn): a card left behind turned the next spoken sentence
+/// into its yes or no. An aborted card is closed on the overlay as declined.
+struct CardGuard<'a> {
+    agent: &'a Agent,
+    call_id: String,
+    answered: bool,
+}
+
+impl Drop for CardGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.agent.gate.lock() {
+            g.retain(|p| p.call_id != self.call_id);
+        }
+        if !self.answered {
+            self.agent.overlay("confirm_result", json!({"call_id": self.call_id, "ok": false}));
+        }
+    }
+}
+
 pub struct Agent {
     pub hub: Arc<Hub>,
     pub llm: Arc<Ollama>,
     pub mem: Option<Arc<Memory>>,
     st: Mutex<St>,
-    gate: Mutex<Vec<(String, oneshot::Sender<bool>)>>,
+    gate: Mutex<Vec<Pending>>,
     reactor: Mutex<Reactor>,
     pub picker: Arc<Picker>,
     /// [processes] voice: when off, the morning briefing doesn't wait for the voice to connect
@@ -546,7 +579,12 @@ impl Agent {
     // --- the confirmation gate (tools/runner.py Gate) ------------------------------------------
     fn spoken_answer(self: &Arc<Self>, text: &str) {
         if hit(yes_re(), text) {
-            self.answer(None, true);
+            let click_only = self.gate.lock().unwrap().last().is_some_and(|p| p.click_only);
+            if click_only {
+                self.say("Please confirm on the panel, Sir.", false);
+            } else {
+                self.answer(None, true);
+            }
         } else if hit(no_re(), text) {
             self.answer(None, false);
         } else {
@@ -556,23 +594,23 @@ impl Agent {
 
     fn answer(&self, call_id: Option<String>, ok: bool) {
         let mut g = self.gate.lock().unwrap();
-        let idx = match &call_id { Some(c) => g.iter().position(|(id, _)| id == c), None => g.len().checked_sub(1) };
+        let idx = match &call_id { Some(c) => g.iter().position(|p| p.call_id == *c), None => g.len().checked_sub(1) };
         if let Some(i) = idx {
-            let (_, tx) = g.remove(i);
-            let _ = tx.send(ok);
+            let _ = g.remove(i).tx.send(ok);
         }
     }
 
     pub(crate) async fn ask(&self, name: &str, args: &Map<String, Value>) -> bool {
         let call_id = uuid_hex();
         let (tx, rx) = oneshot::channel();
-        self.gate.lock().unwrap().push((call_id.clone(), tx));
+        self.gate.lock().unwrap().push(Pending { call_id: call_id.clone(), tx, click_only: tools::click_only(name, args) });
+        let mut card = CardGuard { agent: self, call_id: call_id.clone(), answered: false };
         // no arguments (weather at home): no "{}" under the summary
         let detail: String = if args.is_empty() { String::new() }
                              else { serde_json::to_string(args).unwrap_or_default().chars().take(300).collect() };
         self.overlay("confirm", json!({"call_id": call_id, "tool": name, "summary": tools::summary(name, args), "detail": detail}));
         let ok = matches!(tokio::time::timeout(CONFIRM_TIMEOUT, rx).await, Ok(Ok(true)));
-        self.gate.lock().unwrap().retain(|(id, _)| *id != call_id);
+        card.answered = true;
         self.overlay("confirm_result", json!({"call_id": call_id, "ok": ok}));
         ok
     }
@@ -1003,7 +1041,12 @@ mod tests {
     fn patterns() {
         assert!(hit(urgent_re(), "I smell smoke in the room"));
         assert!(!hit(urgent_re(), "the smoke test passed"));
-        assert!(hit(yes_re(), "Yes, go ahead"));
+        for t in ["Yes, go ahead", "Yes.", "okay", " Sure, please.", "Raphael, do it", "Confirmed, Sir.", "yes yes"] {
+            assert!(hit(yes_re(), t), "{t}");
+        }
+        for t in ["Okay, so what about the weather", "Sure thing but first close it", "yesterday", "ok google", "please", ""] {
+            assert!(!hit(yes_re(), t), "{t}");
+        }
         assert!(hit(no_re(), "no thanks"));
         assert_eq!(strip_lead("Warning. Leave the room."), "Leave the room.");
         assert!(hit(claim_re(), "I opened Spotify for you."));
