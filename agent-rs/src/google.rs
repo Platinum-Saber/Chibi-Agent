@@ -175,7 +175,20 @@ fn client() -> Result<Value, GErr> {
     let text = std::fs::read_to_string(&f)
         .map_err(|_| GErr::NotConnected(format!("The Google client file is missing. Save it as {}.", f.display())))?;
     let v: Value = serde_json::from_str(&text).map_err(|_| GErr::NotConnected("The Google client file is not valid JSON.".into()))?;
-    Ok(v.get("installed").or_else(|| v.get("web")).cloned().unwrap_or(v))
+    let c = v.get("installed").or_else(|| v.get("web")).cloned().unwrap_or(v);
+    // The refresh token and the client secret are posted to token_uri: only ever to Google.
+    for (key, host) in [("token_uri", "oauth2.googleapis.com"), ("auth_uri", "accounts.google.com")] {
+        if let Some(u) = c[key].as_str() {
+            if !google_url(u, host) {
+                return Err(GErr::NotConnected(format!("The Google client file's {key} is not Google's ({host}). Download the file again.")));
+            }
+        }
+    }
+    Ok(c)
+}
+
+fn google_url(url: &str, host: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str() == Some(host))
 }
 
 fn token_uri(c: &Value) -> String {
@@ -379,6 +392,16 @@ pub async fn tray_sign_in() -> (bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_only_go_to_google() {
+        assert!(google_url("https://oauth2.googleapis.com/token", "oauth2.googleapis.com"));
+        assert!(google_url("https://accounts.google.com/o/oauth2/auth", "accounts.google.com"));
+        for bad in ["http://oauth2.googleapis.com/token", "https://oauth2.googleapis.com.evil.example/token",
+                    "https://evil.example/?oauth2.googleapis.com", "https://user@evil.example/oauth2.googleapis.com", "token"] {
+            assert!(!google_url(bad, "oauth2.googleapis.com"), "{bad}");
+        }
+    }
 
     #[test]
     fn reasons_like_python() {

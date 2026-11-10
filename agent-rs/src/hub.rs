@@ -10,12 +10,27 @@ use rand::Rng;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
 use crate::util::{local_dir, msg};
 use crate::{info, warn};
 
 pub const VERSION: i64 = 4;
+const MAX_MESSAGE: usize = 8 << 20;
+
+/// A web page can open a WebSocket to 127.0.0.1, and a browser always sends `Origin` with it;
+/// the overlay and the voice never do. Such a handshake is refused before the token is read.
+fn no_browsers(req: &Request, resp: Response) -> Result<Response, ErrorResponse> {
+    if req.headers().contains_key("origin") {
+        let mut refused = ErrorResponse::new(None);
+        *refused.status_mut() = StatusCode::FORBIDDEN;
+        return Err(refused);
+    }
+    Ok(resp)
+}
 
 pub enum Inbound {
     Connected(String),
@@ -42,7 +57,11 @@ impl Hub {
             while let Ok((stream, _)) = listener.accept().await {
                 let h = h.clone();
                 tokio::spawn(async move {
-                    if let Ok(ws) = tokio_tungstenite::accept_async(stream).await {
+                    // 8 MiB a message, as the Python hub (tungstenite's own limit is 64 MiB)
+                    let mut limits = WebSocketConfig::default();
+                    limits.max_message_size = Some(MAX_MESSAGE);
+                    limits.max_frame_size = Some(MAX_MESSAGE);
+                    if let Ok(ws) = tokio_tungstenite::accept_hdr_async_with_config(stream, no_browsers, Some(limits)).await {
                         h.serve(ws).await;
                     }
                 });
@@ -61,7 +80,7 @@ impl Hub {
         let role = hello.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let ok = hello.get("t") == Some(&json!("hello"))
             && hello.get("token").and_then(|v| v.as_str()) == Some(self.token.as_str())
-            && hello.get("version").and_then(|v| v.as_i64()).unwrap_or(VERSION) == VERSION
+            && hello.get("version").and_then(|v| v.as_i64()) == Some(VERSION)
             && (role == "overlay" || role == "voice");
         if !ok {
             warn!("server", "rejected a client: bad token or version");

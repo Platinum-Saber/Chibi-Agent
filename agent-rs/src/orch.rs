@@ -385,6 +385,12 @@ impl Agent {
     pub fn on_message(self: &Arc<Self>, role: &str, m: &Value) -> bool {
         let t = m.get("t").and_then(|v| v.as_str()).unwrap_or("");
         let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Each side only says its own messages: the voice can't answer a confirm card or send a
+        // tray command, and the overlay can't claim Saber said something.
+        if matches!(t, "transcript" | "speak_state") != (role == "voice") {
+            warn!("server", "ignored `{t}` from the {role}: not its message");
+            return true;
+        }
         match t {
             "transcript" => {
                 // what Saber said stays in memory.db's messages, not in the log
