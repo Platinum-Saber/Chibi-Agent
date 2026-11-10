@@ -115,6 +115,18 @@ pub const TOOLS: &[Tool] = &[
     t("look_up", "Look up a fact you are unsure of, on Wikipedia.", &[("query", "The topic", true)], true),
 ];
 
+/// Tools that stay unconfirmed after the turn has read outside content (a mail, a web page, the
+/// screen, a file): they neither read Saber's private local data nor carry the model's text off
+/// the PC. Every other tool is confirmed from then on, so text planted in that content can't
+/// make her read a file and send it somewhere unseen (`network`'s ping target is a DNS lookup).
+pub const SAFE_AFTER_UNTRUSTED: &[&str] = &["get_time", "system_info", "focused_window", "running_apps", "list_reminders",
+    "recycle_bin", "media", "set_volume", "calendar_events", "mail_list", "read_mail"];
+/// The unconfirmed tools that are confirmed once the turn is tainted (the test keeps the three
+/// groups complete, so a new tool has to be put in one).
+#[cfg(test)]
+const CONFIRMED_WHEN_TAINTED: &[&str] = &["get_clipboard", "search_files", "grep_files", "list_folder", "read_file",
+    "recall_memory", "network", "look_at_screen"];
+
 /// config.toml: [tools] allowed_roots for the file tools, [web] for the lookups.
 pub fn configure(cfg: &Value) {
     files::configure(cfg);
@@ -408,6 +420,17 @@ mod tests {
             assert_eq!(t.timeout_s as f64, p["timeout_s"].as_f64().unwrap(), "{}", t.name);
             let params: Vec<Value> = t.params.iter().map(|(k, d, r)| json!([k, d, r])).collect();
             assert_eq!(Value::Array(params), p["params"], "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn every_tool_has_a_rule_after_untrusted_content() {
+        for t in TOOLS {
+            let groups = [t.confirm, SAFE_AFTER_UNTRUSTED.contains(&t.name), CONFIRMED_WHEN_TAINTED.contains(&t.name)];
+            assert_eq!(groups.iter().filter(|g| **g).count(), 1, "{}: confirmed, safe or confirmed-when-tainted, exactly one", t.name);
+        }
+        for n in SAFE_AFTER_UNTRUSTED.iter().chain(CONFIRMED_WHEN_TAINTED) {
+            assert!(get(n).is_some(), "{n} is not a tool");
         }
     }
 

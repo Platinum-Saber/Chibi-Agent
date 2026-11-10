@@ -387,7 +387,7 @@ impl Relief {
         let mut args = Map::new();
         args.insert("app".into(), json!(a));
         args.insert("size".into(), json!(gb(mb)));
-        if !self.agent.ask("close_app", &args).await {
+        if !self.agent.ask("close_app", &args, false).await {
             info!("memrelief", "memrelief: [offer] Saber declined (or no answer): {name} stays");
             self.declined.insert(name, Instant::now());
             return;
