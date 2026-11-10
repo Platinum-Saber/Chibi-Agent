@@ -387,7 +387,8 @@ impl Agent {
         let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         match t {
             "transcript" => {
-                info!("orchestrator", "heard ({} ms): {}", m["ms"].as_i64().unwrap_or(0), s("text"));
+                // what Saber said stays in memory.db's messages, not in the log
+                info!("orchestrator", "heard ({} ms): {} chars", m["ms"].as_i64().unwrap_or(0), s("text").chars().count());
                 if self.confirming() {
                     self.spoken_answer(&s("text"));
                 } else {
@@ -943,7 +944,7 @@ impl Agent {
                 .map(|(k, v)| (k.clone(), json!(v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))).collect();
             let label = if tool.is_some() { tools::summary(&name, &args) } else { name.clone() };
             self.overlay("hud", json!({"title": label, "items": ["Working…"], "progress": i as f64 / n as f64}));
-            info!("orchestrator", "tool {name} {}", Value::Object(args.clone()));
+            info!("orchestrator", "tool {name} {}", tools::log_args(&args));
             let res = match tool {
                 None => tools::Outcome { text: format!("Error: there is no tool named {name}."), failed: false, untrusted: false, image_b64: None },
                 Some(t) => {

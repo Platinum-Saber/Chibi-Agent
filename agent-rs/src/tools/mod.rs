@@ -276,15 +276,38 @@ pub async fn execute(tool: &Tool, args: &Map<String, Value>, ctx: &Ctx<'_>, conf
         res.text = res.text.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n[truncated]";
     }
     if tool.side_effect {
-        audit(json!({"tool": tool.name, "args": args, "confirmed": confirmed, "status": status, "ms": t0.elapsed().as_millis() as u64}));
+        audit(json!({"tool": tool.name, "args": audit_args(args), "confirmed": confirmed, "status": status, "ms": t0.elapsed().as_millis() as u64}));
     }
     res
 }
 
 /// Saber said no: recorded, never run.
 pub fn declined(tool: &Tool, args: &Map<String, Value>) -> Outcome {
-    audit(json!({"tool": tool.name, "args": args, "confirmed": false, "status": "declined"}));
+    audit(json!({"tool": tool.name, "args": audit_args(args), "confirmed": false, "status": "declined"}));
     ok("Saber declined. Do not retry unless asked again.")
+}
+
+/// Arguments that are content, not what was done: logged and audited as a length.
+const CONTENT_ARGS: &[&str] = &["text", "fact"];
+
+fn chars(v: &Value) -> Value {
+    json!(format!("<{} chars>", v.as_str().unwrap_or("").chars().count()))
+}
+
+/// The audit record's arguments: paths, commands and names in full (a change can be undone by
+/// hand from them), a new file's or the clipboard's text as its length.
+fn audit_args(args: &Map<String, Value>) -> Value {
+    Value::Object(args.iter().map(|(k, v)| (k.clone(), if CONTENT_ARGS.contains(&k.as_str()) { chars(v) } else { v.clone() })).collect())
+}
+
+/// agent.log's arguments: content and shell commands as a length, the rest cut to 80 characters.
+pub fn log_args(args: &Map<String, Value>) -> Value {
+    Value::Object(args.iter().map(|(k, v)| {
+        let s = v.as_str().unwrap_or("");
+        let shown = if CONTENT_ARGS.contains(&k.as_str()) || k == "command" { chars(v) }
+                    else if s.chars().count() > 80 { json!(s.chars().take(80).collect::<String>() + "…") } else { v.clone() };
+        (k.clone(), shown)
+    }).collect())
 }
 
 /// One line of %APPDATA%\ChibiAgent\audit.jsonl (runner.Runner._audit).
@@ -498,6 +521,16 @@ mod tests {
         assert!(!left.contains(&pid.to_string()), "{left}");
         let out = run_capture("powershell", &["-NoProfile", "-Command", "Write-Output hi; exit 3"], 20).unwrap().unwrap();
         assert_eq!((out.code, out.stdout.trim()), (3, "hi"));
+    }
+
+    #[test]
+    fn logs_keep_content_out() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let a = m(json!({"path": "C:/a.txt", "text": "my secret"}));
+        assert_eq!(audit_args(&a), json!({"path": "C:/a.txt", "text": "<9 chars>"}));
+        assert_eq!(log_args(&m(json!({"command": "Get-Date", "fact": "x"}))), json!({"command": "<8 chars>", "fact": "<1 chars>"}));
+        assert_eq!(audit_args(&m(json!({"command": "Get-Date"}))), json!({"command": "Get-Date"}));
+        assert_eq!(log_args(&m(json!({"query": "y".repeat(100)})))["query"].as_str().unwrap().chars().count(), 81);
     }
 
     #[test]

@@ -24,8 +24,22 @@ pub fn logs_dir() -> PathBuf {
 // --- logging: the Python agent's format, into the same agent.log -------------------------------
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 
+const LOG_MAX_BYTES: u64 = 5_000_000;
+
+/// Before a log is opened for appending: past 5 MB it becomes `<name>.1` (the one before is
+/// dropped), so the logs stop at about 10 MB each. They grew for good.
+pub fn rotate_log(path: &Path) {
+    if std::fs::metadata(path).map(|m| m.len() > LOG_MAX_BYTES).unwrap_or(false) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(path, &old);
+    }
+}
+
 pub fn log_init() {
     let _ = std::fs::create_dir_all(logs_dir());
+    rotate_log(&logs_dir().join("agent.log"));
     if let Ok(f) = OpenOptions::new().create(true).append(true).open(logs_dir().join("agent.log")) {
         let _ = LOG.set(Mutex::new(f));
     }
@@ -49,6 +63,27 @@ macro_rules! info { ($m:expr, $($a:tt)*) => { $crate::util::log("INFO", $m, &for
 macro_rules! warn { ($m:expr, $($a:tt)*) => { $crate::util::log("WARNING", $m, &format!($($a)*)) } }
 #[macro_export]
 macro_rules! error { ($m:expr, $($a:tt)*) => { $crate::util::log("ERROR", $m, &format!($($a)*)) } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_big_log_is_set_aside_once() {
+        let d = std::env::temp_dir().join(format!("rs-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (log, old) = (d.join("agent.log"), d.join("agent.log.1"));
+        std::fs::write(&log, "small").unwrap();
+        rotate_log(&log);
+        assert!(log.exists() && !old.exists());
+        std::fs::write(&old, "older").unwrap();
+        std::fs::write(&log, vec![b'x'; LOG_MAX_BYTES as usize + 1]).unwrap();
+        rotate_log(&log);
+        assert!(!log.exists() && std::fs::metadata(&old).unwrap().len() > LOG_MAX_BYTES);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
 
 // --- config: config.toml merged with %APPDATA%\ChibiAgent\config.toml (shared/chibi_shared/config.py)
 fn merge(base: &mut toml::Table, over: toml::Table) {

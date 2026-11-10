@@ -116,7 +116,9 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
     let mut delay = 1.0f64;
     while !stopping.load(Ordering::SeqCst) {
         let started = Instant::now();
-        let log = std::fs::OpenOptions::new().create(true).append(true).open(logs_dir().join(format!("{}.log", c.name)));
+        let log_path = logs_dir().join(format!("{}.log", c.name));
+        crate::util::rotate_log(&log_path);
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path);
         let mut cmd = tokio::process::Command::new(&c.argv[0]);
         cmd.args(&c.argv[1..]).creation_flags(c.flags).envs(c.env.iter().cloned());
         if let Some(d) = &c.cwd {
