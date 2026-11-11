@@ -347,7 +347,7 @@ impl Agent {
             if !confirming { self.mood("listening"); }
             self.voice("ptt", json!({"down": true}));
             self.touch();
-            if !self.gaming() {
+            if !crate::vram::freed(self) { // for a game, vram::on_ptt checks the free VRAM first
                 let llm = self.llm.clone();
                 tokio::spawn(async move { llm.warm().await }); // the model loads while Saber speaks
             }

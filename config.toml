@@ -104,6 +104,14 @@ trim_min_mb = 300
 offer_close = true
 close_min_mb = 700
 
+[gaming]
+# A fullscreen app in front hides her and keeps her quiet. For these (browsers and video players:
+# a film, not a game) her models stay loaded; for any other fullscreen app they are unloaded to
+# leave the VRAM to it (Rust agent). Lower-case exe names; [] unloads for every fullscreen app.
+keep_models_for = ['msedge.exe', 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe',
+                   'vlc.exe', 'mpv.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'potplayermini64.exe', 'wmplayer.exe',
+                   'video.ui.exe', 'jellyfinmediaplayer.exe']
+
 [logging]
 # agent.log normally records what you said, text she writes or remembers and shell commands
 # only as a length. true writes them in full, for debugging (Rust agent).

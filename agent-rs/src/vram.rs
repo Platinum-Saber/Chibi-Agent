@@ -19,26 +19,57 @@ pub const TURN_NEEDS_MB: u64 = 4800; // qwen3.5:4b at 8k (~3.95 GB) + F5 (~0.95 
 /// reloaded the chat model, Whisper and F5 (five F5 loads, ready 73 s after start; 2026-11-11).
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Fullscreen apps that are a film, not a game: she hides and stays quiet (gaming mode), but her
+/// models stay loaded. A video needs no VRAM from her, and coming back from one cost a cold
+/// chat-model load (5.4 s) and an F5 load. `[gaming] keep_models_for` replaces the list.
+const KEEP_MODELS_FOR: &[&str] = &["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
+    "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-be64.exe", "potplayermini64.exe", "wmplayer.exe", "video.ui.exe",
+    "jellyfinmediaplayer.exe"];
+static KEEP: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+
+/// config.toml: [gaming] keep_models_for.
+pub fn configure(cfg: &serde_json::Value) {
+    if let Some(list) = cfg.get("gaming").and_then(|g| g.get("keep_models_for")).and_then(|l| l.as_array()) {
+        *KEEP.write().unwrap() = Some(list.iter().filter_map(|v| v.as_str()).map(str::to_lowercase).collect());
+    }
+}
+
+/// A fullscreen app her models have to make room for: any that isn't on the list.
+fn needs_vram(exe: &str) -> bool {
+    let exe = exe.to_lowercase();
+    !exe.is_empty() && !match KEEP.read().unwrap().as_ref() {
+        Some(list) => list.contains(&exe),
+        None => KEEP_MODELS_FOR.contains(&exe.as_str()),
+    }
+}
+
 #[derive(Default)]
 pub struct Vram {
     fullscreen: String, // exe of the fullscreen app gaming mode follows, "" if none
     seen: String,       // what the overlay reported last (it becomes `fullscreen` once settled)
     report: u64,        // counts the overlay's reports: a newer one cancels a pending change
     manual: bool,       // the tray's "Gaming mode"
+    freed: bool,        // her models are unloaded for a game (not for a film)
     preloaded: bool,    // gaming mode: models reloaded for the turn under way
 }
 
 impl Vram {
-    /// The overlay's report. Some(n): gaming mode would change; call `settled(n)` after SETTLE.
-    /// None: nothing to wait for (the same state, or a flip back that cancels a pending change).
+    /// The overlay's report. Some(n): gaming mode or the unloading would change; call
+    /// `settled(n)` after SETTLE. None: nothing to wait for (the same state, or a flip back
+    /// that cancels a pending change).
     fn report(&mut self, exe: String) -> Option<u64> {
         self.report += 1;
         self.seen = exe;
-        if self.seen.is_empty() == self.fullscreen.is_empty() {
+        if self.seen.is_empty() == self.fullscreen.is_empty() && needs_vram(&self.seen) == needs_vram(&self.fullscreen) {
             self.fullscreen = self.seen.clone(); // one game for another: only the name changes
             return None;
         }
         Some(self.report)
+    }
+
+    /// (gaming mode, models unloaded) as the tray toggle and the fullscreen app want them.
+    fn wants(&self) -> (bool, bool) {
+        (self.manual || !self.fullscreen.is_empty(), self.manual || needs_vram(&self.fullscreen))
     }
 
     /// SETTLE after report `n`: true if nothing was reported since, and the change now holds.
@@ -99,35 +130,54 @@ pub async fn set_manual(agent: &Arc<Agent>, on: bool) {
     update(agent).await;
 }
 
-/// VramManager._update: gaming = the tray toggle or a fullscreen app.
+/// Her models are unloaded for a game: push-to-talk preloads them and they go again after she
+/// has spoken. False in gaming mode for a film, where they simply stay.
+pub fn freed(agent: &Agent) -> bool {
+    agent.vram.lock().unwrap().freed
+}
+
+/// VramManager._update: gaming = the tray toggle or a fullscreen app (hidden, quiet); her models
+/// are unloaded for the toggle and for any fullscreen app that isn't a browser or a player.
 async fn update(agent: &Arc<Agent>) {
-    let (want, manual, exe) = {
-        let v = agent.vram.lock().unwrap();
-        (v.manual || !v.fullscreen.is_empty(), v.manual, v.fullscreen.clone())
+    let (gaming, free, was_freed, manual, exe) = {
+        let mut v = agent.vram.lock().unwrap();
+        let (gaming, free) = v.wants();
+        let was = std::mem::replace(&mut v.freed, free);
+        (gaming, free, was, v.manual, v.fullscreen.clone())
     };
-    if want == agent.gaming() {
-        return;
-    }
-    agent.set_gaming(want);
-    if want {
-        info!("vram", "gaming mode on ({}): freeing VRAM", if exe.is_empty() { "manual" } else { &exe });
-        agent.llm.unload().await;
-        agent.voice("unload", json!({"what": "all"}));
-        if manual { // a fullscreen app already hid her in the overlay
-            agent.overlay("visibility", json!({"hidden": true, "reason": "gaming mode"}));
+    let name = if exe.is_empty() { "manual" } else { &exe };
+    let changed = gaming != agent.gaming();
+    if changed {
+        agent.set_gaming(gaming);
+        if gaming {
+            info!("vram", "gaming mode on ({name}): {}", if free { "freeing VRAM" } else { "a film, her models stay" });
+            if manual { // a fullscreen app already hid her in the overlay
+                agent.overlay("visibility", json!({"hidden": true, "reason": "gaming mode"}));
+            }
+        } else {
+            info!("vram", "gaming mode off{}", if was_freed { ": loading models again" } else { "" });
+            agent.overlay("visibility", json!({"hidden": false}));
         }
-    } else {
-        info!("vram", "gaming mode off: loading models again");
-        agent.overlay("visibility", json!({"hidden": false}));
-        agent.voice("load", json!({"what": "all"}));
-        agent.llm.warm().await;
     }
-    agent.push_state();
+    if free != was_freed {
+        if free {
+            if !changed { info!("vram", "gaming mode ({name}): freeing VRAM"); }
+            agent.llm.unload().await;
+            agent.voice("unload", json!({"what": "all"}));
+        } else {
+            if !changed { info!("vram", "gaming mode ({name}): a film, loading models again"); }
+            agent.voice("load", json!({"what": "all"}));
+            agent.llm.warm().await;
+        }
+    }
+    if changed {
+        agent.push_state();
+    }
 }
 
 /// PTT went down: in gaming mode, reload the models while Saber speaks (if a turn fits).
 pub async fn on_ptt(agent: &Arc<Agent>) {
-    if !agent.gaming() || agent.vram.lock().unwrap().preloaded || !fits() {
+    if !freed(agent) || agent.vram.lock().unwrap().preloaded || !fits() {
         return; // a turn that doesn't fit is refused in before_turn
     }
     agent.vram.lock().unwrap().preloaded = true;
@@ -137,7 +187,7 @@ pub async fn on_ptt(agent: &Arc<Agent>) {
 
 /// In gaming mode: true if a turn fits in free VRAM now (TTS reloaded for it).
 pub async fn before_turn(agent: &Arc<Agent>) -> bool {
-    if !agent.gaming() || agent.vram.lock().unwrap().preloaded {
+    if !freed(agent) || agent.vram.lock().unwrap().preloaded {
         return true;
     }
     if !fits() {
@@ -152,7 +202,7 @@ pub async fn before_turn(agent: &Arc<Agent>) -> bool {
 /// She's done talking: in gaming mode, hand the VRAM back to the game.
 pub async fn after_speech(agent: &Arc<Agent>) {
     agent.vram.lock().unwrap().preloaded = false;
-    if agent.gaming() {
+    if freed(agent) {
         agent.llm.unload().await;
         agent.voice("unload", json!({"what": "tts"}));
     }
@@ -165,17 +215,17 @@ mod tests {
     #[test]
     fn gaming_mode_waits_for_the_focus_to_settle() {
         let mut v = Vram::default();
-        // a film goes fullscreen and stays: the change holds after the wait
-        let n = v.report("msedge.exe".into()).expect("a change to wait for");
+        // a game goes fullscreen and stays: the change holds after the wait
+        let n = v.report("game.exe".into()).expect("a change to wait for");
         assert!(v.fullscreen.is_empty(), "not before the wait");
-        assert!(v.settled(n) && v.fullscreen == "msedge.exe");
+        assert!(v.settled(n) && v.fullscreen == "game.exe");
         // the focus hops to the other monitor and back within the wait: nothing changes
         let away = v.report(String::new()).expect("a change to wait for");
-        assert_eq!(v.report("msedge.exe".into()), None, "back in front: nothing to wait for");
-        assert!(!v.settled(away) && v.fullscreen == "msedge.exe");
-        // another fullscreen app takes over: gaming mode stays, only the name follows
-        assert_eq!(v.report("game.exe".into()), None);
-        assert_eq!(v.fullscreen, "game.exe");
+        assert_eq!(v.report("game.exe".into()), None, "back in front: nothing to wait for");
+        assert!(!v.settled(away) && v.fullscreen == "game.exe");
+        // another game takes over: gaming mode stays, only the name follows
+        assert_eq!(v.report("other.exe".into()), None);
+        assert_eq!(v.fullscreen, "other.exe");
         // it closes and stays closed
         let n = v.report(String::new()).unwrap();
         assert!(v.settled(n) && v.fullscreen.is_empty());
@@ -189,6 +239,30 @@ mod tests {
             }
         }
         assert_eq!(changes, 2, "on once, off once");
+    }
+
+    #[test]
+    fn a_film_hides_her_but_keeps_her_models() {
+        let mut v = Vram::default();
+        assert_eq!(v.wants(), (false, false));
+        let n = v.report("MSEdge.exe".into()).unwrap();
+        assert!(v.settled(n));
+        assert_eq!(v.wants(), (true, false), "gaming mode (hidden, quiet), models kept");
+        // a game takes the screen from the film: still gaming, and now the models go (after the wait)
+        let n = v.report("VALORANT-Win64-Shipping.exe".into()).expect("the unloading changes");
+        assert_eq!(v.wants(), (true, false), "not before the wait");
+        assert!(v.settled(n));
+        assert_eq!(v.wants(), (true, true));
+        // back to the film, then nothing
+        let n = v.report("vlc.exe".into()).unwrap();
+        assert!(v.settled(n));
+        assert_eq!(v.wants(), (true, false));
+        let n = v.report(String::new()).unwrap();
+        assert!(v.settled(n));
+        assert_eq!(v.wants(), (false, false));
+        // the tray's toggle always frees, whatever is in front
+        v.manual = true;
+        assert_eq!(v.wants(), (true, true));
     }
 
     /// The real GPU: cargo test --release live_nvml -- --ignored --nocapture

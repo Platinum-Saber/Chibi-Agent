@@ -233,6 +233,32 @@ async def main():
     off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.gaming and m.ts > t0 and on and m.ts > on.ts, 30)
     check(on and hid and unl and off, "gaming mode on and off from the tray")
 
+    # A fullscreen app in front (the overlay reports it) has to stand for 5 s. A film in a browser:
+    # gaming mode (quiet), her models stay. A game: the voice unloads. A flip inside 5 s: nothing.
+    def unloads(since):
+        return [m for m in to_vo if isinstance(m, p.Load) and m.t == "unload" and m.ts > since]
+    t0 = time.time() * 1000
+    await ov.send(p.encode(p.Fullscreen(active=True, exe="msedge.exe")))
+    early = await wait_for(to_ov, lambda m: isinstance(m, p.State) and m.gaming and m.ts > t0, 3)
+    film = await wait_for(to_ov, lambda m: isinstance(m, p.State) and m.gaming and m.ts > t0, 6)
+    check(not early and film and not unloads(t0), "a fullscreen film: gaming mode after 5 s, the voice keeps its models")
+    t1 = time.time() * 1000
+    await ov.send(p.encode(p.Fullscreen(active=False, exe="")))
+    await asyncio.sleep(2)
+    await ov.send(p.encode(p.Fullscreen(active=True, exe="msedge.exe")))  # back within the wait
+    await asyncio.sleep(5)
+    check(not [m for m in to_ov if isinstance(m, p.State) and not m.gaming and m.ts > t1],
+          "the focus leaving the film for 2 s changes nothing")
+    t2 = time.time() * 1000
+    await ov.send(p.encode(p.Fullscreen(active=True, exe="SomeGame.exe")))
+    game = await wait_for(to_vo, lambda m: isinstance(m, p.Load) and m.t == "unload" and m.what == "all" and m.ts > t2, 9)
+    check(game, "a game taking the screen unloads the voice")
+    t3 = time.time() * 1000
+    await ov.send(p.encode(p.Fullscreen(active=False, exe="")))
+    off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.gaming and m.ts > t3, 30)
+    back = await wait_for(to_vo, lambda m: isinstance(m, p.Load) and m.t == "load" and m.what == "all" and m.ts > t3, 5)
+    check(off and back, "the game gone: gaming mode off, the voice loads again")
+
     # Tray extras (control.rs): the memory list, a voice test, autostart (in the throwaway APPDATA)
     t0 = time.time() * 1000
     await ov.send(p.encode(p.Command(name="memory_list")))
