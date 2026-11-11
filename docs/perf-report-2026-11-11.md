@@ -66,4 +66,10 @@ A fullscreen Edge window put her in gaming mode 25.8 s after the start, and it t
 - F5 was loaded five times and unloaded four (13.5, 12.6, 7.9, 10.9, 6.7 s), Whisper nine times, alternating CPU and GPU (`voice.log`);
 - F5 was finally ready 72.6 s after the start, and the voice process ended at 5.0 GB private.
 
-Earlier starts in the log don't show it (their gaming periods are minutes long), so it needs the fullscreen window to be in front while she starts. A debounce on entering and leaving gaming mode would stop the thrash; it is not in the plan yet.
+Earlier starts in the log don't show it: their gaming periods are minutes long.
+
+**Cause:** the overlay calls an app fullscreen only while it has the focus. A film was fullscreen in Edge on one monitor while Saber worked on the other, so every click between the two flipped gaming mode. It was not tied to start-up.
+
+**Fix (`agent-rs/src/vram.rs`, `SETTLE`):** a fullscreen report has to stand for 5 s before gaming mode follows it, in both directions; a newer report cancels the pending change. Replayed on this start's timings (on 7.5 s, off 1.5, on 6.5, off 3.5, on 6.5, off 1.5, on 2, off) it gives one round instead of four (`gaming_mode_waits_for_the_focus_to_settle`). The tray's toggle is still immediate, and she still hides at once: only the unloading waits. Not yet seen live.
+
+Left open: whether a browser's fullscreen video should unload her models at all. It needs no VRAM, and coming back costs a cold chat-model load (5.4 s) and an F5 load.

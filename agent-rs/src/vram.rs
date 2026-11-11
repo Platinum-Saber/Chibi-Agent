@@ -13,11 +13,42 @@ use crate::{info, warn};
 
 pub const TURN_NEEDS_MB: u64 = 4800; // qwen3.5:4b at 8k (~3.95 GB) + F5 (~0.95 GB), spike 3
 
+/// A fullscreen app has to stay in front, or stay away, this long before gaming mode follows.
+/// Saber working on one monitor with a film fullscreen on the other moved the focus between them
+/// every few seconds: gaming mode went on and off four times in 29 s, and each round unloaded and
+/// reloaded the chat model, Whisper and F5 (five F5 loads, ready 73 s after start; 2026-11-11).
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Default)]
 pub struct Vram {
-    fullscreen: String, // exe of the fullscreen app in front, "" if none
+    fullscreen: String, // exe of the fullscreen app gaming mode follows, "" if none
+    seen: String,       // what the overlay reported last (it becomes `fullscreen` once settled)
+    report: u64,        // counts the overlay's reports: a newer one cancels a pending change
     manual: bool,       // the tray's "Gaming mode"
     preloaded: bool,    // gaming mode: models reloaded for the turn under way
+}
+
+impl Vram {
+    /// The overlay's report. Some(n): gaming mode would change; call `settled(n)` after SETTLE.
+    /// None: nothing to wait for (the same state, or a flip back that cancels a pending change).
+    fn report(&mut self, exe: String) -> Option<u64> {
+        self.report += 1;
+        self.seen = exe;
+        if self.seen.is_empty() == self.fullscreen.is_empty() {
+            self.fullscreen = self.seen.clone(); // one game for another: only the name changes
+            return None;
+        }
+        Some(self.report)
+    }
+
+    /// SETTLE after report `n`: true if nothing was reported since, and the change now holds.
+    fn settled(&mut self, n: u64) -> bool {
+        if self.report != n {
+            return false;
+        }
+        self.fullscreen = self.seen.clone();
+        true
+    }
 }
 
 type Init = unsafe extern "C" fn() -> i32;
@@ -56,8 +87,11 @@ fn fits() -> bool {
 }
 
 pub async fn set_fullscreen(agent: &Arc<Agent>, exe: String) {
-    agent.vram.lock().unwrap().fullscreen = exe;
-    update(agent).await;
+    let Some(n) = agent.vram.lock().unwrap().report(exe) else { return };
+    tokio::time::sleep(SETTLE).await;
+    if agent.vram.lock().unwrap().settled(n) {
+        update(agent).await;
+    }
 }
 
 pub async fn set_manual(agent: &Arc<Agent>, on: bool) {
@@ -126,6 +160,37 @@ pub async fn after_speech(agent: &Arc<Agent>) {
 
 #[cfg(test)]
 mod tests {
+    use super::Vram;
+
+    #[test]
+    fn gaming_mode_waits_for_the_focus_to_settle() {
+        let mut v = Vram::default();
+        // a film goes fullscreen and stays: the change holds after the wait
+        let n = v.report("msedge.exe".into()).expect("a change to wait for");
+        assert!(v.fullscreen.is_empty(), "not before the wait");
+        assert!(v.settled(n) && v.fullscreen == "msedge.exe");
+        // the focus hops to the other monitor and back within the wait: nothing changes
+        let away = v.report(String::new()).expect("a change to wait for");
+        assert_eq!(v.report("msedge.exe".into()), None, "back in front: nothing to wait for");
+        assert!(!v.settled(away) && v.fullscreen == "msedge.exe");
+        // another fullscreen app takes over: gaming mode stays, only the name follows
+        assert_eq!(v.report("game.exe".into()), None);
+        assert_eq!(v.fullscreen, "game.exe");
+        // it closes and stays closed
+        let n = v.report(String::new()).unwrap();
+        assert!(v.settled(n) && v.fullscreen.is_empty());
+        // 2026-11-11's start: on 7.5 s, off 1.5, on 6.5, off 3.5, on 6.5, off 1.5, on 2, off for good.
+        // Only reports that stand for 5 s count: one round instead of four.
+        let mut v = Vram::default();
+        let mut changes = 0;
+        for (exe, stands_s) in [("e", 7.5), ("", 1.5), ("e", 6.5), ("", 3.5), ("e", 6.5), ("", 1.5), ("e", 2.0), ("", 60.0)] {
+            if let Some(n) = v.report(exe.into()) {
+                if stands_s >= 5.0 && v.settled(n) { changes += 1; }
+            }
+        }
+        assert_eq!(changes, 2, "on once, off once");
+    }
+
     /// The real GPU: cargo test --release live_nvml -- --ignored --nocapture
     #[test]
     #[ignore]

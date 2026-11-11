@@ -284,6 +284,7 @@ sequenceDiagram
 | battery saver (not built in v1; only the 30 fps overlay cap on battery is) | loaded on demand | TTS on CPU (Kokoro) | on battery + under 30 % |
 
 - **LLM** means both chat models: `qwen3.5-text:4b` for everyday turns (3.1 GB VRAM) and `qwen3.5:4b` while an image is in play (4.0 GB). Only one is loaded at a time; unloading (idle, gaming, memory relief) unloads whichever is in, and the next turn starts on the text model.
+- **Settling (Rust agent, 2026-11-11):** a fullscreen report from the overlay has to stand for 5 s before gaming mode goes on or off (`vram.rs` `SETTLE`); the tray's toggle is immediate. An app is fullscreen only while it has the focus, so working on one monitor with a film on the other used to unload and reload everything at each click between them.
 - **Before loading the LLM:** check free VRAM with NVML (`pynvml`). If less than 4.2 GB is free, she says so ("Warning. Insufficient memory, Sir. Close …") instead of spilling into RAM.
 
 ## Safety and privacy
