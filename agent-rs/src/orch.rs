@@ -792,7 +792,7 @@ impl Agent {
                 self.mood("working");
                 messages.push(json!({"role": "assistant", "content": "", "tool_calls": [call.clone()]}));
                 called.insert("look_at_screen".into());
-                self.run_calls(&[call], &mut messages, &mut declined, &mut tainted).await;
+                self.run_calls(&[call], &mut messages, &mut declined, &mut tainted, true).await;
             }
             for step in 0..=MAX_TOOL_STEPS {
                 let mut split = Splitter::new();
@@ -898,7 +898,7 @@ impl Agent {
                 // a declined tool is gone for the rest of the turn: she asked again up to 5 times.
                 // Dropping its schema isn't enough (she still calls it by the prompt's name), so
                 // run_calls answers a repeat itself, without another card.
-                self.run_calls(&calls, &mut messages, &mut declined, &mut tainted).await;
+                self.run_calls(&calls, &mut messages, &mut declined, &mut tainted, false).await;
                 if !declined.is_empty() {
                     if let Some(a) = schemas.as_array_mut() {
                         a.retain(|s| !declined.iter().any(|d| s["function"]["name"].as_str() == Some(d.as_str())));
@@ -941,8 +941,9 @@ impl Agent {
     }
 
     /// Runs the calls in order; adds the tools Saber declines to `declined`, and answers any
-    /// call to one of those without asking again.
-    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>, declined: &mut Vec<String>, tainted: &mut bool) {
+    /// call to one of those without asking again. `saber_asked`: the call is the screenshot
+    /// Saber's own words asked for ("look at this"), not one the model chose.
+    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>, declined: &mut Vec<String>, tainted: &mut bool, saber_asked: bool) {
         let n = calls.len();
         for (i, call) in calls.iter().enumerate() {
             let f = call.get("function").cloned().unwrap_or(json!({}));
@@ -962,7 +963,7 @@ impl Agent {
                     if !missing.is_empty() {
                         tools::Outcome { text: format!("Error: missing argument(s): {}.", missing.join(", ")), failed: false, untrusted: false, image_b64: None }
                     } else {
-                        let must_ask = t.confirm || (*tainted && !tools::SAFE_AFTER_UNTRUSTED.contains(&t.name));
+                        let must_ask = tools::must_ask(t, *tainted, saber_asked);
                         let confirmed = if must_ask && declined.contains(&name) { Some(false) }
                                         else if must_ask { Some(self.ask(&name, &args, *tainted).await) } else { None };
                         if confirmed == Some(false) {

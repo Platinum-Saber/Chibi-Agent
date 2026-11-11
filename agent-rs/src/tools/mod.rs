@@ -121,6 +121,14 @@ pub const TOOLS: &[Tool] = &[
 /// make her read a file and send it somewhere unseen (`network`'s ping target is a DNS lookup).
 pub const SAFE_AFTER_UNTRUSTED: &[&str] = &["get_time", "system_info", "focused_window", "running_apps", "list_reminders",
     "recycle_bin", "media", "set_volume", "calendar_events", "mail_list", "read_mail"];
+/// Whether a call gets a confirm card: the tool's own flag; any tool off the safe list once the
+/// turn has read outside content; and a screenshot the model chose by itself. Saber's own "look
+/// at this" (`saber_asked`) needs none, but she once took one for a misheard "check the video"
+/// (2026-11-11), and a screenshot shows whatever is open.
+pub fn must_ask(t: &Tool, tainted: bool, saber_asked: bool) -> bool {
+    t.confirm || (tainted && !SAFE_AFTER_UNTRUSTED.contains(&t.name)) || (t.name == "look_at_screen" && !saber_asked)
+}
+
 /// The unconfirmed tools that are confirmed once the turn is tainted (the test keeps the three
 /// groups complete, so a new tool has to be put in one).
 #[cfg(test)]
@@ -192,6 +200,7 @@ pub fn summary(name: &str, args: &Map<String, Value>) -> String {
         "calendar_events" => format!("Calendar: {}", if a("when").is_empty() { "today".to_string() } else { a("when") }),
         "mail_list" => format!("Mail: {}", if a("about").is_empty() { "new".to_string() } else { a("about") }),
         "read_mail" => format!("Read mail {}", a("number")),
+        "look_at_screen" => "Take a screenshot of your screen".into(),
         "open_url" => format!("Open {}", a("url")),
         "web_search" => format!("Search {} for '{}'", if a("site").is_empty() { "the web".to_string() } else { a("site") }, a("query")),
         "news" => format!("Look up news online: {}", if a("topic").is_empty() { "top stories".to_string() } else { a("topic") }),
@@ -504,6 +513,17 @@ mod tests {
             let params: Vec<Value> = t.params.iter().map(|(k, d, r)| json!([k, d, r])).collect();
             assert_eq!(Value::Array(params), p["params"], "{}", t.name);
         }
+    }
+
+    #[test]
+    fn a_screenshot_the_model_chose_is_confirmed() {
+        let (screen, time, read) = (get("look_at_screen").unwrap(), get("get_time").unwrap(), get("read_file").unwrap());
+        assert!(must_ask(screen, false, false));   // her own idea
+        assert!(!must_ask(screen, false, true));   // "look at this"
+        assert!(!must_ask(time, false, false) && !must_ask(time, true, false));
+        assert!(!must_ask(read, false, false) && must_ask(read, true, false));
+        assert!(must_ask(get("run_shell").unwrap(), false, true));
+        assert_eq!(summary("look_at_screen", &Map::new()), "Take a screenshot of your screen");
     }
 
     #[test]

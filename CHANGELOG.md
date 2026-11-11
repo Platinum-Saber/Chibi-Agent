@@ -32,6 +32,7 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 - A shell command or ping that runs past its time is stopped for real.
 - Logs no longer hold what you said or the text of files and the clipboard, and stop growing at about 10 MB each.
 - A card left open by an interrupted request no longer swallows your next sentence.
+- She asks before taking a screenshot you didn't ask for. "Look at this", "what's on my screen" and "take a screenshot" still work at once.
 
 ## 0.1.1 (2026-10-27)
 The first installable release.
