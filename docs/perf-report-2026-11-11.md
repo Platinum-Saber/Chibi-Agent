@@ -42,5 +42,28 @@ Branch `perf/memory-speed`, from `main` at `62bd1fe` (the security round). The p
 | Overlay imports alone (chibi_overlay, numpy, a QApplication) | 0.6–0.8 s warm, 27 MB private | Its 12.6 s live start is not import time by itself |
 | F5 load in a fresh process, nothing else loading | 45.6 s (the live log says 12.6 s for the model; the rest is torch and F5 imports) | The reload after an idle drop (step 1) is nearer 45 s than 22 s unless the worker keeps its imports warm |
 
-### Still to measure
-- Private memory and CPU per process, live in 3D mode, idle and right after a spoken turn. It needs Raphael started by Saber: a start from the Claude app writes her data into the app's own folder.
+### Live, deployed, 3D body, F5 voice (2026-11-11, started 14:38:02; 60 s samples)
+| Process | Private | Working set | CPU, start-up sample (14:39) | CPU, in conversation (14:41) |
+|---|---|---|---|---|
+| Chat runner (`llama-server`, qwen3.5-text:4b) | 5,925 → 6,910 MB | 1,875 → 1,747 MB | — | 79 ms/s |
+| Voice | 5,014 MB | 3,003 MB | 2,449 ms/s | 256 ms/s |
+| Godot renderer | 653 → 601 MB | 229 MB | 327 ms/s | 385 ms/s |
+| Embedding runner (`llama-server`, nomic-embed-text) | 408 MB | 290 MB | 33 ms/s | 28 ms/s |
+| Overlay | 276 MB | 271 MB | 426 ms/s | 566 ms/s |
+| `ollama serve` | 75 MB | 55 MB | 12 ms/s | 3 ms/s |
+| Agent | 13–15 MB | 33–42 MB | 9 ms/s | 9 ms/s |
+| **All of her** | **13.3 GB** | **5.6 GB** | | |
+
+System at 14:41: RAM 91.7 % used, commit 27.9 of 30.4 GB, VRAM 6.5 of 8.2 GB. Memory relief logged RAM at 93 % at 14:40.
+
+- Both samples are in use, not idle: Saber spoke a turn every 20–30 s. An idle sample (10 quiet minutes) is still missing.
+- **The embedding runner holds 408 MB, not the ~1.2 GB the docs carried.** Step 2 (embeddings inside the agent) would save at most that, less what the agent then holds while loaded.
+- **The voice process is at 5.0 GB, not 3.9 GB**, after this start (below).
+- **Commit is 2.5 GB under its limit** with her running: the chat runner's 6.9 GB and the voice's 5.0 GB are nine tenths of her total.
+
+### Found on the way: gaming mode flapped at this start
+A fullscreen Edge window put her in gaming mode 25.8 s after the start, and it toggled on and off four times in 29 s (14:38:27 to 14:38:56, `agent.log`). Each "on" unloads the chat model and the voice, each "off" loads them again:
+- F5 was loaded five times and unloaded four (13.5, 12.6, 7.9, 10.9, 6.7 s), Whisper nine times, alternating CPU and GPU (`voice.log`);
+- F5 was finally ready 72.6 s after the start, and the voice process ended at 5.0 GB private.
+
+Earlier starts in the log don't show it (their gaming periods are minutes long), so it needs the fullscreen window to be in front while she starts. A debounce on entering and leaving gaming mode would stop the thrash; it is not in the plan yet.
