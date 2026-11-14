@@ -79,9 +79,20 @@ impl Supervisor {
             }
         }
         for name in ["overlay", "voice"] {
-            let on = cfg.get("processes").and_then(|p| p.get(name)).and_then(|v| v.as_bool()).unwrap_or(true);
+            let setting = cfg.get("processes").and_then(|p| p.get(name));
+            // true / "python": the Python package; "rust": the voice in Rust (bin\raphael-voice.exe), when built
+            let on = setting.map(|v| v.as_bool().unwrap_or(true)).unwrap_or(true) && setting.and_then(|v| v.as_str()) != Some("off");
             if !on {
                 continue;
+            }
+            if name == "voice" && setting.and_then(|v| v.as_str()) == Some("rust") {
+                let exe = root.join("bin").join("raphael-voice.exe");
+                if exe.exists() {
+                    plan.push(Child { name: name.into(), argv: vec![exe.display().to_string(), "--root".into(), root.display().to_string()],
+                                      env: vec![], cwd: Some(root.join("voice")), flags: NO_WINDOW });
+                    continue;
+                }
+                warn!("supervisor", "voice: [processes] voice = \"rust\" but {} is missing; starting the Python voice", exe.display());
             }
             let pkg = root.join(name);
             let py = pkg.join(".venv").join("Scripts").join("python.exe");

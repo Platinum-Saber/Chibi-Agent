@@ -218,7 +218,7 @@ impl Relief {
         if self.c.own {
             let mut targets: HashMap<u32, f64> = HashMap::new();
             let idle = self.agent.idle_for().as_secs_f64();
-            let voice: Vec<&Proc> = procs.values().filter(|p| p.cmd.contains("chibi_voice")).collect();
+            let voice: Vec<&Proc> = procs.values().filter(|p| p.cmd.contains("chibi_voice") || p.cmd.contains("raphael-voice")).collect();
             if voice.is_empty() {
                 info!("memrelief", "memrelief: [own] no voice process");
             } else if voice_engine() != "f5" {
@@ -278,7 +278,7 @@ impl Relief {
         if self.c.trim_on {
             let (mut trimmed, mut total) = (0, 0.0);
             let quiet = self.c.own && self.agent.idle_for().as_secs_f64() >= self.c.voice_idle_s;
-            let voice: Vec<&Proc> = procs.values().filter(|p| quiet && p.cmd.contains("chibi_voice")).collect();
+            let voice: Vec<&Proc> = procs.values().filter(|p| quiet && (p.cmd.contains("chibi_voice") || p.cmd.contains("raphael-voice"))).collect();
             let mut cands: Vec<&Proc> = free.iter().copied().chain(voice.iter().copied()).collect();
             cands.sort_by(|a, b| b.ws_mb.total_cmp(&a.ws_mb));
             for p in cands {

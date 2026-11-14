@@ -67,11 +67,20 @@ if (Test-Path $cargo) {
         if ($LASTEXITCODE -ne 0) { throw "building raphael-agent failed" }
         Copy-Item target\release\raphael-agent.exe "$Stage\bin\raphael-agent.exe"
     } finally { Pop-Location }
-    # Her voice in Rust (voice-rs/): bin\raphael-voice.exe, F5's worker when [voice] f5_engine = "onnx".
-    # ONNX Runtime, TensorRT and the F5 graphs are not shipped (config points at them).
+    # Her voice in Rust (voice-rs/): bin\raphael-voice.exe, F5's worker when [voice] f5_engine = "onnx", and
+    # the whole voice process with [processes] voice = "rust". Speech to text needs CTranslate2, built by
+    # build-ct2.cmd when a CUDA 12.8 tree is there ($env:CHIBI_CUDA, default ChibiAgent\cuda-12.8); without
+    # it the exe has no Whisper and only the F5 worker is useful. ONNX Runtime, TensorRT and the F5 graphs
+    # are not shipped (config points at them).
     Push-Location (Join-Path $Root "voice-rs")
     try {
-        & $cargo build --release
+        $cuda = if ($env:CHIBI_CUDA) { $env:CHIBI_CUDA } else { Join-Path (Split-Path $Root -Parent) "ChibiAgent\cuda-12.8" }
+        if (Test-Path (Join-Path $cuda "bin\nvcc.exe")) {
+            & cmd.exe /c "build-ct2.cmd `"$cuda`""
+        } else {
+            Write-Warning "No CUDA tree at ${cuda}: raphael-voice.exe is built without Whisper ([processes] voice = `"rust`" needs it)"
+            & $cargo build --release
+        }
         if ($LASTEXITCODE -ne 0) { throw "building raphael-voice failed" }
         Copy-Item target\release\raphael-voice.exe "$Stage\bin\raphael-voice.exe"
     } finally { Pop-Location }

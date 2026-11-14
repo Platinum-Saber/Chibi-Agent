@@ -3,7 +3,7 @@
 
 [processes]
 overlay = true
-voice = true
+voice = true       # true / "python": voice/chibi_voice; "rust": bin\raphael-voice.exe (voice-rs/, built with CTranslate2); false: none
 agent = "rust"     # bin\raphael-agent.exe (agent-rs/); "python" runs agent/chibi_agent. Without the exe: Python
 
 [ollama]
