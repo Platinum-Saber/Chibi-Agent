@@ -2,14 +2,12 @@
 //! for everyday turns and the vision model for images (never both on the GPU), warm, unload, and
 //! the embedding model on the CPU (memory/__init__.py Embedder).
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::embed::Embedder;
-use crate::util::{cfg_str, expand_vars};
+use crate::util::cfg_str;
 use crate::{info, warn};
 
 pub struct Chunk {
@@ -24,48 +22,12 @@ pub struct Ollama {
     embed_model: String,
     embed_options: Value,
     embed_keep_alive: String,
-    /// nomic-embed in this process ([ollama] embed_in_process); None: Ollama's runner
-    local: Option<Arc<Embedder>>,
-    local_failed: AtomicBool,
     keep_alive: String,
     keep_alive_s: f64,
     options: Value,
     http: reqwest::Client,
     vision_until: Mutex<Option<Instant>>,
     on_vision: Mutex<bool>,
-}
-
-/// [ollama] embed_in_process = true: nomic-embed-text in this process (embed.rs), dropped after
-/// keep_alive without use. The model file and onnxruntime.dll must exist, else Ollama's runner.
-pub fn build_local_embedder(cfg: &Value, keep_s: f64) -> Option<Arc<Embedder>> {
-    let o = cfg.get("ollama")?;
-    if !o.get("embed_in_process").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return None;
-    }
-    let model = expand_vars(cfg_str(cfg, "ollama", "embed_onnx",
-        r"%LOCALAPPDATA%\ChibiAgent\models\nomic-embed-text-v1.5\onnx\model_int8.onnx"));
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
-    let dll = match o.get("onnxruntime_dll").and_then(|v| v.as_str()) {
-        Some(d) if !d.is_empty() => std::path::PathBuf::from(expand_vars(d)),
-        _ => exe_dir.join("onnxruntime.dll"),
-    };
-    let threads = o.get("embed_threads").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
-    match Embedder::new(model.into(), dll, Duration::from_secs_f64(keep_s.max(10.0)), threads) {
-        Ok(mut e) => {
-            e.layer_norm = o.get("embed_layer_norm").and_then(|v| v.as_bool()).unwrap_or(false);
-            e.lean = o.get("embed_lean").and_then(|v| v.as_bool()).unwrap_or(false);
-            info!("llm", "embeddings in process: {}", e.model.display());
-            let e = Arc::new(e);
-            if tokio::runtime::Handle::try_current().is_ok() {
-                e.clone().drop_when_idle();
-            }
-            Some(e)
-        }
-        Err(err) => {
-            warn!("llm", "embed_in_process is on but {err:#}: Ollama embeds");
-            None
-        }
-    }
 }
 
 /// "120s", "5m", "1h", "300" -> seconds (llm.seconds)
@@ -138,9 +100,9 @@ impl Ollama {
             text_model: Mutex::new(text), vision_model: vision,
             embed_model: cfg_str(cfg, "ollama", "embed_model", "nomic-embed-text").to_string(),
             embed_options: if on_gpu { json!({}) } else { json!({"num_gpu": 0}) },
-            // how long Ollama keeps the embedding runner (~408 MB private) after a call
-            embed_keep_alive: cfg_str(cfg, "ollama", "embed_keep_alive", "30m").to_string(),
-            local: build_local_embedder(cfg, seconds(&ka)), local_failed: AtomicBool::new(false),
+            // how long Ollama keeps the embedding runner (408 MB private) after a call; it was a
+            // fixed 30 min. In-process ONNX was measured and lost (perf report 2026-11-11, step 2).
+            embed_keep_alive: cfg_str(cfg, "ollama", "embed_keep_alive", &ka).to_string(),
             keep_alive_s: seconds(&ka), keep_alive: ka, options,
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(300)).build().unwrap(),
             vision_until: Mutex::new(None), on_vision: Mutex::new(false),
@@ -241,17 +203,8 @@ impl Ollama {
         *self.on_vision.lock().unwrap() = false;
     }
 
-    /// The in-process embedder, when it is the path in use.
-    pub fn local_embedder(&self) -> Option<&Arc<Embedder>> {
-        self.local.as_ref().filter(|_| !self.local_failed.load(Ordering::Relaxed))
-    }
-
     /// The embedding model out of RAM (memrelief.unload_embed).
     pub async fn unload_embed(&self) {
-        if let Some(e) = self.local_embedder() {
-            e.unload();
-            return;
-        }
         let _ = self.http.post(format!("{}/api/embed", self.url))
             .json(&json!({"model": self.embed_model, "input": [], "keep_alive": 0})).send().await;
     }
@@ -280,22 +233,6 @@ impl Ollama {
     pub async fn embed(&self, texts: &[String], query: bool) -> anyhow::Result<Vec<Vec<f32>>> {
         let prefix = if query { "search_query: " } else { "search_document: " };
         let input: Vec<String> = texts.iter().map(|t| format!("{prefix}{t}")).collect();
-        if let Some(e) = self.local_embedder().cloned() {
-            let inp = input.clone();
-            match tokio::task::spawn_blocking(move || e.embed(&inp)).await? {
-                Ok(v) => return Ok(v),
-                Err(err) => {
-                    // one failure (model or DLL unusable) and Ollama does it from now on
-                    self.local_failed.store(true, Ordering::Relaxed);
-                    warn!("llm", "in-process embeddings failed, using Ollama from now on: {err:#}");
-                }
-            }
-        }
-        self.embed_ollama(&input).await
-    }
-
-    /// Ollama's runner, texts already prefixed (the parity check calls it beside the local path).
-    pub async fn embed_ollama(&self, input: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         let v: Value = self.http.post(format!("{}/api/embed", self.url))
             .json(&json!({"model": self.embed_model, "input": input, "keep_alive": self.embed_keep_alive, "options": self.embed_options}))
             .send().await?.error_for_status()?.json().await?;

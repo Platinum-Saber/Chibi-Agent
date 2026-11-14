@@ -92,3 +92,29 @@ Browser video (decided 2026-11-11, `f87f800`): a fullscreen film in a browser or
 - Torch is not imported in the voice process (`torch_in_parent: false`).
 - Not yet measured live: the cost of two copies of cuBLAS/cuDNN while Whisper (voice process, on CUDA) and F5 (worker) are both loaded, estimated +0.3-0.6 GB on 2026-10-27. Before, they shared torch's copy. The saving is when F5 is away: idle after `f5_idle_s`, memory relief, gaming mode.
 - Kept: the idle saving is ~2.8 GB against a load that is ~3 s slower, and Kokoro covers the reload.
+
+## Step 2: embeddings inside the Rust agent, measured against Ollama (2026-11-14)
+
+Built in `d923840` (`agent-rs/src/embed.rs`: nomic-embed-text-v1.5 ONNX through `ort` 2.0.0-rc.15 / ONNX Runtime 1.31 on the CPU, `tokenizers` 0.23, mean pooling + L2), measured, and removed in the next commit. Tools kept: `raphael-agent.exe --bench-embed [--wait-unload]` (that commit also has `--parity-embed <memory.db>`). Raphael quit, Ollama 0.40.10 up, CPU embeddings as configured (`embed_on_gpu = false`); two runs each.
+
+**Parity** against Ollama on a copy of Saber's `memory.db` (136 facts and summaries, 146 queries: 10 fixed plus each text as its own query; cosine per vector, top-k overlap at the recall thresholds 0.5/k 8 and 0.6/k 3):
+
+| ONNX file | Cosine to Ollama (min) | Retrievals identical, stored Ollama vectors |
+|---|---|---|
+| fp32 `model.onnx` (547 MB) | 0.999998 | 289 / 292 (the rest near-ties) |
+| fp16 `model_fp16.onnx` (274 MB) | 0.999998 | 288 / 292 |
+| int8 `model_int8.onnx` (137 MB) | 0.940 | 160 / 292: **fails the gate** (cos ≥ 0.99) |
+
+The model card's layer norm before normalising changed nothing measurable (cos 0.99997 to the plain result).
+
+**Speed and memory:**
+
+| | Memory while loaded | Cold query (incl. load) | Warm query | 14 tool families |
+|---|---|---|---|---|
+| Ollama, 30 min keep-alive (before) | runner 408 MB private / 292 MB WS, for 30 min | 574-654 ms | 30-32 ms | 647-672 ms |
+| **Ollama, 120 s keep-alive (kept)** | **runner 408 MB, gone 121 s after the last call** | **569-584 ms** | 30-32 ms | 652-672 ms |
+| fp32 in process | agent +819 MB (+555 MB with arena and memory pattern off) | 1,477-1,575 ms | 29-31 ms | 959-1,011 ms |
+| fp16 in process (arena off) | agent +518 MB (ORT's CPU path widens it to fp32) | 1,942-2,024 ms: over the 2 s recall budget | 31-33 ms | 982-988 ms |
+| int8 in process | agent +428 MB | 894-924 ms | 15 ms | 380-385 ms |
+
+**Decision:** Ollama keeps the embeddings. The embedding keep-alive follows `[ollama] keep_alive` (120 s) instead of a fixed 30 min (`[ollama] embed_keep_alive` to change it). Each in-process variant that matches the stored vectors holds more memory than Ollama's runner and takes 2.5-3.5x longer cold. The one that is smaller and faster (int8) returns different memories. The downloaded ONNX files (~960 MB in `ChibiAgent\models\nomic-embed-text-v1.5`) aren't used and can be deleted.

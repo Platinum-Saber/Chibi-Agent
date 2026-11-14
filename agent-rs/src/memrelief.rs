@@ -318,8 +318,8 @@ impl Relief {
         self.finish(pct, avail0, &done, &items)
     }
 
-    /// Her Ollama models: the chat models and the embedding model (which holds ~1.2 GB for its
-    /// 30 min keep-alive). Both reload by themselves on the next turn.
+    /// Her Ollama models: the chat models and the embedding model (408 MB private for its
+    /// keep-alive, [ollama] embed_keep_alive). Both reload by themselves on the next turn.
     async fn llm_stage(&self, idle: f64, procs: &HashMap<u32, Proc>, targets: &mut HashMap<u32, f64>, done: &mut Vec<String>) {
         let loaded = self.agent.llm.loaded().await;
         info!("memrelief", "memrelief: [own] Ollama has loaded: {}", if loaded.is_empty() { "nothing".into() } else { loaded.join(", ") });

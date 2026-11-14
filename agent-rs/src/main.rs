@@ -11,7 +11,6 @@
 mod bench;
 mod briefing;
 mod control;
-mod embed;
 mod google;
 mod hub;
 mod hotkey;
@@ -63,9 +62,6 @@ async fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let root = root_dir();
     let cfg = util::load_config(&root);
-    if let Some(db) = std::env::args().skip_while(|a| a != "--parity-embed").nth(1) {
-        return bench::parity(&cfg, std::path::Path::new(&db)).await;
-    }
     if std::env::args().any(|a| a == "--bench-embed") {
         return bench::embed(&cfg, std::env::args().any(|a| a == "--wait-unload")).await;
     }

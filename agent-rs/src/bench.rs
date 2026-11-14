@@ -41,8 +41,7 @@ fn private_mb() -> f64 {
 pub async fn embed(cfg: &Value, wait_unload: bool) -> anyhow::Result<()> {
     let llm = Ollama::new(cfg);
     let families: Vec<String> = FAMILIES.iter().map(|(_, _, d)| d.to_string()).collect();
-    let path = match llm.local_embedder() { Some(e) => format!("onnx:{}", e.model.display()), None => "ollama".into() };
-    let mut r = json!({"path": path, "embed_keep_alive": crate::util::cfg_str(cfg, "ollama", "embed_keep_alive", "30m"),
+    let mut r = json!({"path": "ollama", "embed_keep_alive": crate::util::cfg_str(cfg, "ollama", "embed_keep_alive", crate::util::cfg_str(cfg, "ollama", "keep_alive", "120s")),
                        "agent_private_mb_start": private_mb()});
 
     llm.unload_embed().await;
@@ -87,90 +86,5 @@ pub async fn embed(cfg: &Value, wait_unload: bool) -> anyhow::Result<()> {
         }
     }
     println!("{r}");
-    Ok(())
-}
-
-// --- parity: Ollama's vectors against the in-process ones --------------------------------------
-
-fn cos(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>()
-        / (a.iter().map(|x| x * x).sum::<f32>().sqrt() * b.iter().map(|x| x * x).sum::<f32>().sqrt()).max(1e-12)
-}
-
-fn top(q: &[f32], docs: &[Vec<f32>], k: usize, min: f32) -> Vec<usize> {
-    let mut s: Vec<(usize, f32)> = docs.iter().enumerate().map(|(i, d)| (i, cos(q, d))).filter(|(_, c)| *c >= min).collect();
-    s.sort_by(|a, b| b.1.total_cmp(&a.1));
-    s.into_iter().take(k).map(|(i, _)| i).collect()
-}
-
-fn overlap(a: &[usize], b: &[usize]) -> f64 {
-    if a.is_empty() && b.is_empty() {
-        return 1.0;
-    }
-    let inter = a.iter().filter(|x| b.contains(x)).count() as f64;
-    inter / (a.len().max(b.len()) as f64)
-}
-
-fn stats(v: &[f32]) -> Value {
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.total_cmp(b));
-    json!({"min": s.first(), "median": s.get(s.len() / 2), "mean": s.iter().sum::<f32>() / s.len().max(1) as f32})
-}
-
-/// `--parity-embed <memory.db copy>`: the facts and summaries in it, plus fixed queries, embedded by
-/// Ollama and in process (with and without the layer norm). Prints numbers only, never the texts.
-pub async fn parity(cfg: &Value, db: &std::path::Path) -> anyhow::Result<()> {
-    let llm = Ollama::new(cfg);
-    let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut docs: Vec<String> = vec![];
-    for sql in ["SELECT text FROM facts", "SELECT summary FROM conversations WHERE summary IS NOT NULL AND summary != ''"] {
-        let mut st = conn.prepare(sql)?;
-        docs.extend(st.query_map([], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()));
-    }
-    let fixed = ["What's my favourite colour?", "Where do I work?", "What music do I like?", "What did we talk about yesterday?",
-                 "Do I have any pets?", "What am I studying?", "Which games do I play?", "What's my name?",
-                 "Remind me what I said about my exams", "What food do I like?"];
-    // each stored text also stands in as a query for itself (self-retrieval)
-    let queries: Vec<String> = fixed.iter().map(|s| s.to_string()).chain(docs.iter().cloned()).collect();
-    let pre = |p: &str, v: &[String]| v.iter().map(|t| format!("{p}{t}")).collect::<Vec<_>>();
-    let (dq, qq) = (pre("search_document: ", &docs), pre("search_query: ", &queries));
-    let mut od = vec![];
-    for c in dq.chunks(16) { od.extend(llm.embed_ollama(c).await?); }
-    let mut oq = vec![];
-    for c in qq.chunks(16) { oq.extend(llm.embed_ollama(c).await?); }
-
-    let mut out = json!({"docs": docs.len(), "queries": queries.len()});
-    for ln in [false, true] {
-        let mut c = cfg.clone();
-        c["ollama"]["embed_in_process"] = json!(true);
-        c["ollama"]["embed_layer_norm"] = json!(ln);
-        let e = crate::llm::build_local_embedder(&c, 120.0).ok_or_else(|| anyhow::anyhow!("no local embedder (model or DLL missing)"))?;
-        let (ld, lq) = {
-            let e2 = e.clone();
-            let (dq, qq) = (dq.clone(), qq.clone());
-            tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                let mut ld = vec![]; for c in dq.chunks(16) { ld.extend(e2.embed(c)?); }
-                let mut lq = vec![]; for c in qq.chunks(16) { lq.extend(e2.embed(c)?); }
-                Ok((ld, lq))
-            }).await??
-        };
-        let dcos: Vec<f32> = od.iter().zip(&ld).map(|(a, b)| cos(a, b)).collect();
-        let qcos: Vec<f32> = oq.iter().zip(&lq).map(|(a, b)| cos(a, b)).collect();
-        let (mut mixed, mut full) = (vec![], vec![]);
-        for (fact_min, k) in [(0.5f32, 8usize), (0.6, 3)] {
-            for i in 0..queries.len() {
-                let base = top(&oq[i], &od, k, fact_min);
-                mixed.push(overlap(&base, &top(&lq[i], &od, k, fact_min))); // new queries against stored vectors
-                full.push(overlap(&base, &top(&lq[i], &ld, k, fact_min)));  // after a re-embed
-            }
-        }
-        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
-        let exact = |v: &[f64]| v.iter().filter(|x| **x >= 0.999).count();
-        out[if ln { "layer_norm" } else { "plain" }] = json!({
-            "doc_cos": stats(&dcos), "query_cos": stats(&qcos), "pairs_below_0_99": dcos.iter().chain(&qcos).filter(|c| **c < 0.99).count(),
-            "retrieval_mixed": {"mean_overlap": mean(&mixed), "identical": exact(&mixed), "of": mixed.len()},
-            "retrieval_reembedded": {"mean_overlap": mean(&full), "identical": exact(&full), "of": full.len()}});
-    }
-    println!("{out}");
     Ok(())
 }
