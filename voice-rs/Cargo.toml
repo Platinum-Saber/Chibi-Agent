@@ -32,4 +32,5 @@ lto = true
 codegen-units = 1
 
 [features]
-ct2rs = ["dep:ct2rs"]
+# CTranslate2 Whisper (the engine faster-whisper uses), built from source with CUDA: build-ct2.cmd
+ct2 = ["dep:ct2rs"]
