@@ -91,7 +91,7 @@ class TextEnc(nn.Module):
                 e = b(e).masked_fill(mask, 0.0)
             return e
 
-        return enc(text), enc(torch.zeros_like(text))
+        return enc(text).float(), enc(torch.zeros_like(text)).float()
 
 
 class Step(nn.Module):
@@ -103,6 +103,7 @@ class Step(nn.Module):
 
     def forward(self, x, cond, text_c, text_u, t, cfg):
         tr = self.tr
+        x, cond, text_c, text_u, t, cfg = (v.to(DT) for v in (x, cond, text_c, text_u, t, cfg))
         te = tr.time_embed(t)
         xc = tr.input_embed(x, cond, text_c)
         xu = tr.input_embed(x, cond, text_u, drop_audio_cond=True)
@@ -112,7 +113,7 @@ class Step(nn.Module):
             h = blk(h, tt, mask=None, rope=rope)
         out = tr.proj_out(tr.norm_out(h, tt))
         p, p0 = torch.chunk(out, 2, 0)
-        return p + (p - p0) * cfg
+        return (p + (p - p0) * cfg).float()
 
 
 class VocosSpec(nn.Module):
@@ -179,16 +180,16 @@ def prepare(line: str):
 def sample_replica(ids, duration, y0):
     """CFM.sample(batch 1, mask None, euler, sway, cfg) written out with the export wrappers."""
     n = duration
-    cond = torch.zeros(1, n, 100, dtype=DT, device=DEV)
-    cond[:, :cond_frames] = cond_mel.to(DT)
+    cond = torch.zeros(1, n, 100, dtype=torch.float32, device=DEV)
+    cond[:, :cond_frames] = cond_mel.float()
     padded = torch.full((1, n), -1, dtype=torch.long)
     padded[:, : min(n, ids.shape[1])] = ids[:, :n]
     tc, tu = text_enc(padded.to(DEV))
     t = schedule(NFE)
-    y = y0.clone()
+    y = y0.clone().float()
     for k in range(NFE):
-        v = step(y, cond, tc, tu, t[k : k + 1].to(DEV, DT), torch.tensor([CFG], dtype=DT, device=DEV))
-        y = y + (t[k + 1] - t[k]).to(DT) * v
+        v = step(y, cond, tc, tu, t[k : k + 1].to(DEV), torch.tensor([CFG], device=DEV))
+        y = y + (t[k + 1] - t[k]).to(DEV) * v
     out = torch.where(torch.arange(n, device=DEV)[None, :, None] < cond_frames, cond, y)
     return padded, out
 
@@ -249,16 +250,15 @@ if not args.fixtures_only:
     ex_ids[:, :120] = 5
     with torch.no_grad():
         tc, tu = text_enc(ex_ids)
-    ex = dict(x=torch.randn(1, n_ex, 100, device=DEV, dtype=DT), cond=torch.randn(1, n_ex, 100, device=DEV, dtype=DT))
-    sfx = "_fp16" if args.fp16 else ""
+    ex = dict(x=torch.randn(1, n_ex, 100, device=DEV), cond=torch.randn(1, n_ex, 100, device=DEV))
+    sfx = ""
     jobs = [(text_enc, (ex_ids,), f"f5_text{sfx}.onnx", ["ids"], ["text_cond", "text_uncond"],
              {"ids": {1: "n"}, "text_cond": {1: "n"}, "text_uncond": {1: "n"}}),
-            (step, (ex["x"], ex["cond"], tc, tu, torch.tensor([0.5], device=DEV, dtype=DT),
-                    torch.tensor([CFG], device=DEV, dtype=DT)),
+            (step, (ex["x"], ex["cond"], tc, tu, torch.tensor([0.5], device=DEV), torch.tensor([CFG], device=DEV)),
              f"f5_step{sfx}.onnx", ["x", "cond", "text_cond", "text_uncond", "t", "cfg"], ["v"],
              {"x": {1: "n"}, "cond": {1: "n"}, "text_cond": {1: "n"}, "text_uncond": {1: "n"}, "v": {1: "n"}})]
-    if not args.fp16:
-        jobs.append((vspec, (torch.randn(1, 100, 200),), "vocos.onnx", ["mel"], ["real", "imag"],
+    if True:  # Vocos stays fp32 in both
+        jobs.append((vspec, (torch.randn(1, 100, 200, device=DEV),), "vocos.onnx", ["mel"], ["real", "imag"],
                      {"mel": {2: "T"}, "real": {2: "T"}, "imag": {2: "T"}}))
     for mod, inputs, name, ins, outs, axes in jobs:
         t = time.perf_counter()
@@ -268,15 +268,18 @@ if not args.fixtures_only:
     meta["exported"] = [j[2] for j in jobs]
 
     # --- the ONNX graphs against PyTorch, through the same loop, at the fixture lengths -----------
+    # (fp32 only: this onnxruntime is the CPU build; the fp16 graphs are checked by voice-rs on CUDA)
     import onnxruntime as ort
 
     so = ort.SessionOptions()
-    s_text = ort.InferenceSession(str(OUT / f"f5_text{sfx}.onnx"), so, providers=["CPUExecutionProvider"])
-    s_step = ort.InferenceSession(str(OUT / f"f5_step{sfx}.onnx"), so, providers=["CPUExecutionProvider"])
+    lines_to_check = [] if args.fp16 else lines_meta
+    if lines_to_check:
+        s_text = ort.InferenceSession(str(OUT / f"f5_text{sfx}.onnx"), so, providers=["CPUExecutionProvider"])
+        s_step = ort.InferenceSession(str(OUT / f"f5_step{sfx}.onnx"), so, providers=["CPUExecutionProvider"])
     s_voc = ort.InferenceSession(str(OUT / "vocos.onnx"), so, providers=["CPUExecutionProvider"])
-    npdt = np.float16 if args.fp16 else np.float32
+    npdt = np.float32  # the graphs' inputs and outputs are fp32 either way
     checks = []
-    for i, lm in enumerate(lines_meta):
+    for i, lm in enumerate(lines_to_check):
         ids = np.load(FIX / f"line{i}_ids.npy")[None]
         n = ids.shape[1]
         cond = np.zeros((1, n, 100), npdt)
@@ -293,7 +296,8 @@ if not args.fixtures_only:
         gen = y[0, ref_len:].T[None].astype(np.float32)
         re, im = s_voc.run(None, {"mel": gen})
         with torch.no_grad():
-            tre, tim = vspec(torch.from_numpy(gen))
+            tre, tim = vspec(torch.from_numpy(gen).to(DEV))
+            tre, tim = tre.cpu(), tim.cpu()
         c = {"line": i, "frames": n, "mel_max_diff": float(np.abs(y[0].astype(np.float32) - mel_ref).max()),
              "mel_mean_diff": float(np.abs(y[0].astype(np.float32) - mel_ref).mean()),
              "vocos_spec_max_diff": float(max(np.abs(re - tre.numpy()).max(), np.abs(im - tim.numpy()).max()))}

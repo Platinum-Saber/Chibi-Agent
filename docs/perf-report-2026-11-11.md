@@ -118,3 +118,36 @@ The model card's layer norm before normalising changed nothing measurable (cos 0
 | int8 in process | agent +428 MB | 894-924 ms | 15 ms | 380-385 ms |
 
 **Decision:** Ollama keeps the embeddings. The embedding keep-alive follows `[ollama] keep_alive` (120 s) instead of a fixed 30 min (`[ollama] embed_keep_alive` to change it). Each in-process variant that matches the stored vectors holds more memory than Ollama's runner and takes 2.5-3.5x longer cold. The one that is smaller and faster (int8) returns different memories. The downloaded ONNX files (~960 MB in `ChibiAgent\models\nomic-embed-text-v1.5`) aren't used and can be deleted.
+
+## Step 3: F5 through ONNX Runtime from Rust (2026-11-14, in progress)
+
+`tools/export_f5_onnx.py` (run once with the voice venv; `onnx` 1.23.2 from a separate folder on PYTHONPATH) writes `f5_text.onnx` (text encoder, per sentence), `f5_step.onnx` (one CFG velocity evaluation) and `vocos.onnx` (mel to spectrum); `voice-rs/` (`raphael-voice.exe`) does the rest in Rust: pydub's reference clipping, torchaudio's resampler and mel, the text front end, F5's duration rules, the Euler loop over the sway schedule, the inverse STFT, `trim_tail`. ONNX Runtime 1.31 (GPU build, CUDA 12), CUDA DLLs from the voice venv's torch wheel.
+
+**Correctness.**
+- The exporter's replica of `CFM.sample` equals it exactly in fp32 (max diff 0 on four lines).
+- The fp32 graphs in onnxruntime match PyTorch at four lengths that differ from the export example (mel mean 2e-7 to 3e-6).
+- Rust, CPU EP, fp32, against the PyTorch fixtures:
+  - text front end: 50/50 identical (`speakable`, `calm`, characters, ids);
+  - prepared reference clip: bit-identical;
+  - resampler: max 1.2e-7;
+  - durations and ids: identical;
+  - waveform: mean diff 3e-8 to 2e-6 on peaks of 0.07-0.13.
+- Rust, CUDA EP, fp16, against PyTorch fp16 fixtures: waveform mean diff 2e-4 to 2e-3 (about -40 dB), max 0.14. That is fp16 noise: PyTorch's own fp16 loop differs from the fp32-accumulating replica by 0.09-0.46 in the mel.
+- Parity found four bugs, all fixed: CRLF in `vocab.txt`, rjieba keeping `4.99` / `21-29` whole, `audioop.ratecv`'s frame count for pydub's 50 ms silence, an f32 RMS sum.
+
+**Speed and memory.** `raphael-voice.exe bench-f5`, same three lines as `bench_f5.py`, Raphael quit; load includes a first sentence (CUDA kernels):
+
+| | Load | Per sentence (3 lines) | Private loaded | GPU in use | After F5 is dropped |
+|---|---|---|---|---|---|
+| PyTorch worker, fp16 (step 1) | 26.7-32.8 s | 0.77 / 0.79 / 0.88 s | 3.4 GB | 774 MB reserved, 2.0 GB peak | 0 (process ends) |
+| ONNX CUDA fp32 | 12.4 s | 1.35 / 1.92 / 2.09 s | 3.4 GB | +2.3 GB | 1.29 GB stays in the process |
+| ONNX CUDA fp16 (2 runs) | 9.8-10.0 s | 0.80 / 1.02 / 1.13 s | 2.6 GB | +1.3 GB | 1.61 GB stays in the process |
+
+Almost all of a sentence is the 8 transformer steps (fp16: 96-137 ms each, against PyTorch's ~90-110 ms with its fused SDPA attention); text encoder 11-21 ms, Vocos + ISTFT 5-24 ms. CPU EP fp32: 36-64 s a sentence (correctness only).
+
+**Not yet measured:**
+- TensorRT EP (needs TensorRT 10 libraries);
+- I/O binding;
+- ORT's attention fusion.
+
+**So far:** ONNX loads 3x faster and uses 0.8 GB less while loaded, but its sentences are 4-29% slower than PyTorch's. Dropping the sessions leaves 1.3-1.6 GB in the process (the CUDA runtime), so the idle drop still needs a worker process, as planned for step 4e. Listening set: `ChibiAgentoiceench\onnx_cuda16_1_{0,1,2}.wav` against `worker2_{0,1,2}.wav` (PyTorch), same lines, different noise.
