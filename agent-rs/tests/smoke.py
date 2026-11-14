@@ -231,7 +231,8 @@ async def main():
     unl = await wait_for(to_vo, lambda m: isinstance(m, p.Load) and m.t == "unload" and m.what == "all" and m.ts > t0, 5)
     await ov.send(p.encode(p.Command(name="gaming_off")))
     off = await wait_for(to_ov, lambda m: isinstance(m, p.State) and not m.gaming and m.ts > t0 and on and m.ts > on.ts, 30)
-    check(on and hid and unl and off, "gaming mode on and off from the tray")
+    check(on and hid and unl and off, "gaming mode on and off from the tray"
+          + ("" if on and hid and unl and off else f" (missing: {[n for n, v in (('on', on), ('hid', hid), ('unl', unl), ('off', off)) if not v]})"))
 
     # A fullscreen app in front (the overlay reports it) has to stand for 5 s. A film in a browser:
     # gaming mode (quiet), her models stay. A game: the voice unloads. A flip inside 5 s: nothing.

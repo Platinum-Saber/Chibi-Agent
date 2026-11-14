@@ -285,6 +285,7 @@ sequenceDiagram
 
 - **LLM** means both chat models: `qwen3.5-text:4b` for everyday turns (3.1 GB VRAM) and `qwen3.5:4b` while an image is in play (4.0 GB). Only one is loaded at a time; unloading (idle, gaming, memory relief) unloads whichever is in, and the next turn starts on the text model.
 - **Settling (Rust agent, 2026-11-11):** a fullscreen report from the overlay has to stand for 5 s before gaming mode goes on or off (`vram.rs` `SETTLE`); the tray's toggle is immediate. An app is fullscreen only while it has the focus, so working on one monitor with a film on the other used to unload and reload everything at each click between them.
+- **A film is not a game (Rust agent, 2026-11-11):** when the fullscreen app is a browser or video player (`[gaming] keep_models_for`, default in `vram.rs` `KEEP_MODELS_FOR`), gaming mode still hides her and keeps her quiet, but the LLM and voice models stay loaded: a film needs no VRAM, and coming back would cost a cold chat-model load (5.4 s) plus an F5 load. Any other fullscreen app unloads them; a game taking the screen from a film unloads them then. The tray's toggle always unloads.
 - **Before loading the LLM:** check free VRAM with NVML (`pynvml`). If less than 4.2 GB is free, she says so ("Warning. Insufficient memory, Sir. Close …") instead of spilling into RAM.
 
 ## Safety and privacy

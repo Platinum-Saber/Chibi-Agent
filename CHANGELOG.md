@@ -19,6 +19,8 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 ### Agent
 - Her agent is now a Rust program (`agent-rs/`, `bin\raphael-agent.exe`) instead of a Python process: it does everything the Python agent did, with the same tools, memory, Google sign-ins and settings, and, measured side by side, uses 4 MB of memory instead of 43 MB, answers 0.25 s after starting instead of 2.6 s and quits in 6.5 s instead of 14.8 s (`docs/perf-report-2026-11-08.md`). `[processes] agent = "python"` in your `%APPDATA%\ChibiAgent\config.toml` brings back the Python agent; an installer built without a Rust toolchain falls back to it by itself.
 - `Raphael.exe` is a small Rust program now (596 KB instead of 8.4 MB): it starts her in 70 ms instead of 855 ms and no longer unpacks itself into a temp folder, so the "Failed to remove temporary directory" warning is gone for good.
+- Gaming mode follows a fullscreen app only once it has stood for 5 s, so clicking between a fullscreen film on one monitor and work on the other no longer unloads and reloads her models each time. The tray's toggle is still immediate.
+- A fullscreen film (a browser or video player) hides her and keeps her quiet, but her models stay loaded, so she answers at once afterwards. A game still frees the VRAM. `[gaming] keep_models_for` in config.toml lists the film apps.
 - Restart from the tray works with the Rust agent (it used to quit and not come back).
 - Memory writes and tool selection take less time on each turn (memory writes ~6 → ~1.3 ms each).
 - Memory relief no longer freezes her for ~1.9 s while it lists processes (25–35 ms with the Rust module).
