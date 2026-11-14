@@ -150,4 +150,4 @@ Almost all of a sentence is the 8 transformer steps (fp16: 96-137 ms each, again
 - I/O binding;
 - ORT's attention fusion.
 
-**So far:** ONNX loads 3x faster and uses 0.8 GB less while loaded, but its sentences are 4-29% slower than PyTorch's. Dropping the sessions leaves 1.3-1.6 GB in the process (the CUDA runtime), so the idle drop still needs a worker process, as planned for step 4e. Listening set: `ChibiAgentoiceench\onnx_cuda16_1_{0,1,2}.wav` against `worker2_{0,1,2}.wav` (PyTorch), same lines, different noise.
+**So far:** ONNX loads 3x faster and uses 0.8 GB less while loaded, but its sentences are 4-29% slower than PyTorch's. Dropping the sessions leaves 1.3-1.6 GB in the process (the CUDA runtime), so the idle drop still needs a worker process, as planned for step 4e. Listening set: `ChibiAgent\voice\bench\onnx_cuda16_1_{0,1,2}.wav` against `worker2_{0,1,2}.wav` (PyTorch), same lines, different noise.
