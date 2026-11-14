@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 APP = Path(sys.argv[sys.argv.index("--app") + 1]) if "--app" in sys.argv else REPO.parent / "Deployments" / "Raphael"
-EXE = REPO / "voice-rs" / "target" / "release" / "raphael-voice.exe"
+EXE = Path(sys.argv[sys.argv.index("--exe") + 1]) if "--exe" in sys.argv else REPO / "voice-rs" / "target" / "release" / "raphael-voice.exe"
 SABER_CFG = REPO.parent / "ChibiAgent" / "config-saber.toml"
 sys.path.insert(0, str(REPO / "shared"))
 import websockets  # noqa: E402
