@@ -243,3 +243,32 @@ All engines make the same three errors ("Raphael, pause" heard as "Raphael pause
 - VS's own CMake 4.2 and Ninja.
 
 **Runtime:** `cublas64_12.dll`, `cublasLt64_12.dll` and `cudnn64_9.dll` (the voice venv's NVIDIA wheels have them).
+
+## Step 4: the whole voice process in Rust against the Python one (2026-11-14)
+
+`voice-rs/src/voice/`: `raphael-voice.exe` with no command is the voice process, started by the agent with `[processes] voice = "rust"`. It contains:
+- link, player (cpal, the device's mix format), recorder, lip levels;
+- the sentence queue with barge-in, the clip cache (same names and keys as the Python voice's);
+- Kokoro in process, F5 in the TensorRT worker child (ended when idle, in gaming mode, for memory relief);
+- Whisper on CTranslate2 with the Silero VAD (38/40 transcripts identical to faster-whisper's).
+
+`voice-rs/tests/voice_smoke.py` drives either voice with a fake agent, throwaway AppData and Saber's [voice] settings (both on the same TensorRT F5 worker). Every message is checked against the Python protocol. The steps: speak, clip, cached reaction, stop, push-to-talk, voice switch, unload/load, quit. The Rust voice passes all of them. Two runs each, with the 38 clips rendered before the timed sentences:
+
+| | Rust voice | Python voice |
+|---|---|---|
+| Connected to the agent | 0.24-0.25 s | 2.25-2.29 s |
+| Live sentence: request to start of playback (3 sentences x 2 runs) | 514-662 ms (median ~560) | 495-614 ms (median ~536) |
+| Voice process private memory, F5 and Whisper loaded | 1,307-1,308 MB | 1,287-1,318 MB |
+| ... at the end (Kokoro loaded too) | 1,871-1,873 MB | 1,813-1,817 MB |
+| F5 worker (same exe in both) | 3,407-3,420 MB | 3,405-3,477 MB |
+| A sentence while F5 is still starting | spoken by Kokoro | dropped |
+
+An earlier run timed its sentence while both voices were still rendering the 28 reaction clips (603-686 ms against 338-543 ms). That gap came from the timing, not the voices.
+
+**Result:**
+- Start-up is 2 s faster and no Python runs.
+- Speech latency is equal within noise; the models do the work in both.
+- Memory is equal after load and 55-60 MB (3%) higher at the end.
+- The F5 worker and Whisper engine are the same.
+
+**Found on the way:** commit 5800068 left two stray lines in `config.toml`. They were deployed: the Python voice could not start, and the Rust agent read the file as empty. Fixed in 1a254f8; a test now parses `config.toml`, and both Rust loaders log a parse error.

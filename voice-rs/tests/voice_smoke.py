@@ -1,7 +1,8 @@
 """End-to-end check of raphael-voice.exe (the Rust voice process) against the Python protocol, with a fake agent:
 throwaway APPDATA/LOCALAPPDATA (Saber's [voice] settings copied in), a WebSocket hub that plays the agent,
 every message from the voice decoded with shared/chibi_shared/protocol.py (pydantic, extra="forbid").
-It speaks a few lines through the speakers.
+It speaks a few lines through the speakers. --python drives the Python voice (voice/chibi_voice in the
+app's venv) through the same steps, to compare; one JSON line of measurements is printed either way.
     cd agent && uv run --no-sync python ../voice-rs/tests/voice_smoke.py [--app <app folder with voice\\.venv>]
 """
 import asyncio
@@ -28,6 +29,16 @@ tmp = Path(tempfile.mkdtemp(prefix="rs-voice-"))
 shutil.copy(SABER_CFG, tmp / "Roaming" / "ChibiAgent" / "config.toml")
 env = dict(os.environ, APPDATA=str(tmp / "Roaming"), LOCALAPPDATA=str(tmp / "Local"))
 ok = True
+PY = "--python" in sys.argv
+
+
+def tree_mb(pid):
+    """Private MB per process: the voice, its children (F5 worker, a venv python's real interpreter) and theirs."""
+    ps = (f"$p = @({pid}) + @(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}' | % ProcessId);"
+          "$p += @($p | % { Get-CimInstance Win32_Process -Filter \"ParentProcessId=$_\" | % ProcessId });"
+          "($p | Select-Object -Unique | % { $q = Get-Process -Id $_ -ErrorAction SilentlyContinue; "
+          "if ($q) { \"$($q.ProcessName)=$([int]($q.PrivateMemorySize64/1MB))\" } }) -join ' '")
+    return subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.strip()
 
 
 def check(cond, what):
@@ -55,10 +66,16 @@ async def main():
     port = server.sockets[0].getsockname()[1]
     (tmp / "Local" / "ChibiAgent" / "run.json").write_text(json.dumps({"port": port, "token": "t0k"}))
     log = open(tmp / "voice.log", "w", encoding="utf-8")
-    proc = subprocess.Popen([str(EXE), "--root", str(APP)], env=env, stdout=log, stderr=subprocess.STDOUT)
+    if PY:
+        cmd, cwd = [str(APP / "voice" / ".venv" / "Scripts" / "python.exe"), "-m", "chibi_voice"], str(APP / "voice")
+    else:
+        cmd, cwd = [str(EXE), "--root", str(APP)], None
+    proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=cwd)
+    M = {"engine": "python" if PY else "rust"}
     t0 = time.perf_counter()
     await asyncio.wait_for(connected.wait(), 30)
-    check(True, f"connected in {time.perf_counter() - t0:.1f}s")
+    M["connect_s"] = round(time.perf_counter() - t0, 2)
+    check(True, f"connected in {M['connect_s']}s")
     ws = conn["ws"]
 
     async def wait_for(pred, timeout):
@@ -81,6 +98,22 @@ async def main():
 
     # 2. wait for F5 and her clips, then a clip and a cached reaction
     await asyncio.sleep(25)
+    # all 38 clips rendered (both voices render them after F5 loads, holding the TTS), then quiet
+    cdir = tmp / "Local" / "ChibiAgent" / "clips"
+    t = time.monotonic()
+    while time.monotonic() - t < 90 and (len(list(cdir.glob("*.wav"))) if cdir.exists() else 0) < 38:
+        await asyncio.sleep(0.5)
+    await asyncio.sleep(2)
+    M["private_after_load"] = tree_mb(proc.pid)
+    lat = []
+    for i, line in enumerate(["Notice. The second sentence is synthesised live.", "Understood. Your meeting starts at ten.",
+                              "Warning. The battery is below twenty percent."]):
+        t2 = time.time() * 1000
+        await ws.send(p.encode(p.Speak(utt_id=f"live{i}", text=line)))
+        st = await wait_for(lambda m, i=i: isinstance(m, p.SpeakState) and m.utt_id == f"live{i}" and m.state == "start", 60)
+        lat.append(round(st.ts - t2) if st else None)
+        await wait_for(lambda m, i=i: isinstance(m, p.SpeakState) and m.utt_id == f"live{i}" and m.state in ("end", "cancel"), 60)
+    M["live_sentence_start_ms"] = lat
     await ws.send(p.encode(p.Speak(utt_id="u2", text="Answer.", clip="Answer.")))
     await ws.send(p.encode(p.Speak(utt_id="react-1", text="Hm?", clip="Hm?", only_cached=True)))
     e2 = await wait_for(lambda m: isinstance(m, p.SpeakState) and m.utt_id == "u2" and m.state == "end", 60)
@@ -123,9 +156,8 @@ async def main():
     e6 = await wait_for(lambda m: isinstance(m, p.SpeakState) and m.utt_id == "u6" and m.state == "end", 60)
     check(e6, "speaks after unload and load")
 
-    priv = subprocess.run(["powershell", "-NoProfile", "-Command", f"[int]((Get-Process -Id {proc.pid}).PrivateMemorySize64/1MB)"],
-                          capture_output=True, text=True).stdout.strip()
-    print(f"raphael-voice private memory: {priv} MB")
+    M["private_end"] = tree_mb(proc.pid)
+    print(json.dumps(M))
 
     # 7. quit
     await ws.send(p.encode(p.Quit()))
