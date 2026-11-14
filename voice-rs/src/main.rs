@@ -244,6 +244,14 @@ fn stt_ct2(args: &[String]) -> anyhow::Result<()> {
     let before = private_mb();
     let t0 = Instant::now();
     let mut w = whisper::ct2::WhisperCt2::open(&dir, cuda)?;
+    if !args.iter().any(|a| a == "--no-vad") {
+        let (dll, dirs) = ort_paths(args);
+        let env = f5::ort_env(&dll, &dirs)?;
+        // faster-whisper's own copy of the model, in the voice venv (MIT, silero-vad)
+        let model = PathBuf::from(opt(args, "--vad-model").unwrap_or(
+            r"D:\Projects\Chibi-Agent-Project\Deployments\Raphael\voice\.venv\Lib\site-packages\faster_whisper\assets\silero_vad_v6.onnx".into()));
+        w.vad = Some(whisper::vad::Vad::open(&model, env)?);
+    }
     let _ = w.transcribe(&vec![0f32; 16000], whisper::HOTWORDS)?;
     let load_s = t0.elapsed().as_secs_f64();
     let items: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(set.join("set.json"))?)?;
@@ -257,7 +265,7 @@ fn stt_ct2(args: &[String]) -> anyhow::Result<()> {
         clips.push(json!({"file": f, "text": text, "ms": (t.elapsed().as_secs_f64() * 10000.0).round() / 10.0,
                           "features_ms": tm.features_ms.round(), "decoder_ms": tm.decoder_ms.round(), "tokens": tm.tokens}));
     }
-    let r = json!({"engine": format!("whisper ct2rs ({})", if cuda { "cuda int8_float16" } else { "cpu int8" }),
+    let r = json!({"engine": format!("whisper ct2rs ({}{})", if cuda { "cuda int8_float16" } else { "cpu int8" }, if w.vad.is_some() { ", vad" } else { "" }),
                    "load_s": (load_s * 100.0).round() / 100.0, "private_mb": {"before": before, "loaded_and_used": private_mb()}, "clips": clips});
     std::fs::write(&out, serde_json::to_string_pretty(&r)?)?;
     println!("wrote {}", out.display());

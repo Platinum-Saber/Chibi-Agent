@@ -17,6 +17,8 @@ pub struct WhisperCt2 {
     tok: tokenizers::Tokenizer,
     feats: Features,
     eot: u32,
+    /// faster-whisper's vad_filter=True: only the speech goes to the model
+    pub vad: Option<super::vad::Vad>,
 }
 
 impl WhisperCt2 {
@@ -29,12 +31,20 @@ impl WhisperCt2 {
         };
         let tok = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!("tokenizer.json: {e}"))?;
         let eot = tok.token_to_id("<|endoftext|>").ok_or_else(|| anyhow!("no <|endoftext|>"))?;
-        Ok(WhisperCt2 { model: Whisper::new(dir, cfg)?, tok, feats: Features::default(), eot })
+        Ok(WhisperCt2 { model: Whisper::new(dir, cfg)?, tok, feats: Features::default(), eot, vad: None })
     }
 
     pub fn transcribe(&mut self, audio: &[f32], hotwords: &str) -> anyhow::Result<(String, Timing)> {
         let mut tm = Timing { features_ms: 0.0, encoder_ms: 0.0, decoder_ms: 0.0, tokens: 0 };
         let t = Instant::now();
+        let speech;
+        let audio = match self.vad.as_mut() {
+            Some(v) => { speech = v.collect(audio)?; &speech[..] }
+            None => audio,
+        };
+        if audio.is_empty() {
+            return Ok((String::new(), tm)); // no speech: faster-whisper transcribes nothing
+        }
         let mut feats = self.feats.compute(audio);
         tm.features_ms = t.elapsed().as_secs_f64() * 1e3;
         let tok = |s: &str| self.tok.id_to_token(self.tok.token_to_id(s).unwrap_or(0)).unwrap_or_default();

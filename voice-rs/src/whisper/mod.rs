@@ -6,6 +6,7 @@
 
 #[cfg(feature = "ct2")]
 pub mod ct2;
+pub mod vad;
 
 use std::path::Path;
 use std::sync::Arc;
