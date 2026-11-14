@@ -214,3 +214,32 @@ aphael-voice.exe`; Saber's config `f5_engine = 'onnx'`, backup `config.toml.bak-
 | Rust (2 runs) | 2.42-2.50 s | 1.06-1.07 / 2.05-2.08 / 2.49-2.76 / 0.48-0.51 s | 395 / 629 MB |
 
 **Result:** the same audio and memory; the model's inference dominates and runs in the same ONNX Runtime. The load is 0.8 s shorter and the first line 0.4 s shorter (Python's phonemizer and onnxruntime start-up). The later lines are within noise.
+
+## Step 4d: speech to text in Rust, two engines against faster-whisper (2026-11-14)
+
+**Test set:** `raphael-voice.exe make-stt-set` renders 20 typical commands (with "Raphael", "Saber", "status report") in two Kokoro voices (am_adam, bf_emma), with 0.5 s of silence either side, at 16 kHz: 40 clips, 244 words. **Scoring:** `spikes/perf/stt_compare.py score` (word error rate; case, punctuation, digits and US/UK spelling are not errors). Raphael quit; two runs each.
+
+**Engines:**
+- **faster-whisper**, as `voice/chibi_voice/stt.py` runs it: small.en int8_float16 on CUDA, beam 1, VAD, hotwords.
+- **ONNX:** onnx-community/whisper-small.en fp16 (encoder, decoder, decoder-with-past; the merged decoder fails to load in ONNX Runtime 1.31) on ONNX Runtime 1.31 CUDA. Greedy decoding, no timestamps, the key/value cache kept on the GPU with I/O binding. "Lean": CUDA arena by request, no memory pattern, no CPU arena.
+- **ct2rs:** CTranslate2 (`ct2rs` 0.11.1, built from source with CUDA 12.8 + cuDNN 9 by `voice-rs/build-ct2.cmd`, MSVC 14.44), with the same model files, int8_float16, prompt with hotwords, timestamps and suppression as faster-whisper's generate call. Features from a Rust port of faster-whisper's FeatureExtractor.
+- Neither Rust path has the Silero VAD yet: the clips are clean, and VAD only trims their silence.
+
+| | WER | Median / max per clip | Load (incl. first run) | Private memory |
+|---|---|---|---|---|
+| faster-whisper (Python) | 1.2% (3/244) | 190-201 / 232-238 ms | 4.2-5.5 s | 1.38-1.57 GB |
+| ONNX Runtime, cache copied each step | 1.2% | 645-728 / 887-1016 ms | 5.8-6.3 s | 4.1-4.2 GB |
+| ONNX Runtime, I/O binding | 1.2% | 168 / 240 ms | 5.1-5.4 s | 3.44-3.50 GB |
+| ONNX Runtime, I/O binding, lean | 1.2% | 172 / 240-260 ms | 5.5 s | 2.98-2.99 GB |
+| **ct2rs (CTranslate2), CUDA int8_float16** | **1.2%** | **181-186 / 233-261 ms** | **2.8-5.3 s** | **1.56 GB** |
+
+All engines make the same three errors ("Raphael, pause" heard as "Raphael paused", "switch" as "switched" twice). Their transcripts differ from faster-whisper's only in punctuation and case: 32-33 of 40 are identical character for character.
+
+**Chosen: ct2rs.** It matches faster-whisper's accuracy and memory, is 3-10% faster, and runs without Python. The ONNX path is 5-10% faster again but holds 1.4-1.9 GB more (the CUDA libraries and three sessions), and memory is half the goal.
+
+**Build cost:**
+- NVIDIA's CUDA 12.8 component zips (nvcc, cudart, CCCL, cuBLAS, cuRAND, nvtx, cuDNN 9.10; about 1.4 GB in `ChibiAgent\cuda-12.8`, nothing installed);
+- MSVC v143 14.44 in Build Tools (nvcc 12.8's front end crashes on MSVC 14.51 / VS 2026 headers);
+- VS's own CMake 4.2 and Ninja.
+
+**Runtime:** `cublas64_12.dll`, `cublasLt64_12.dll` and `cudnn64_9.dll` (the voice venv's NVIDIA wheels have them).

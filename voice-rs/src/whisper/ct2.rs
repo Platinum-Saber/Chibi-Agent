@@ -8,8 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::anyhow;
-use ct2rs::sys::{StorageView, Whisper};
-use ct2rs::{ComputeType, Config, Device, WhisperOptions};
+use ct2rs_sys::{ComputeType, Config, Device, StorageView, Whisper, WhisperOptions};
 
 use super::{Features, Timing, FRAMES};
 

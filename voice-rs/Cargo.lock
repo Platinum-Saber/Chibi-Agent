@@ -1371,6 +1371,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ct2rs",
+ "ct2rs-sys",
  "fancy-regex 0.14.0",
  "hound",
  "libloading 0.8.9",

@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 ct2rs = { version = "0.11.1", default-features = false, features = ["whisper", "cuda", "cudnn", "ruy", "cuda-small-binary"], optional = true }
+# the low-level Whisper (features in, token ids out), as faster-whisper calls CTranslate2
+ct2rs-sys = { version = "0.11.1", optional = true, default-features = false }
 fancy-regex = "0.14"
 hound = "3.5"
 libloading = "0.8"
@@ -33,4 +35,4 @@ codegen-units = 1
 
 [features]
 # CTranslate2 Whisper (the engine faster-whisper uses), built from source with CUDA: build-ct2.cmd
-ct2 = ["dep:ct2rs"]
+ct2 = ["dep:ct2rs", "dep:ct2rs-sys"]
