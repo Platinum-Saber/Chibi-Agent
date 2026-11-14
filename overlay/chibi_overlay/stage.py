@@ -612,10 +612,12 @@ class Stage:
 
     # --- mouse (desktop physical px) ---------------------------------------------------------
     def hit_overlay(self, x: float, y: float) -> str | None:
-        for name, (l, t, r, b) in self.ov.rects.items():
-            if l <= x <= r and t <= y <= b:
-                return name
-        return None
+        """The overlay part under (x, y). Parts nest (the Yes/No buttons sit inside the card), so the
+        smallest one wins: taking the first match answered "hud" for a click on Yes, and the confirm
+        card could not be answered by click (2026-11-15)."""
+        hits = [(abs(r - l) * abs(b - t), name) for name, (l, t, r, b) in self.ov.rects.items()
+                if l <= x <= r and t <= y <= b]
+        return min(hits)[1] if hits else None
 
     def press_at(self, x: float, y: float, alt: bool = False) -> None:
         """A left press; `alt` held: dragging her sets a new home spot where she's dropped."""

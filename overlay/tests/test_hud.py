@@ -138,3 +138,22 @@ def test_only_the_window_with_her_feet_draws_and_records_the_confirm():
     for k in ("yes", "no", "hud"):
         x0, _, x1, _ = st.ov.rects[k]
         assert 0 <= x0 and x1 <= 1000, f"{k} recorded off her monitor: {st.ov.rects[k]}"
+
+
+def test_a_click_on_yes_answers_the_confirm_not_the_card():
+    """The card ("hud") is recorded before its buttons and contains them: the first match used to win,
+    so a click on Yes hit the card and the confirm could not be answered (2026-11-15)."""
+    from types import SimpleNamespace as NS
+    from chibi_overlay.stage import Stage as RealStage
+    target, st = Img(), Stage()
+    st.ov.hud, st.ov.confirm = None, NS(summary="Run: shutdown /s /t 0", detail="")
+    painter = hud.Painter(target, (0, 0), 1.0, st)
+    p = QPainter(target.img)
+    painter._panel(p, st, 400, 300, 60, 320)
+    p.end()
+    assert list(st.ov.rects)[0] == "hud"  # the order that hid the buttons
+    for k in ("yes", "no"):
+        x0, y0, x1, y1 = st.ov.rects[k]
+        assert RealStage.hit_overlay(st, (x0 + x1) / 2, (y0 + y1) / 2) == k
+    hx0, hy0, _, _ = st.ov.rects["hud"]
+    assert RealStage.hit_overlay(st, hx0 + 3, hy0 + 3) == "hud"  # the card's edge is still the card
