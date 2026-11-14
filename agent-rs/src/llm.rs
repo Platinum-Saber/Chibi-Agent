@@ -21,6 +21,7 @@ pub struct Ollama {
     vision_model: String,
     embed_model: String,
     embed_options: Value,
+    embed_keep_alive: String,
     keep_alive: String,
     keep_alive_s: f64,
     options: Value,
@@ -99,6 +100,8 @@ impl Ollama {
             text_model: Mutex::new(text), vision_model: vision,
             embed_model: cfg_str(cfg, "ollama", "embed_model", "nomic-embed-text").to_string(),
             embed_options: if on_gpu { json!({}) } else { json!({"num_gpu": 0}) },
+            // how long Ollama keeps the embedding runner (~408 MB private) after a call
+            embed_keep_alive: cfg_str(cfg, "ollama", "embed_keep_alive", "30m").to_string(),
             keep_alive_s: seconds(&ka), keep_alive: ka, options,
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(300)).build().unwrap(),
             vision_until: Mutex::new(None), on_vision: Mutex::new(false),
@@ -230,7 +233,7 @@ impl Ollama {
         let prefix = if query { "search_query: " } else { "search_document: " };
         let input: Vec<String> = texts.iter().map(|t| format!("{prefix}{t}")).collect();
         let v: Value = self.http.post(format!("{}/api/embed", self.url))
-            .json(&json!({"model": self.embed_model, "input": input, "keep_alive": "30m", "options": self.embed_options}))
+            .json(&json!({"model": self.embed_model, "input": input, "keep_alive": self.embed_keep_alive, "options": self.embed_options}))
             .send().await?.error_for_status()?.json().await?;
         Ok(v["embeddings"].as_array().cloned().unwrap_or_default().iter()
             .map(|e| e.as_array().cloned().unwrap_or_default().iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())

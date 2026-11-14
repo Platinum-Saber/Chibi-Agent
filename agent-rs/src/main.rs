@@ -8,6 +8,7 @@
 //! tools behind the confirmation gate, reminders, tray quit/restart/mute. Not in it: the Google
 //! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
 
+mod bench;
 mod briefing;
 mod control;
 mod google;
@@ -61,6 +62,9 @@ async fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let root = root_dir();
     let cfg = util::load_config(&root);
+    if std::env::args().any(|a| a == "--bench-embed") {
+        return bench::embed(&cfg, std::env::args().any(|a| a == "--wait-unload")).await;
+    }
     tools::configure(&cfg);
     vram::configure(&cfg);
     util::LOG_CONTENT.store(cfg["logging"]["content"].as_bool().unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
