@@ -272,3 +272,19 @@ An earlier run timed its sentence while both voices were still rendering the 28 
 - The F5 worker and Whisper engine are the same.
 
 **Found on the way:** commit 5800068 left two stray lines in `config.toml`. They were deployed: the Python voice could not start, and the Rust agent read the file as empty. Fixed in 1a254f8; a test now parses `config.toml`, and both Rust loaders log a parse error.
+
+### Live, deployed, Rust voice (2026-11-15, 00:30 start, one session of 8 turns)
+
+From Saber's `voice.log` and `agent.log`:
+- **Start-up:** the voice was connected 0.8 s after the agent; Whisper loaded on CUDA in 4.5 s, F5's TensorRT worker in 15.2 s; all 38 clips rendered; no errors.
+
+| | Python voice (earlier sessions) | Rust voice |
+|---|---|---|
+| Release to first audio, median | 2.08 s (last 30 turns), 2.01 s (452 turns) | 2.10 s (8 turns; 2.01 s without the first screenshot, a cold vision-model load at 10.7 s) |
+| Transcript time, median | 310 ms (last 30), 360 ms (all) | 398 ms (217-483) |
+| Whisper load | 5.3-6.5 s | 4.5 s |
+| F5 load | 11.7-13.4 s (PyTorch in process) | 15.2 s (TensorRT worker; 9.8-10.1 s in the bench) |
+
+- **Memory relief, during the session:** RAM 91-93%. Private memory: chat runner 8.1 GB, F5 worker 3.5 GB, Rust voice 1.3 GB, Godot 0.8 GB.
+- **Turn speed** is unchanged; the models set it.
+- **Transcript time** is higher in this small sample than the test set showed (ct2rs 181-186 ms against faster-whisper's 190-201 ms there). Worth watching over more sessions.
