@@ -76,7 +76,8 @@ if (Test-Path $cargo) {
     try {
         $cuda = if ($env:CHIBI_CUDA) { $env:CHIBI_CUDA } else { Join-Path (Split-Path $Root -Parent) "ChibiAgent\cuda-12.8" }
         if (Test-Path (Join-Path $cuda "bin\nvcc.exe")) {
-            & cmd.exe /c "build-ct2.cmd `"$cuda`""
+            # full path: cmd.exe starts in the process's folder, not PowerShell's location
+            & cmd.exe /c "`"$(Join-Path $Root 'voice-rs\build-ct2.cmd')`" `"$cuda`""
         } else {
             Write-Warning "No CUDA tree at ${cuda}: raphael-voice.exe is built without Whisper ([processes] voice = `"rust`" needs it)"
             & $cargo build --release
