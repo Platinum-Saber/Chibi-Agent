@@ -199,4 +199,4 @@ Saber listened to the same-noise set and approved TensorRT. Between the two Tens
 | After the worker ends | voice process 23 MB | voice process 22 MB |
 | Pipe cost a call | 0.55-0.97 ms | 0.43 ms |
 
-Not yet seen live.
+Deployed 2026-11-14 (`binaphael-voice.exe`; Saber's config `f5_engine = 'onnx'`, backup `config.toml.bak-20261114`). The deployed voice package with that config: worker loaded in 14.6 s, a 3.25 s line in 0.34 s. Not yet seen in a live session.
