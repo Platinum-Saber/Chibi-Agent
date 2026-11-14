@@ -80,6 +80,15 @@ pub fn run(dir: &Path, ep: Ep, dll: &Path, dirs: &[PathBuf]) -> anyhow::Result<V
     f.nfe = meta["nfe"].as_u64().unwrap_or(8) as usize;
     let cfg_ref = rep_reference(&meta)?;
     let r = f.reference(&cfg_ref.0, &cfg_ref.1)?;
+    {
+        // the prepared clip itself, sample by sample, and where it first differs
+        let mine = audio::prepare_reference(&audio::Pcm::read_wav(&cfg_ref.0)?).to_f32();
+        let first = mine.iter().zip(&py_proc).position(|(a, b)| a != b);
+        let mut d = diff(&mine, &py_proc);
+        d["first_diff_at"] = json!(first);
+        d["src_len"] = json!(audio::Pcm::read_wav(&cfg_ref.0)?.s.len());
+        rep["prepared_clip"] = d;
+    }
     rep["reference_chain"] = json!({
         "processed_len": [ (r.processed_s * rate as f64).round(), py_proc.len() ],
         "rms": [r.rms, rms], "ref_len": [r.ref_len, meta["ref_len"]], "cond_frames": [r.mel.len(), meta["cond_frames"]],

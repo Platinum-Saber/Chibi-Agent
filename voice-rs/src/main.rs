@@ -34,7 +34,7 @@ fn opt(args: &[String], name: &str) -> Option<String> {
 
 fn ort_paths(args: &[String]) -> (PathBuf, Vec<PathBuf>) {
     let dll = opt(args, "--ort").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(
-        r"D:\Projects\Chibi-Agent-Project\ChibiAgent\ort\1.31.0-gpu\onnxruntime-win-x64-gpu-1.31.0\lib\onnxruntime.dll"));
+        r"D:\Projects\Chibi-Agent-Project\ChibiAgent\ort\1.31.0-gpu\onnxruntime-win-x64-gpu_cuda12-1.31.0\lib\onnxruntime.dll"));
     let dirs = opt(args, "--cuda-dirs").map(|s| s.split(';').map(PathBuf::from).collect()).unwrap_or_else(|| vec![PathBuf::from(
         r"D:\Projects\Chibi-Agent-Project\Deployments\Raphael\voice\.venv\Lib\site-packages\torch\lib")]);
     (dll, dirs)

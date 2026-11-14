@@ -227,7 +227,10 @@ pub fn chars(text: &str) -> Vec<String> {
     let mut i = 0;
     while i < cs.len() {
         if cs[i].is_ascii_alphanumeric() {
-            let j = (i..cs.len()).find(|&k| !cs[k].is_ascii_alphanumeric()).unwrap_or(cs.len());
+            // rjieba keeps "4.99" and "21-29" whole: '.' or '-' between two digits continues the run
+            let joins = |k: usize| matches!(cs[k], '.' | '-') && k > 0 && cs[k - 1].is_ascii_digit()
+                && cs.get(k + 1).is_some_and(|c| c.is_ascii_digit());
+            let j = (i..cs.len()).find(|&k| !cs[k].is_ascii_alphanumeric() && !joins(k)).unwrap_or(cs.len());
             if j - i > 1 {
                 if let Some(last) = out.last() {
                     if !matches!(last.as_str(), " " | ":" | "'" | "\"") {
@@ -250,7 +253,9 @@ pub struct Vocab(HashMap<String, i64>);
 impl Vocab {
     /// vocab.txt: one entry per line, its index is the line number (line 0 is a space).
     pub fn parse(txt: &str) -> Vocab {
-        Vocab(txt.split('\n').enumerate().filter(|(i, l)| !l.is_empty() || *i == 0).map(|(i, l)| (l.to_string(), i as i64)).collect())
+        // a vocab.txt written on Windows has CRLF line ends: the '\r' is not part of the entry
+        Vocab(txt.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).enumerate()
+            .filter(|(i, l)| !l.is_empty() || *i == 0).map(|(i, l)| (l.to_string(), i as i64)).collect())
     }
 
     pub fn len(&self) -> usize {

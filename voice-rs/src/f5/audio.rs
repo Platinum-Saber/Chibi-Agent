@@ -194,8 +194,9 @@ pub fn prepare_reference(a: &Pcm) -> Pcm {
 pub fn silent_frames(n: usize, from: u32, to: u32) -> usize {
     let g = gcd(from as u64, to as u64);
     let (inrate, outrate) = (from as u64 / g, to as u64 / g);
-    // ratecv emits a frame each time its phase counter passes; the count is ceil(n * out / in)
-    ((n as u64 * outrate + inrate - 1) / inrate) as usize
+    // ratecv starts its phase at -out, adds `out` per input frame and emits while it is >= 0
+    // (subtracting `in`): floor((n - 1) * out / in) + 1 frames (551 at 11025 Hz -> 2395 at 48 kHz)
+    if n == 0 { 0 } else { ((n as u64 - 1) * outrate / inrate + 1) as usize }
 }
 
 fn gcd(a: u64, b: u64) -> u64 {

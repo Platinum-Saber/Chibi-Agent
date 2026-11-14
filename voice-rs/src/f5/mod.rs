@@ -130,7 +130,8 @@ impl F5 {
         let prepared = audio::prepare_reference(&pcm);
         let processed_s = prepared.s.len() as f64 / prepared.rate as f64;
         let mut x = prepared.to_f32();
-        let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+        // summed in f64: a running f32 sum over 378k samples drifts (torch sums pairwise)
+        let rms = (x.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / x.len().max(1) as f64).sqrt() as f32;
         if rms < TARGET_RMS {
             x.iter_mut().for_each(|v| *v *= TARGET_RMS / rms);
         }
