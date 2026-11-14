@@ -6,6 +6,7 @@
 mod f5;
 mod kokoro;
 mod parity;
+mod whisper;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -162,6 +163,107 @@ fn kokoro_cmd(args: &[String], parity: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// make-stt-set <out dir>: speech-to-text test clips rendered by Kokoro (16 kHz WAV + set.json).
+fn make_stt_set(args: &[String]) -> anyhow::Result<()> {
+    const SENTENCES: [&str; 20] = [
+        "Raphael, what's on my calendar today?", "Close Spotify.", "Give me a status report.",
+        "Remind me to stretch in ten minutes.", "Open Visual Studio Code.", "What's the weather like tomorrow?",
+        "Raphael, pause the music.", "Turn the volume down a little.", "Read my latest email from the university.",
+        "Saber has a meeting at three thirty.", "Take a screenshot and tell me what you see.", "List my Downloads folder by size.",
+        "How much battery do I have left?", "Remember that my favourite colour is teal.", "What did I ask you to remember yesterday?",
+        "Set a reminder for the deadline on Friday.", "Raphael, switch to gaming mode.", "Copy this text to the clipboard.",
+        "Play something calm while I work.", "Thank you, Raphael. That's all for now."];
+    const VOICES: [&str; 2] = ["am_adam", "bf_emma"];
+    let out = PathBuf::from(&args[1]);
+    std::fs::create_dir_all(&out)?;
+    let sp = PathBuf::from(opt(args, "--site-packages").unwrap_or(
+        r"D:\Projects\Chibi-Agent-Project\Deployments\Raphael\voice\.venv\Lib\site-packages".into()));
+    let (edll, edata) = kokoro::espeak_paths(&sp);
+    let (dll, dirs) = ort_paths(args);
+    let env = f5::ort_env(&dll, &dirs)?;
+    let mut k = kokoro::Kokoro::open(Path::new(r"D:\Projects\Chibi-Agent-Project\ChibiAgent\models\kokoro"), env, &edll, &edata)?;
+    let mut set = vec![];
+    for v in VOICES {
+        for (i, s) in SENTENCES.iter().enumerate() {
+            let wav24 = k.create(s, v, 1.0)?;
+            let mut wav = vec![0f32; 8000];
+            wav.extend(f5::audio::resample(&wav24, 24000, 16000));
+            wav.extend(std::iter::repeat(0.0).take(8000));
+            let name = format!("{v}_{i:02}.wav");
+            let spec = hound::WavSpec { channels: 1, sample_rate: 16000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut w = hound::WavWriter::create(out.join(&name), spec)?;
+            for x in &wav {
+                w.write_sample((x.clamp(-1.0, 1.0) * 32767.0) as i16)?;
+            }
+            w.finalize()?;
+            set.push(json!({"file": name, "text": s, "voice": v, "seconds": wav.len() as f64 / 16000.0}));
+        }
+    }
+    std::fs::write(out.join("set.json"), serde_json::to_string_pretty(&set)?)?;
+    println!("{} clips in {}", set.len(), out.display());
+    Ok(())
+}
+
+/// stt-onnx <set dir> <out.json> [--ep cuda|trt16|cpu] [--whisper-dir d]: the test set through Whisper on ONNX Runtime.
+fn stt_onnx(args: &[String]) -> anyhow::Result<()> {
+    let (set, out) = (PathBuf::from(&args[1]), PathBuf::from(&args[2]));
+    let ep: f5::Ep = opt(args, "--ep").unwrap_or("cuda".into()).parse()?;
+    let dir = PathBuf::from(opt(args, "--whisper-dir").unwrap_or(r"D:\Projects\Chibi-Agent-Project\ChibiAgent\models\whisper-small.en-onnx".into()));
+    let (dll, dirs) = ort_paths(args);
+    let before = private_mb();
+    let t0 = Instant::now();
+    let lean = args.iter().any(|a| a == "--lean");
+    let mut w = whisper::WhisperOnnx::open(&dir, ep, &dll, &dirs, lean)?;
+    let (_, _) = w.transcribe(&vec![0f32; 16000], whisper::HOTWORDS)?; // first run builds the kernels: part of the load
+    let load_s = t0.elapsed().as_secs_f64();
+    let items: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(set.join("set.json"))?)?;
+    let mut clips = vec![];
+    for it in &items {
+        let f = it["file"].as_str().unwrap();
+        let mut r = hound::WavReader::open(set.join(f))?;
+        let audio: Vec<f32> = r.samples::<i16>().map(|s| s.map(|v| v as f32 / 32768.0)).collect::<Result<_, _>>()?;
+        let t = Instant::now();
+        let (text, tm) = w.transcribe(&audio, whisper::HOTWORDS)?;
+        clips.push(json!({"file": f, "text": text, "ms": (t.elapsed().as_secs_f64() * 10000.0).round() / 10.0,
+                          "features_ms": tm.features_ms.round(), "encoder_ms": tm.encoder_ms.round(), "decoder_ms": tm.decoder_ms.round(), "tokens": tm.tokens}));
+    }
+    let r = json!({"engine": format!("whisper onnx ({ep:?}{})", if lean { ", lean" } else { "" }), "load_s": (load_s * 100.0).round() / 100.0,
+                   "private_mb": {"before": before, "loaded_and_used": private_mb()}, "clips": clips});
+    std::fs::write(&out, serde_json::to_string_pretty(&r)?)?;
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
+/// stt-ct2 <set dir> <out.json> [--cpu] [--model-dir d]: the test set through CTranslate2 (ct2rs), as faster-whisper runs it.
+#[cfg(feature = "ct2")]
+fn stt_ct2(args: &[String]) -> anyhow::Result<()> {
+    let (set, out) = (PathBuf::from(&args[1]), PathBuf::from(&args[2]));
+    let cuda = !args.iter().any(|a| a == "--cpu");
+    let dir = PathBuf::from(opt(args, "--model-dir").unwrap_or(
+        r"D:\Projects\Chibi-Agent-Project\ChibiAgent\hf\hub\models--Systran--faster-whisper-small.en\snapshots\d1d751a5f8271d482d14ca55d9e2deeebbae577f".into()));
+    let before = private_mb();
+    let t0 = Instant::now();
+    let mut w = whisper::ct2::WhisperCt2::open(&dir, cuda)?;
+    let _ = w.transcribe(&vec![0f32; 16000], whisper::HOTWORDS)?;
+    let load_s = t0.elapsed().as_secs_f64();
+    let items: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(set.join("set.json"))?)?;
+    let mut clips = vec![];
+    for it in &items {
+        let f = it["file"].as_str().unwrap();
+        let mut r = hound::WavReader::open(set.join(f))?;
+        let audio: Vec<f32> = r.samples::<i16>().map(|s| s.map(|v| v as f32 / 32768.0)).collect::<Result<_, _>>()?;
+        let t = Instant::now();
+        let (text, tm) = w.transcribe(&audio, whisper::HOTWORDS)?;
+        clips.push(json!({"file": f, "text": text, "ms": (t.elapsed().as_secs_f64() * 10000.0).round() / 10.0,
+                          "features_ms": tm.features_ms.round(), "decoder_ms": tm.decoder_ms.round(), "tokens": tm.tokens}));
+    }
+    let r = json!({"engine": format!("whisper ct2rs ({})", if cuda { "cuda int8_float16" } else { "cpu int8" }),
+                   "load_s": (load_s * 100.0).round() / 100.0, "private_mb": {"before": before, "loaded_and_used": private_mb()}, "clips": clips});
+    std::fs::write(&out, serde_json::to_string_pretty(&r)?)?;
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
@@ -172,6 +274,10 @@ fn main() -> anyhow::Result<()> {
             worker::serve(dir, ep, dll, dirs)
         }
         Some("parity-kokoro") if args.len() >= 2 => kokoro_cmd(&args, true),
+        Some("make-stt-set") if args.len() >= 2 => make_stt_set(&args),
+        Some("stt-onnx") if args.len() >= 3 => stt_onnx(&args),
+        #[cfg(feature = "ct2")]
+        Some("stt-ct2") if args.len() >= 3 => stt_ct2(&args),
         Some("bench-kokoro") if args.len() >= 2 => kokoro_cmd(&args, false),
         Some("bench-f5") if args.len() >= 4 => bench(&args[1..]),
         Some("parity") if args.len() >= 2 => {

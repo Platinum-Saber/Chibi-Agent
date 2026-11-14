@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+ct2rs = { version = "0.11.1", default-features = false, features = ["whisper", "cuda", "cudnn", "ruy", "cuda-small-binary"], optional = true }
 fancy-regex = "0.14"
 hound = "3.5"
 libloading = "0.8"
@@ -21,6 +22,7 @@ realfft = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 toml = "0.8"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 zip = { version = "2", default-features = false }
@@ -28,3 +30,6 @@ zip = { version = "2", default-features = false }
 [profile.release]
 lto = true
 codegen-units = 1
+
+[features]
+ct2rs = ["dep:ct2rs"]

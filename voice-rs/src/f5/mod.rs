@@ -64,7 +64,7 @@ pub fn ort_env(dll: &Path, dll_dirs: &[PathBuf]) -> anyhow::Result<&'static ort:
     }).as_ref().map_err(|e| anyhow!("ONNX Runtime from {}: {e}", dll.display()))
 }
 
-fn session(env: &ort::environment::Environment, path: &Path, ep: Ep, cache: &Path) -> anyhow::Result<Session> {
+pub fn session(env: &ort::environment::Environment, path: &Path, ep: Ep, cache: &Path) -> anyhow::Result<Session> {
     let mut b = Session::builder(env)?;
     b = match ep {
         Ep::Cpu => b,
