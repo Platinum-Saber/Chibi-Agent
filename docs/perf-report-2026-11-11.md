@@ -73,3 +73,22 @@ Earlier starts in the log don't show it: their gaming periods are minutes long.
 **Fix (`agent-rs/src/vram.rs`, `SETTLE`):** a fullscreen report has to stand for 5 s before gaming mode follows it, in both directions; a newer report cancels the pending change. Replayed on this start's timings (on 7.5 s, off 1.5, on 6.5, off 3.5, on 6.5, off 1.5, on 2, off) it gives one round instead of four (`gaming_mode_waits_for_the_focus_to_settle`). The tray's toggle is still immediate, and she still hides at once: only the unloading waits. Not yet seen live.
 
 Browser video (decided 2026-11-11, `f87f800`): a fullscreen film in a browser or video player (`[gaming] keep_models_for`) hides her but keeps her models; only another fullscreen app (a game) unloads them. It needs no VRAM, and coming back would cost a cold chat-model load (5.4 s) and an F5 load. Smoke run on `f87f800` (2026-11-14): all pass, the four Fullscreen checks and the tray gaming check included (its failure on 2026-11-11 did not repeat). Not yet seen live.
+
+## Step 1: F5 in its own worker process (2026-11-14)
+
+`voice/chibi_voice/f5_worker.py`; `spikes/perf/bench_f5.py` with the deployed voice venv and Saber's config, Raphael running beside it. Private MB of the bench process (the voice side) and the worker (launcher and interpreter):
+
+| | Before (F5 in process, `BENCH_INPROC=1`) | After (worker) |
+|---|---|---|
+| Before load | 20 | 20 |
+| F5 loaded | 3,770-3,855 | 20 + 3,404 |
+| After 3 lines | 3,348-3,390 | 23 + 3,360 |
+| **F5 unloaded** | **2,811** (torch and CUDA stay) | **23** (worker ended in 0.73 s) |
+| Load | 23.5-29.0 s | 26.7-32.8 s (new interpreter, torch import) |
+| Per sentence (3 lines) | 0.77-0.87 s | 0.77-0.88 s |
+| Pipe cost per call | | 0.55-0.97 ms |
+| VRAM reserved / peak | 774 MB | 774 / 2,002 MB |
+
+- Torch is not imported in the voice process (`torch_in_parent: false`).
+- Not yet measured live: the cost of two copies of cuBLAS/cuDNN while Whisper (voice process, on CUDA) and F5 (worker) are both loaded, estimated +0.3-0.6 GB on 2026-10-27. Before, they shared torch's copy. The saving is when F5 is away: idle after `f5_idle_s`, memory relief, gaming mode.
+- Kept: the idle saving is ~2.8 GB against a load that is ~3 s slower, and Kokoro covers the reload.

@@ -12,6 +12,7 @@ class FakeTts:
     def __init__(self, vcfg=None):
         self.engine, self.kvoice, self.speed, self.ref, self.tuned = "f5", "bf_emma", 0.9, "ref.wav", []
         self.kokoro = self.model = None
+        self.loading = False
 
     @property
     def loaded(self):
@@ -66,7 +67,8 @@ async def test_switch_queued_behind_a_load_renders_clips_once_under_the_new_key(
     a = main.VoiceApp.__new__(main.VoiceApp)
     a.tts, a._bg, a._tts_failed_at = FakeTts(), set(), None
     a._last_voice = tmp_path / "voice_tune.json"
-    a._tts_pool = ThreadPoolExecutor(1)
+    a._tts_pool = a._load_pool = ThreadPoolExecutor(1)
+    a._tts_task = None
     a.clips = ClipCache(tmp_path, a.tts.voice_key())
     a.tts.load()  # F5 loaded; the Customize choice arrives next
     await a.load_tts()

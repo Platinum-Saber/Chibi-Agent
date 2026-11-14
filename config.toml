@@ -31,6 +31,7 @@ reference = ''
 reference_text = ''
 speed = 0.90             # F5's speed (Kokoro speaks at 1.0)
 nfe = 8
+f5_idle_s = 600          # F5's worker process ends after this long without speech (0 keeps it)
 stt_model = "small.en"
 
 [hotkeys]

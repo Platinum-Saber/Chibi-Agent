@@ -1,6 +1,6 @@
 """Her voice: F5-TTS cloned from a reference clip (default voice_f, NFE 8, speed 0.90), or one
 of Kokoro's preset voices (kokoro-onnx on the CPU, chosen in the Customize window). One
-sentence per call."""
+sentence per call. F5 runs in its own worker process (f5_worker.py)."""
 from __future__ import annotations
 
 import contextlib
@@ -9,6 +9,7 @@ import importlib.util
 import io
 import logging
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -214,8 +215,67 @@ def reference_text(wav: Path) -> str:
     raise FileNotFoundError(f"no transcript .txt beside {wav}")
 
 
+class F5Engine:
+    """F5 itself, with torch. It runs in the F5 worker process (f5_worker.py), never in the voice
+    process; the text it gets is already speakable and calm."""
+
+    def __init__(self, ref: str, ref_text: str, speed: float, nfe: int):
+        self.ref, self.ref_text, self.speed, self.nfe = ref, ref_text, speed, nfe
+        self.model = None
+
+    def load(self) -> None:
+        if self.model is not None:
+            return
+        import torch
+
+        from .env import import_f5_api, patch_torchaudio
+        patch_torchaudio()
+        F5TTS = import_f5_api()
+
+        # cuDNN off for torch (only F5 uses torch): Vocos' convolutions run on torch's own
+        # kernels, ~33% faster per sentence on the 4060 Laptop (1.24-1.43 s -> 0.81-0.96 s) and
+        # ~125 MB less RAM (spikes/perf/bench_f5.py, 2026-11-08). cuDNN's autotuner didn't help.
+        torch.backends.cudnn.enabled = F5_CUDNN
+        t0 = time.perf_counter()
+        self.model = F5TTS(model=MODEL, device="cuda" if torch.cuda.is_available() else "cpu")
+        # The first call also computes and caches the reference conditioning.
+        self.synth("Warming up.")
+        log.info("%s loaded in %.1fs", MODEL, time.perf_counter() - t0)
+
+    def synth(self, text: str) -> tuple[np.ndarray, int]:
+        # F5 print()s the reference and the text on every call; keep that out of the log.
+        with contextlib.redirect_stdout(io.StringIO()):
+            fix = self._fix_duration(text)
+            wav, sr, _ = self.model.infer(self.ref, self.ref_text, text, nfe_step=self.nfe,
+                                          speed=self.speed, show_info=lambda *a, **k: None,
+                                          progress=_NoProgress, fix_duration=fix)
+        wav = np.asarray(wav, dtype=np.float32)
+        return (trim_tail(wav, int(sr)) if fix is not None else wav), int(sr)
+
+    def _fix_duration(self, text: str) -> float | None:
+        """F5's total length (reference + line) with room for a short line's last sound, or None
+        to let F5 size it. Mirrors F5's own estimate (f5_tts infer_batch_process), measured on
+        the reference as F5 prepares it (cached by F5)."""
+        n = len(text.encode("utf-8"))
+        if n < 10:
+            return None  # F5 already slows very short lines to 0.3x: they have room
+        from f5_tts.infer.utils_infer import preprocess_ref_audio_text
+        import soundfile as sf
+        ref, ref_text = preprocess_ref_audio_text(self.ref, self.ref_text, show_info=lambda *a, **k: None)
+        ref_s = sf.info(ref).duration
+        est = ref_s / len(ref_text.encode("utf-8")) * n / self.speed
+        return ref_s + est + TAIL_S if est < SHORT_S else None
+
+
 class Tts:
-    def __init__(self, vcfg: dict):
+    """The voice process's TTS. Kokoro runs here; F5 runs in a worker process (`self.model` is
+    its handle while loaded), so unloading F5 ends that process and returns torch's memory.
+
+    Threads: synth/unload/tune run on the voice's tts thread. An F5 `load` may run on another
+    thread (the load takes ~20 s and Kokoro can speak meanwhile): the handle is published only
+    when the load finishes, and an unload during the load cancels it."""
+
+    def __init__(self, vcfg: dict, worker_factory=None):
         # config [voice] f5 = false: Kokoro speaks, F5 never loads. F5 also needs the voice
         # package's `f5` extra (torch, f5-tts; not shipped) and a reference clip with its transcript.
         self.f5_on = bool(vcfg.get("f5", True))
@@ -236,8 +296,18 @@ class Tts:
         self.kvoice = "bf_emma"
         if not self.f5_on:
             self.speed = 1.0  # config's 0.90 is F5's; it drags in Kokoro
-        self.model = None   # F5
-        self.kokoro = None  # kokoro_onnx.Kokoro
+        if worker_factory is None:
+            from .f5_worker import F5Worker as worker_factory
+        self._worker_factory = worker_factory
+        self.model = None      # the F5 worker, once loaded
+        self._pending = None   # an F5 worker still loading
+        self._lock = threading.Lock()
+        self.kokoro = None     # kokoro_onnx.Kokoro
+        self.last_used = time.monotonic()  # last F5 load or sentence (the voice's idle rule)
+        self.crashed = False   # the F5 worker ended on its own
+
+    def _f5_args(self) -> tuple:
+        return self.ref, self.ref_text, self.speed, self.nfe
 
     def tune(self, engine: str, voice: str, speed: float, nfe: int) -> None:
         """Switch voice; the caller (re)loads afterwards. Unknown files leave the old voice.
@@ -255,6 +325,12 @@ class Tts:
         self.engine = engine
         self.speed = min(2.0, max(0.5, float(speed)))
         self.nfe = min(64, max(4, int(nfe)))
+        if engine == "f5" and self.model is not None:  # a loaded worker takes the new voice now
+            try:
+                self.model.call("set", *self._f5_args())
+            except Exception:
+                log.warning("f5 worker did not take the new voice; ending it", exc_info=True)
+                self.unload_f5()
 
     def voice_key(self) -> str:
         """Identifies the voice for the clip cache (changing it re-renders the fixed lines)."""
@@ -267,59 +343,97 @@ class Tts:
     def loaded(self) -> bool:
         return (self.kokoro if self.engine == "kokoro" else self.model) is not None
 
+    @property
+    def loading(self) -> bool:
+        """An F5 worker is starting (on the load thread)."""
+        return self._pending is not None
+
     def load(self) -> None:
         if self.engine == "kokoro":
             self._load_kokoro()
             return
+        if self.model is not None or self._pending is not None:  # loaded, or loading (it takes
+            return                                                # the newest voice when done)
+        t0 = time.perf_counter()
+        w = self._worker_factory()
+        with self._lock:
+            self._pending = w
+        sent = self._f5_args()
+        try:
+            w.start()
+            w.call("set", *sent)
+            w.call("load")
+            if self._f5_args() != sent:  # a voice switch arrived while it loaded
+                w.call("set", *self._f5_args())
+        except Exception:
+            w.close()
+            with self._lock:
+                cancelled = self._pending is not w
+                if not cancelled:
+                    self._pending = None
+            if cancelled:
+                raise TtsUnloaded("F5 load cancelled") from None
+            raise
+        with self._lock:
+            ok = self._pending is w
+            if ok:
+                self._pending, self.model = None, w
+        if not ok:  # unloaded (gaming mode) while it loaded
+            w.close()
+            raise TtsUnloaded("F5 load cancelled")
+        self.last_used = time.monotonic()
+        self.crashed = False
         if self.kokoro is not None:  # back to her own voice: drop Kokoro's ~0.3 GB
             self.kokoro = None
             gc.collect()
-        if self.model is not None:
-            return
-        import torch
+        log.info("tts %s loaded in %.1fs (worker pid %s)", MODEL, time.perf_counter() - t0, w.pid)
 
-        from .env import import_f5_api, patch_torchaudio
-        patch_torchaudio()
-        F5TTS = import_f5_api()
-
-        # cuDNN off for torch (only F5 uses torch here; Whisper's CTranslate2 has its own):
-        # Vocos' convolutions run on torch's own kernels, ~33% faster per sentence on the 4060
-        # Laptop (1.24-1.43 s -> 0.81-0.96 s) and ~125 MB less RAM (spikes/perf/bench_f5.py,
-        # 2026-11-08). cuDNN's autotuner (benchmark=True) didn't help.
-        torch.backends.cudnn.enabled = F5_CUDNN
-        t0 = time.perf_counter()
-        self.model = F5TTS(model=MODEL, device="cuda" if torch.cuda.is_available() else "cpu")
-        # The first call also computes and caches the reference conditioning.
-        self.synth("Warming up.")
-        log.info("tts %s loaded in %.1fs", MODEL, time.perf_counter() - t0)
-
-    def _load_kokoro(self) -> None:
-        """Kokoro runs on the CPU (onnxruntime): F5's GPU memory is given back while it speaks."""
-        if self.model is not None:
-            self.unload_f5()
-        if self.kokoro is not None:
-            return
+    def _new_kokoro(self):
         if self.kokoro_dir is None:
             raise FileNotFoundError("config [voice] kokoro_dir is not set")
         from kokoro_onnx import Kokoro
 
         t0 = time.perf_counter()
-        self.kokoro = Kokoro(str(self.kokoro_dir / f"{KOKORO}.onnx"), str(self.kokoro_dir / "voices-v1.0.bin"))
+        k = Kokoro(str(self.kokoro_dir / f"{KOKORO}.onnx"), str(self.kokoro_dir / "voices-v1.0.bin"))
         log.info("tts %s loaded in %.1fs", KOKORO, time.perf_counter() - t0)
+        return k
+
+    def _load_kokoro(self) -> None:
+        """Kokoro runs on the CPU (onnxruntime): F5's GPU memory is given back while it speaks."""
+        if self.model is not None or self._pending is not None:
+            self.unload_f5()
+        if self.kokoro is None:
+            self.kokoro = self._new_kokoro()
 
     def voices(self) -> list[str]:
         """Kokoro's voice ids (needs it loaded)."""
         return sorted(self.kokoro.get_voices()) if self.kokoro is not None else []
 
-    def unload_f5(self) -> None:
-        if self.model is None:
-            return
-        import torch
+    def can_fallback(self) -> bool:
+        """Kokoro can speak while F5 (re)loads."""
+        return (self.engine == "f5" and self.kokoro_dir is not None
+                and (self.kokoro_dir / f"{KOKORO}.onnx").exists()
+                and importlib.util.find_spec("kokoro_onnx") is not None)
 
-        self.model = None
-        gc.collect()
-        torch.cuda.empty_cache()
-        log.info("tts %s unloaded", MODEL)
+    def synth_fallback(self, text: str) -> tuple[np.ndarray, int]:
+        """One sentence in Kokoro while F5 is away; Kokoro goes again once F5 is back."""
+        k = self.kokoro
+        if k is None:
+            k = self.kokoro = self._new_kokoro()
+        samples, sr = k.create(calm(speakable(text)), voice=self.kvoice, speed=1.0, lang="en-us")
+        return np.asarray(samples, dtype=np.float32), int(sr)
+
+    def unload_f5(self) -> None:
+        with self._lock:
+            pending, self._pending = self._pending, None
+            model, self.model = self.model, None
+        if pending is not None:
+            pending.kill()
+            log.info("tts %s load cancelled", MODEL)
+        if model is None:
+            return
+        model.close()
+        log.info("tts %s unloaded (worker ended)", MODEL)
 
     def unload(self) -> None:
         self.unload_f5()
@@ -338,27 +452,16 @@ class Tts:
         model = self.model
         if model is None:
             raise TtsUnloaded("tts is unloaded")
-        text = calm(speakable(text))
-        # F5 print()s the reference and the text on every call; keep that out of the log.
-        # (Logging holds its own stream, so log lines from other threads still get through.)
-        with contextlib.redirect_stdout(io.StringIO()):
-            fix = self._fix_duration(text)
-            wav, sr, _ = model.infer(self.ref, self.ref_text, text, nfe_step=self.nfe,
-                                     speed=self.speed, show_info=lambda *a, **k: None,
-                                     progress=_NoProgress, fix_duration=fix)
-        wav = np.asarray(wav, dtype=np.float32)
-        return (trim_tail(wav, int(sr)) if fix is not None else wav), int(sr)
-
-    def _fix_duration(self, text: str) -> float | None:
-        """F5's total length (reference + line) with room for a short line's last sound, or None
-        to let F5 size it. Mirrors F5's own estimate (f5_tts infer_batch_process), measured on
-        the reference as F5 prepares it (cached by F5)."""
-        n = len(text.encode("utf-8"))
-        if n < 10:
-            return None  # F5 already slows very short lines to 0.3x: they have room
-        from f5_tts.infer.utils_infer import preprocess_ref_audio_text
-        import soundfile as sf
-        ref, ref_text = preprocess_ref_audio_text(self.ref, self.ref_text, show_info=lambda *a, **k: None)
-        ref_s = sf.info(ref).duration
-        est = ref_s / len(ref_text.encode("utf-8")) * n / self.speed
-        return ref_s + est + TAIL_S if est < SHORT_S else None
+        from .f5_worker import WorkerGone
+        try:
+            data, sr, _secs = model.call("synth", calm(speakable(text)))
+        except WorkerGone as e:
+            log.error("%s", e)
+            with self._lock:
+                if self.model is model:
+                    self.model = None
+            model.close()
+            self.crashed = True
+            raise TtsUnloaded("the F5 worker ended") from e
+        self.last_used = time.monotonic()
+        return np.frombuffer(data, dtype=np.float32).copy(), int(sr)

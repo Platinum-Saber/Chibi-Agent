@@ -11,6 +11,8 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 - F5 loads faster and lighter: imported without its training and transcription stacks (load 37.8 → 22.2 s) and run without cuDNN (0.81–0.96 s per sentence instead of 1.24–1.43 s). F5 is ready 32 s after the voice connects instead of 48 s.
 - numpy's OpenBLAS uses one thread in the voice and overlay processes: about −1.1 GB of RAM in the voice process and −0.56 GB in the overlay. The voice process went from ~6.2 GB to ~3.9 GB after four replies.
 
+- F5 runs in a process of its own, which ends after 10 minutes without speech (`[voice] f5_idle_s`) and gives back about 2.8 GB of RAM; before, unloading F5 kept torch in the voice process. Push-to-talk starts it again, and Kokoro speaks for the ~30 s it takes to load.
+
 ### Bodies
 - The overlay and the 3D renderer draw at 30 fps while she's calm and at 60 fps while she moves (5 fps while the 3D window is hidden). The overlay no longer repaints its window while there's nothing in it to draw, and stays vsync-paced while she's carried, turned, thrown or falling.
 - The 3D body's coat clearance costs 0.3 ms a frame instead of 2.6–2.9 ms.
