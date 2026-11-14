@@ -42,8 +42,6 @@ f5_engine = "torch"
 # onnxruntime_dll = ''    # default: bin\onnxruntime.dll
 # tensorrt_dir = ''       # the folder with nvinfer_10.dll
 # f5_worker_exe = ''      # default: bin\raphael-voice.exe, then voice-rs\target\release
-aphael-voice.exe, then voice-rs	arget
-elease
 stt_model = "small.en"
 
 [hotkeys]

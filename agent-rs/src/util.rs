@@ -77,6 +77,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_shipped_config_parses() {
+        // a broken config.toml reached a deploy once (2026-11-14) and was read as empty
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("config.toml");
+        let s = std::fs::read_to_string(&p).expect("config.toml");
+        if let Err(e) = s.parse::<toml::Table>() {
+            panic!("config.toml does not parse: {e}");
+        }
+    }
+
+    #[test]
     fn a_big_log_is_set_aside_once() {
         let d = std::env::temp_dir().join(format!("rs-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -107,7 +117,15 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
 
 pub fn load_config(root: &Path) -> Value {
     let read = |p: PathBuf| -> toml::Table {
-        std::fs::read_to_string(p).ok().and_then(|s| s.parse::<toml::Table>().ok()).unwrap_or_default()
+        let Ok(s) = std::fs::read_to_string(&p) else { return toml::Table::new() };
+        match s.parse::<toml::Table>() {
+            Ok(t) => t,
+            Err(e) => {
+                // a broken file used to be read as empty without a word (2026-11-14: two stray lines)
+                crate::error!("config", "{} does not parse, its settings are ignored: {e}", p.display());
+                toml::Table::new()
+            }
+        }
     };
     let mut cfg = read(root.join("config.toml"));
     merge(&mut cfg, read(data_dir().join("config.toml")));

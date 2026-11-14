@@ -67,7 +67,13 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
 
 /// The app's config.toml with %APPDATA%\ChibiAgent\config.toml over it (as the agent loads it).
 pub fn load_config(root: &Path) -> toml::Table {
-    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|s| s.parse::<toml::Table>().ok()).unwrap_or_default();
+    let read = |p: PathBuf| -> toml::Table {
+        let Ok(s) = std::fs::read_to_string(&p) else { return toml::Table::new() };
+        s.parse::<toml::Table>().unwrap_or_else(|e| {
+            log("config", &format!("ERROR {} does not parse, its settings are ignored: {e}", p.display()));
+            toml::Table::new()
+        })
+    };
     let mut cfg = read(root.join("config.toml"));
     merge(&mut cfg, read(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("ChibiAgent").join("config.toml")));
     cfg
