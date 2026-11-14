@@ -41,7 +41,9 @@ f5_engine = "torch"
 # f5_onnx_ep = "trt16ln"  # TensorRT fp16 with fp32 layer norms (chosen by ear); trt16, cuda, cpu
 # onnxruntime_dll = ''    # default: bin\onnxruntime.dll
 # tensorrt_dir = ''       # the folder with nvinfer_10.dll
-# f5_worker_exe = ''      # default: binaphael-voice.exe, then voice-rs	argetelease
+# f5_worker_exe = ''      # default: bin\raphael-voice.exe, then voice-rs\target\release
+aphael-voice.exe, then voice-rs	arget
+elease
 stt_model = "small.en"
 
 [hotkeys]
