@@ -118,3 +118,23 @@ def test_confirm_buttons_are_recorded_inside_the_card():
     for k in ("yes", "no"):
         b = st.ov.rects[k]
         assert card[0] <= b[0] and b[2] <= card[2] and card[1] <= b[1] and b[3] <= card[3]
+
+
+def test_only_the_window_with_her_feet_draws_and_records_the_confirm():
+    """Two monitors: her feet on the left one, within 700 px of the right one. The right window used
+    to paint a second card at its own edge and record Yes/No there, so the real card took no clicks."""
+    from types import SimpleNamespace as NS
+    st = Stage()
+    st.feet, st.form, st.size, st.hidden, st.panels_on_chibi = (900.0, 650.0), "chibi", {"chibi": (320.0, 60.0)}, False, True
+    st.transform_progress, st.draw_form = (lambda: None), (lambda: "chibi")
+    st.core = NS(visible=False)
+    st.ov.bubble, st.ov.bubble_until, st.ov.hud = "", 0.0, None
+    st.ov.confirm = NS(summary="Run: shutdown /s", detail="")
+    left, right = Img(1000, 700).img, Img(1000, 700).img  # paint() opens its QPainter on the target
+    for target, origin in ((left, (0, 0)), (right, (1000, 0))):  # the right one paints last
+        p = hud.Painter(target, origin, 1.0, st)
+        assert p.owns_her() == (origin == (0, 0))
+        p.paint()
+    for k in ("yes", "no", "hud"):
+        x0, _, x1, _ = st.ov.rects[k]
+        assert 0 <= x0 and x1 <= 1000, f"{k} recorded off her monitor: {st.ov.rects[k]}"

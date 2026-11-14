@@ -73,6 +73,12 @@ class Painter:
             r = CORE_SIZE_DIP * scale
             st.core.paint(p, QPointF(fx, top - r * 1.15), scale)
         half_w = st.size[st.form][1] / self.dpr
+        if not self.owns_her():
+            # Another monitor's window shows her words and panel. One she's merely near (within
+            # _near_me's 700 px) used to draw a second copy clamped to its own edge and record its
+            # Yes/No rects over the real ones, so the card she showed could not be clicked (2026-11-15).
+            p.end()
+            return
         speech = None
         if st.ov.bubble and now < st.ov.bubble_until and not st.hidden:
             speech = self._bubble(p, st.ov.bubble, fx, top, half_w, h)
@@ -85,6 +91,12 @@ class Painter:
             for k in ("hud", "yes", "no"):
                 st.ov.rects.pop(k, None)
         p.end()
+
+    def owns_her(self) -> bool:
+        """This window's monitor has her feet: it draws (and records the rects of) her words and panel."""
+        x, y = self.stage.feet
+        w, h = self.w.width() * self.dpr, self.w.height() * self.dpr
+        return self.ox <= x < self.ox + w and self.oy <= y < self.oy + h
 
     def _font(self, bold: bool = False) -> QFont:
         b = getattr(getattr(self.stage, "character", None), "behaviour", None)
