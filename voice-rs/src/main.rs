@@ -40,7 +40,7 @@ fn ort_paths(args: &[String]) -> (PathBuf, Vec<PathBuf>) {
     (dll, dirs)
 }
 
-fn write_wav(path: &Path, wav: &[f32]) -> anyhow::Result<()> {
+pub fn write_wav(path: &Path, wav: &[f32]) -> anyhow::Result<()> {
     let spec = hound::WavSpec { channels: 1, sample_rate: f5::audio::SR, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
     let mut w = hound::WavWriter::create(path, spec)?;
     for s in wav {
@@ -109,7 +109,8 @@ fn main() -> anyhow::Result<()> {
         Some("parity") if args.len() >= 2 => {
             let (dll, dirs) = ort_paths(&args);
             let ep: f5::Ep = opt(&args, "--ep").unwrap_or("cpu".into()).parse()?;
-            let rep = parity::run(Path::new(&args[1]), ep, &dll, &dirs)?;
+            let wav_out = opt(&args, "--wav-out").map(|d| (PathBuf::from(d), opt(&args, "--label").unwrap_or(format!("{ep:?}").to_lowercase())));
+            let rep = parity::run(Path::new(&args[1]), ep, &dll, &dirs, wav_out)?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
             Ok(())
         }

@@ -151,3 +151,29 @@ Almost all of a sentence is the 8 transformer steps (fp16: 96-137 ms each, again
 - ORT's attention fusion.
 
 **So far:** ONNX loads 3x faster and uses 0.8 GB less while loaded, but its sentences are 4-29% slower than PyTorch's. Dropping the sessions leaves 1.3-1.6 GB in the process (the CUDA runtime), so the idle drop still needs a worker process, as planned for step 4e. Listening set: `ChibiAgent\voice\bench\onnx_cuda16_1_{0,1,2}.wav` against `worker2_{0,1,2}.wav` (PyTorch), same lines, different noise.
+
+### TensorRT EP (TensorRT 10.16.1 for CUDA 12, from NVIDIA's wheel index; 2026-11-14)
+
+One engine per graph for every length (profiles: frames 64 / 1200 / 4096). The engine is built once and cached in `trt-cache` (1st run: 185 s and 6.4 GB private while building).
+
+| | Load (cached engines) | Per sentence (3 lines) | Private loaded | GPU in use | After drop |
+|---|---|---|---|---|---|
+| PyTorch worker, fp16 | 26.7-32.8 s | 0.77 / 0.79 / 0.88 s | 3.4 GB | 0.8 GB reserved, 2.0 GB peak | 0 (process ends) |
+| ONNX CUDA fp16 | 9.8-10.0 s | 0.80 / 1.02 / 1.13 s | 2.6 GB | +1.3 GB | 1.6 GB |
+| **TensorRT fp16, from the fp16 graph** | **11.3 s** | **0.28 / 0.37 / 0.40 s** | **3.43 GB** | +1.2 GB | 1.8 GB |
+| TensorRT fp16, from the fp32 graph (2 runs) | 14.6-15.7 s | 0.28 / 0.37 / 0.39-0.40 s | 4.05 GB (keeps the 1.3 GB fp32 weights) | +1.2 GB | 1.8 GB |
+
+**Accuracy** (Rust from the fixtures' noise, against PyTorch):
+
+| | Against | Mel mean | Mel max | Wave mean |
+|---|---|---|---|---|
+| ONNX CUDA fp16 | PyTorch fp16 | 1e-3 to 8e-3 | 0.68 | 2e-4 to 2e-3 |
+| TensorRT fp16, fp16 graph | PyTorch fp16 | 3e-3 to 2.5e-2 | 2.06 | 8e-4 to 3e-3 |
+| TensorRT fp16 + fp32 layer norm, fp16 graph | PyTorch fp16 | 3e-3 to 1.6e-2 | 1.26 | 1e-3 to 2e-3 |
+| TensorRT fp16, fp32 graph (with or without fp32 layer norm) | PyTorch fp32 | 4e-3 to 8e-2 | 7.9-8.0 | 8e-4 to 1.1e-2 |
+
+**Result so far:**
+- TensorRT is the only variant faster than PyTorch: 2.2-2.8x per sentence, with a 2.4-2.9x faster load.
+- Built from the fp16 graph, its memory matches PyTorch's.
+- It differs more from PyTorch than plain CUDA does, so it stays off until Saber has listened.
+- Listening set, same noise as PyTorch: `ChibiAgent\voice\bench\listen\same_noise_{0..3}_{pytorch_fp16,onnx_cuda_fp16,tensorrt_fp16,tensorrt_fp16_ln32}.wav`.

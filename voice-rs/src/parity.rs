@@ -31,7 +31,8 @@ fn flat(rows: &[[f32; audio::N_MELS]]) -> Vec<f32> {
     rows.iter().flat_map(|r| r.iter().copied()).collect()
 }
 
-pub fn run(dir: &Path, ep: Ep, dll: &Path, dirs: &[PathBuf]) -> anyhow::Result<Value> {
+/// `wav_out`: (folder, label) to also write each line as PyTorch made it and as Rust makes it from the same noise.
+pub fn run(dir: &Path, ep: Ep, dll: &Path, dirs: &[PathBuf], wav_out: Option<(PathBuf, String)>) -> anyhow::Result<Value> {
     let fix = dir.join("fixtures");
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("f5_meta.json"))?)?;
     let mut rep = json!({});
@@ -115,6 +116,18 @@ pub fn run(dir: &Path, ep: Ep, dll: &Path, dirs: &[PathBuf]) -> anyhow::Result<V
             entry["wav_from_py_mel"] = diff(&wav, &py_wav);
             let wav2 = f.vocode(&r, &mel, &mut tm)?;
             entry["wav_end_to_end"] = diff(&wav2, &py_wav);
+            if let Some((out, label)) = &wav_out {
+                std::fs::create_dir_all(out)?;
+                let py_name = out.join(format!("same_noise_{i}_pytorch_{}.wav", meta["dtype"].as_str().unwrap_or("")));
+                if !py_name.exists() {
+                    crate::write_wav(&py_name, &py_wav)?;
+                }
+                let fixd = lm["fix_duration"].as_f64();
+                let w = if fixd.is_some() { f5::trim_tail(&wav2, audio::SR) } else { wav2.clone() };
+                let pw = if fixd.is_some() { f5::trim_tail(&py_wav, audio::SR) } else { py_wav.clone() };
+                crate::write_wav(&out.join(format!("same_noise_{i}_{label}.wav")), &w)?;
+                crate::write_wav(&py_name, &pw)?;
+            }
             entry["ms"] = json!({"text": tm.text_ms.round(), "steps": tm.steps_ms.round(), "vocos": tm.vocos_ms.round()});
         }
         lines.push(entry);

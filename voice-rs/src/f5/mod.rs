@@ -28,7 +28,7 @@ pub const SWAY: f32 = -1.0;
 pub enum Ep {
     Cpu,
     Cuda,
-    TensorRt { fp16: bool },
+    TensorRt { fp16: bool, ln32: bool }, // ln32: TensorRT keeps layer norms in fp32
 }
 
 impl std::str::FromStr for Ep {
@@ -37,9 +37,10 @@ impl std::str::FromStr for Ep {
         Ok(match s {
             "cpu" => Ep::Cpu,
             "cuda" => Ep::Cuda,
-            "trt" => Ep::TensorRt { fp16: false },
-            "trt16" => Ep::TensorRt { fp16: true },
-            _ => anyhow::bail!("ep: cpu | cuda | trt | trt16"),
+            "trt" => Ep::TensorRt { fp16: false, ln32: false },
+            "trt16" => Ep::TensorRt { fp16: true, ln32: false },
+            "trt16ln" => Ep::TensorRt { fp16: true, ln32: true },
+            _ => anyhow::bail!("ep: cpu | cuda | trt | trt16 | trt16ln"),
         })
     }
 }
@@ -68,12 +69,24 @@ fn session(env: &ort::environment::Environment, path: &Path, ep: Ep, cache: &Pat
     b = match ep {
         Ep::Cpu => b,
         Ep::Cuda => b.with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()]).map_err(|e| anyhow!("{e}"))?,
-        Ep::TensorRt { fp16 } => {
-            std::fs::create_dir_all(cache).ok();
+        Ep::TensorRt { fp16, ln32 } => {
+            // engine cache names hash the graph, not these options: one folder per variant
+            let cache = cache.with_file_name(format!("trt-cache{}", if ln32 { "-ln32" } else { "" }));
+            std::fs::create_dir_all(&cache).ok();
             let c = cache.display().to_string();
+            // one engine for every length: frames 64..4096 (F5's cap), tuned for ~1200 (a sentence)
+            let prof = |n: usize| -> String {
+                match path.file_stem().and_then(|s| s.to_str()) {
+                    Some("f5_text") => format!("ids:1x{n}"),
+                    Some("f5_step") => format!("x:1x{n}x100,cond:1x{n}x100,text_cond:1x{n}x512,text_uncond:1x{n}x512"),
+                    _ => format!("mel:1x100x{n}"),
+                }
+            };
             b.with_execution_providers([
-                ort::ep::TensorRT::default().with_fp16(fp16).with_engine_cache(true).with_engine_cache_path(&c)
-                    .with_timing_cache(true).with_timing_cache_path(&c).build().error_on_failure(),
+                ort::ep::TensorRT::default().with_fp16(fp16).with_layer_norm_fp32_fallback(ln32).with_engine_cache(true).with_engine_cache_path(&c)
+                    .with_timing_cache(true).with_timing_cache_path(&c)
+                    .with_profile_min_shapes(prof(64)).with_profile_opt_shapes(prof(1200)).with_profile_max_shapes(prof(4096))
+                    .build().error_on_failure(),
                 ort::ep::CUDA::default().build().error_on_failure(),
             ]).map_err(|e| anyhow!("{e}"))?
         }
