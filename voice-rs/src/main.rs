@@ -4,6 +4,7 @@
 //!   raphael-voice.exe bench-f5 <config.toml> <f5-onnx dir> <out dir> [--ep cpu|cuda|trt|trt16] [--label x] ...
 
 mod f5;
+mod kokoro;
 mod parity;
 mod worker;
 
@@ -103,6 +104,64 @@ fn bench(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// parity-kokoro <ref dir> | bench-kokoro <out dir>, with [--kokoro-dir d] [--site-packages d]
+fn kokoro_cmd(args: &[String], parity: bool) -> anyhow::Result<()> {
+    let dir = PathBuf::from(opt(args, "--kokoro-dir").unwrap_or(r"D:\Projects\Chibi-Agent-Project\ChibiAgent\models\kokoro".into()));
+    let sp = PathBuf::from(opt(args, "--site-packages").unwrap_or(
+        r"D:\Projects\Chibi-Agent-Project\Deployments\Raphael\voice\.venv\Lib\site-packages".into()));
+    let (edll, edata) = kokoro::espeak_paths(&sp);
+    let (dll, dirs) = ort_paths(args);
+    let env = f5::ort_env(&dll, &dirs)?;
+    let mut r = json!({"stages": {"start": private_mb()}});
+    let t0 = Instant::now();
+    let mut k = kokoro::Kokoro::open(&dir, env, &edll, &edata)?;
+    r["load_s"] = json!((t0.elapsed().as_secs_f64() * 100.0).round() / 100.0);
+    r["stages"]["loaded"] = json!(private_mb());
+    let refdir = PathBuf::from(&args[1]);
+    let meta: serde_json::Value = if parity { serde_json::from_str(&std::fs::read_to_string(refdir.join("fixtures/meta.json"))?)? }
+        else { json!({"voice": "bf_emma", "speed": 1.0, "lines": [
+            "Answer. The report is ready.", "Notice. You have three meetings today, and the first one starts at ten thirty.",
+            "Understood, Saber. I will remind you before the deadline, so there is no need to worry about it.", "Hello."]}) };
+    let (voice, speed) = (meta["voice"].as_str().unwrap_or("bf_emma").to_string(), meta["speed"].as_f64().unwrap_or(1.0) as f32);
+    if parity {
+        let items: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(refdir.join("fixtures/phonemes.json"))?)?;
+        let mut bad = vec![];
+        for it in &items {
+            let text = it["text"].as_str().unwrap_or_default();
+            let ph = k.phonemes(text)?;
+            if ph != it["phonemes"].as_str().unwrap_or_default() {
+                bad.push(json!({"text": text, "rust": ph, "python": it["phonemes"]}));
+            }
+        }
+        r["phonemes"] = json!({"cases": items.len(), "mismatch": bad.len(), "examples": bad.into_iter().take(6).collect::<Vec<_>>()});
+    }
+    let mut lines = vec![];
+    for (i, line) in meta["lines"].as_array().unwrap().iter().enumerate() {
+        let text = f5::text::calm(&f5::text::speakable(line.as_str().unwrap()));
+        let t = Instant::now();
+        let wav = k.create(&text, &voice, speed)?;
+        let s = t.elapsed().as_secs_f64();
+        let mut e = json!({"audio_s": wav.len() as f64 / 24000.0, "synth_s": (s * 1000.0).round() / 1000.0});
+        if parity {
+            let bytes = std::fs::read(refdir.join(format!("fixtures/line{i}.npy")))?;
+            let py: Vec<f32> = npyz::NpyFile::new(&bytes[..])?.into_vec()?;
+            let n = py.len().min(wav.len());
+            let d: Vec<f32> = (0..n).map(|j| (py[j] - wav[j]).abs()).collect();
+            e["len"] = json!([wav.len(), py.len()]);
+            e["max_diff"] = json!(d.iter().cloned().fold(0f32, f32::max));
+            e["mean_diff"] = json!(d.iter().sum::<f32>() / n.max(1) as f32);
+        } else {
+            std::fs::create_dir_all(&refdir)?;
+            write_wav(&refdir.join(format!("kokoro_rust_{i}.wav")), &wav)?;
+        }
+        lines.push(e);
+    }
+    r["lines"] = json!(lines);
+    r["stages"]["after lines"] = json!(private_mb());
+    println!("{}", serde_json::to_string_pretty(&r)?);
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
@@ -112,6 +171,8 @@ fn main() -> anyhow::Result<()> {
             let dir = PathBuf::from(opt(&args, "--dir").ok_or_else(|| anyhow::anyhow!("--dir <f5-onnx graphs>"))?);
             worker::serve(dir, ep, dll, dirs)
         }
+        Some("parity-kokoro") if args.len() >= 2 => kokoro_cmd(&args, true),
+        Some("bench-kokoro") if args.len() >= 2 => kokoro_cmd(&args, false),
         Some("bench-f5") if args.len() >= 4 => bench(&args[1..]),
         Some("parity") if args.len() >= 2 => {
             let (dll, dirs) = ort_paths(&args);

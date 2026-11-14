@@ -199,4 +199,18 @@ Saber listened to the same-noise set and approved TensorRT. Between the two Tens
 | After the worker ends | voice process 23 MB | voice process 22 MB |
 | Pipe cost a call | 0.55-0.97 ms | 0.43 ms |
 
-Deployed 2026-11-14 (`binaphael-voice.exe`; Saber's config `f5_engine = 'onnx'`, backup `config.toml.bak-20261114`). The deployed voice package with that config: worker loaded in 14.6 s, a 3.25 s line in 0.34 s. Not yet seen in a live session.
+Deployed 2026-11-14 (`bin
+aphael-voice.exe`; Saber's config `f5_engine = 'onnx'`, backup `config.toml.bak-20261114`). The deployed voice package with that config: worker loaded in 14.6 s, a 3.25 s line in 0.34 s. Not yet seen in a live session.
+
+## Step 4c: Kokoro in Rust (2026-11-14)
+
+`voice-rs/src/kokoro/`: kokoro-onnx 0.6.1's `Kokoro.create` path ported to Rust. espeak-ng is called through its C API (the same `espeak-ng.dll` and data kokoro-onnx loads, from `espeakng_loader`). phonemizer 3.4's punctuation preserve/restore and line post-processing, kokoro-onnx's batching (`split_phonemes`, `pause_after`), its librosa trim, style rows and the ONNX model (CPU EP, ONNX Runtime 1.31) are in Rust. Reference and fixtures: `spikes/perf/kokoro_fixtures.py` (Kokoro is deterministic: two Python runs are identical). Voice bf_emma, speed 1.0, the same four lines, Raphael quit.
+
+**Parity:** phonemes 47/47 identical (her stock lines plus punctuation, numbers, quotes, accents); audio bit-identical on all four lines (max diff 0).
+
+| | Load | Per line (1.8 / 4.0 / 5.1 / 0.96 s of audio) | Private loaded / after 4 lines |
+|---|---|---|---|
+| Python (kokoro-onnx, 2 runs) | 3.23-3.32 s | 1.46-1.48 / 2.18 / 2.66 / 0.51 s | 394 / 632 MB |
+| Rust (2 runs) | 2.42-2.50 s | 1.06-1.07 / 2.05-2.08 / 2.49-2.76 / 0.48-0.51 s | 395 / 629 MB |
+
+**Result:** the same audio and memory; the model's inference dominates and runs in the same ONNX Runtime. The load is 0.8 s shorter and the first line 0.4 s shorter (Python's phonemizer and onnxruntime start-up). The later lines are within noise.
