@@ -70,6 +70,8 @@ windows = { version = "0.58", features = [
     "Win32_System_Variant",
     "Win32_UI_Shell",
 ] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
 lto = true
