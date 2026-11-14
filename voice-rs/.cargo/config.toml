@@ -1,0 +1,5 @@
+# The C runtime linked in: raphael-agent.exe needs no VCRUNTIME140.dll, so it runs on a PC without
+# the Visual C++ runtime and never picks one up from another program's folder (it loaded the
+# launcher's PyInstaller copy, 2026-11-09).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

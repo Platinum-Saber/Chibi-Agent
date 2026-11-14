@@ -1,0 +1,28 @@
+[package]
+name = "raphael-voice"
+version = "0.1.0"
+edition = "2021"
+description = "Raphael's voice process in Rust (voice/chibi_voice in Python): F5-TTS through ONNX Runtime first"
+
+[[bin]]
+name = "raphael-voice"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+fancy-regex = "0.14"
+hound = "3.5"
+npyz = "0.8"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "cuda", "tensorrt"] }
+rand = "0.8"
+rand_distr = "0.4"
+realfft = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
