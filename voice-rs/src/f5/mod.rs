@@ -172,7 +172,12 @@ impl F5 {
 
     /// Text ids padded to the frame count, and that count (infer_batch_process + CFM.sample).
     pub fn plan(&self, r: &Reference, line: &str) -> (String, Vec<i64>, usize, Option<f64>) {
-        let text = text::calm(&text::speakable(line));
+        self.plan_text(r, &text::calm(&text::speakable(line)))
+    }
+
+    /// `plan` for text already through speakable and calm (the Python voice does that before sending).
+    pub fn plan_text(&self, r: &Reference, text: &str) -> (String, Vec<i64>, usize, Option<f64>) {
+        let text = text.to_string();
         let fix = self.fix_duration(r, &text);
         let local_speed = if text.len() < 10 { 0.3 } else { self.speed as f64 };
         let chars = text::chars(&format!("{}{}", r.ref_text, text));
@@ -258,7 +263,12 @@ impl F5 {
 
     /// One sentence: 24 kHz samples.
     pub fn synth(&mut self, r: &Reference, line: &str, seed: Option<u64>) -> anyhow::Result<(Vec<f32>, Timing)> {
-        let (_, ids, n, fix) = self.plan(r, line);
+        self.synth_text(r, &text::calm(&text::speakable(line)), seed)
+    }
+
+    /// `synth` for text already through speakable and calm.
+    pub fn synth_text(&mut self, r: &Reference, text: &str, seed: Option<u64>) -> anyhow::Result<(Vec<f32>, Timing)> {
+        let (_, ids, n, fix) = self.plan_text(r, text);
         let mut rng = match seed { Some(s) => rand::rngs::StdRng::seed_from_u64(s), None => rand::rngs::StdRng::from_entropy() };
         let y0: Vec<f32> = (0..n * N_MELS).map(|_| StandardNormal.sample(&mut rng)).collect();
         let mut tm = Timing { text_ms: 0.0, steps_ms: 0.0, vocos_ms: 0.0, frames: 0 };

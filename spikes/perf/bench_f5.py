@@ -114,7 +114,7 @@ if INPROC:  # the old unload_f5: the model goes, torch and CUDA stay in the proc
 else:
     R["vram_peak_mb_after_synth"] = tts.model.call("stats").get("vram_peak_mb")
     # the worker's own time per line vs the round trip: the pipe's cost
-    t = time.perf_counter(); data, sr2, inner = tts.model.call("synth", calm(speakable(LINES[0])))
+    t = time.perf_counter(); value, data = tts.model.request("synth", calm(speakable(LINES[0]))); inner = value["secs"]
     R["pipe_overhead_ms"] = round((time.perf_counter() - t - inner) * 1000, 2)
     t = time.perf_counter()
     tts.unload_f5()

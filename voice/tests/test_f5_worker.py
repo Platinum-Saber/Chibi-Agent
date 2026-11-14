@@ -32,8 +32,8 @@ class FakeEngine:
 
 def frames(*reqs) -> io.BytesIO:
     buf = io.BytesIO()
-    for r in reqs:
-        f5_worker._send(buf, r)
+    for cmd, args in reqs:
+        f5_worker._send(buf, {"cmd": cmd, "args": list(args)})
     buf.seek(0)
     return buf
 
@@ -54,18 +54,18 @@ def test_serve_answers_in_order_and_reports_errors():
                            ("synth", ("Hello.",)), ("bogus", ()), ("quit", ()), ("ping", ())),
                     out, FakeEngine)
     r = replies(out)
-    assert r[0] == ("ok", None)
-    assert r[1][0] == "err" and "not loaded" in r[1][1]  # an error is an answer, not the end
-    data, sr, secs = r[3][1]
-    assert sr == 24000 and np.allclose(np.frombuffer(data, np.float32), 0.9) and len(data) == 6 * 4
-    assert r[4][0] == "err" and r[5] == ("ok", None)
+    assert r[0] == ({"status": "ok", "value": None}, b"")
+    assert r[1][0]["status"] == "err" and "not loaded" in r[1][0]["error"]  # an error is an answer, not the end
+    (head, data) = r[3]
+    assert head["value"]["sr"] == 24000 and np.allclose(np.frombuffer(data, "<f4"), 0.9) and len(data) == 6 * 4
+    assert r[4][0]["status"] == "err" and r[5][0] == {"status": "ok", "value": None}
     assert len(r) == 6  # nothing after quit
 
 
 def test_serve_ends_when_the_parent_goes():
     out = io.BytesIO()
     f5_worker.serve(frames(("set", ("r", "t", 1.0, 8))), out, FakeEngine)  # input just ends
-    assert replies(out) == [("ok", None)]
+    assert replies(out) == [({"status": "ok", "value": None}, b"")]
 
 
 # A real child process, with the fake engine: the pipe, start-up and exit, the cost per call.
@@ -90,7 +90,8 @@ def test_worker_process_round_trip_and_exit():
         t0 = time.perf_counter()
         n = 20
         for _ in range(n):
-            data, sr, _ = w.call("synth", "x" * 72000)  # ~3 s of 24 kHz audio, 288 KB
+            value, data = w.request("synth", "x" * 72000)  # ~3 s of 24 kHz audio, 288 KB
+            sr = value["sr"]
         per_call = (time.perf_counter() - t0) / n
         assert len(data) == 72000 * 4 and sr == 24000
         assert per_call < 0.05, per_call  # the plan's budget is ~5 ms; CI machines get slack
@@ -143,7 +144,11 @@ class FakeWorker:
             if self.die_on_synth:
                 raise f5_worker.WorkerGone("crashed")
             wav, sr = self.engine.synth(args[0])
-            return wav.tobytes(), sr, 0.01
+            return {"sr": sr, "secs": 0.01}, wav.astype("<f4").tobytes()
+
+    def request(self, cmd, *args):
+        r = self.call(cmd, *args)
+        return r if cmd == "synth" else (r, b"")
 
     def kill(self):
         self.killed = True

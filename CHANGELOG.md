@@ -13,6 +13,8 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 
 - F5 runs in a process of its own, which ends after 10 minutes without speech (`[voice] f5_idle_s`) and gives back about 2.8 GB of RAM; before, unloading F5 kept torch in the voice process. Push-to-talk starts it again, and Kokoro speaks for the ~30 s it takes to load.
 
+- F5 can run on ONNX Runtime with TensorRT instead of PyTorch (`[voice] f5_engine = "onnx"`): a sentence takes 0.3-0.4 s instead of 0.8-0.9 s and F5 loads in about 13 s instead of 27-33 s, at the same memory. It needs the one-time export (`tools/export_f5_onnx.py`), ONNX Runtime 1.31 GPU and TensorRT 10, so it is off by default.
+
 ### Bodies
 - The overlay and the 3D renderer draw at 30 fps while she's calm and at 60 fps while she moves (5 fps while the 3D window is hidden). The overlay no longer repaints its window while there's nothing in it to draw, and stays vsync-paced while she's carried, turned, thrown or falling.
 - The 3D body's coat clearance costs 0.3 ms a frame instead of 2.6–2.9 ms.

@@ -5,6 +5,7 @@
 
 mod f5;
 mod parity;
+mod worker;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -105,6 +106,12 @@ fn bench(args: &[String]) -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
+        Some("--f5-worker") => {
+            let (dll, dirs) = ort_paths(&args);
+            let ep: f5::Ep = opt(&args, "--ep").unwrap_or("trt16ln".into()).parse()?;
+            let dir = PathBuf::from(opt(&args, "--dir").ok_or_else(|| anyhow::anyhow!("--dir <f5-onnx graphs>"))?);
+            worker::serve(dir, ep, dll, dirs)
+        }
         Some("bench-f5") if args.len() >= 4 => bench(&args[1..]),
         Some("parity") if args.len() >= 2 => {
             let (dll, dirs) = ort_paths(&args);

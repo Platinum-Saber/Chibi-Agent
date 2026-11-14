@@ -177,3 +177,26 @@ One engine per graph for every length (profiles: frames 64 / 1200 / 4096). The e
 - Built from the fp16 graph, its memory matches PyTorch's.
 - It differs more from PyTorch than plain CUDA does, so it stays off until Saber has listened.
 - Listening set, same noise as PyTorch: `ChibiAgent\voice\bench\listen\same_noise_{0..3}_{pytorch_fp16,onnx_cuda_fp16,tensorrt_fp16,tensorrt_fp16_ln32}.wav`.
+
+### Chosen: TensorRT fp16 with fp32 layer norms, and the live path (2026-11-14)
+
+Saber listened to the same-noise set and approved TensorRT. Between the two TensorRT variants (both from the fp16 graph), fp32 layer norms is as good or better on every count:
+
+| | Load | Per sentence | Private loaded | Mel max vs PyTorch fp16 |
+|---|---|---|---|---|
+| TensorRT fp16 | 11.3 s | 0.28 / 0.37 / 0.40 s | 3.43 GB | 2.06 |
+| **TensorRT fp16 + fp32 layer norm (2 runs)** | **9.8-10.1 s** | **0.27 / 0.36 / 0.38 s** | **3.41 GB** | **1.26** |
+
+`raphael-voice.exe --f5-worker` serves the voice process's worker protocol, which changed from pickle to JSON + raw bytes; `[voice] f5_engine = "onnx"` selects it.
+
+`bench_f5.py` through the Python voice's own `Tts` and worker handle, two runs:
+
+| | PyTorch worker | Rust TensorRT worker |
+|---|---|---|
+| Load | 26.7-32.8 s | 12.9-13.7 s |
+| Per sentence | 0.77-0.88 s | 0.29-0.41 s (one first sentence 0.53 s) |
+| Worker private | 3.4 GB | 3.4 GB |
+| After the worker ends | voice process 23 MB | voice process 22 MB |
+| Pipe cost a call | 0.55-0.97 ms | 0.43 ms |
+
+Not yet seen live.

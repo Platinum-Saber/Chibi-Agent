@@ -33,6 +33,15 @@ reference_text = ''
 speed = 0.90             # F5's speed (Kokoro speaks at 1.0)
 nfe = 8
 f5_idle_s = 600          # F5's worker process ends after this long without speech (0 keeps it)
+# F5's engine: "torch" (python -m chibi_voice.f5_worker) or "onnx" (raphael-voice.exe --f5-worker: ONNX
+# Runtime with TensorRT, 2.2-2.8x faster a sentence; perf report 2026-11-11, step 3). "onnx" needs the
+# graphs from tools/export_f5_onnx.py, ONNX Runtime 1.31 GPU and TensorRT 10; without them, torch.
+f5_engine = "torch"
+# f5_onnx_dir = ''        # the folder export_f5_onnx.py wrote (f5_text/f5_step/vocos.onnx)
+# f5_onnx_ep = "trt16ln"  # TensorRT fp16 with fp32 layer norms (chosen by ear); trt16, cuda, cpu
+# onnxruntime_dll = ''    # default: bin\onnxruntime.dll
+# tensorrt_dir = ''       # the folder with nvinfer_10.dll
+# f5_worker_exe = ''      # default: binaphael-voice.exe, then voice-rs	argetelease
 stt_model = "small.en"
 
 [hotkeys]

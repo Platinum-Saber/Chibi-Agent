@@ -267,6 +267,28 @@ class F5Engine:
         return ref_s + est + TAIL_S if est < SHORT_S else None
 
 
+def onnx_worker_cmd(vcfg: dict) -> list[str] | None:
+    """The command for the Rust F5 worker, or None (with a log line) when a piece is missing.
+    [voice] f5_onnx_dir: the graphs from tools/export_f5_onnx.py; f5_onnx_ep: trt16ln (TensorRT fp16,
+    layer norms fp32: chosen 2026-11-14), trt16, cuda or cpu; f5_worker_exe, onnxruntime_dll,
+    tensorrt_dir: found beside the app when unset. CUDA DLLs: the venv's torch/NVIDIA wheels."""
+    from .env import cuda_dll_dirs
+    root = Path(__file__).resolve().parents[2]
+    exe = next((Path(p) for p in [vcfg.get("f5_worker_exe") or "", root / "bin" / "raphael-voice.exe",
+                                  root / "voice-rs" / "target" / "release" / "raphael-voice.exe"] if p and Path(p).is_file()), None)
+    graphs = Path(vcfg.get("f5_onnx_dir") or "")
+    dll = Path(vcfg.get("onnxruntime_dll") or root / "bin" / "onnxruntime.dll")
+    trt = vcfg.get("tensorrt_dir") or ""
+    for what, path in (("raphael-voice.exe", exe), ("f5_onnx_dir", graphs if (graphs / "f5_step.onnx").is_file() else None),
+                       ("onnxruntime_dll", dll if dll.is_file() else None)):
+        if path is None:
+            log.warning("[voice] f5_engine = onnx but %s is missing: F5 runs on PyTorch", what)
+            return None
+    dirs = [str(d) for d in cuda_dll_dirs()] + ([trt] if trt else [])
+    return [str(exe), "--f5-worker", "--dir", str(graphs), "--ep", vcfg.get("f5_onnx_ep", "trt16ln"),
+            "--ort", str(dll), "--cuda-dirs", ";".join(dirs)]
+
+
 class Tts:
     """The voice process's TTS. Kokoro runs here; F5 runs in a worker process (`self.model` is
     its handle while loaded), so unloading F5 ends that process and returns torch's memory.
@@ -280,7 +302,12 @@ class Tts:
         # package's `f5` extra (torch, f5-tts; not shipped) and a reference clip with its transcript.
         self.f5_on = bool(vcfg.get("f5", True))
         ref, ref_txt = vcfg.get("reference") or "", vcfg.get("reference_text") or ""
-        if self.f5_on and importlib.util.find_spec("f5_tts") is None:
+        # [voice] f5_engine: "torch" (python -m chibi_voice.f5_worker) or "onnx" (raphael-voice.exe
+        # --f5-worker: ONNX Runtime with TensorRT, voice-rs). Without its exe or graphs, torch.
+        onnx_cmd = onnx_worker_cmd(vcfg) if self.f5_on and vcfg.get("f5_engine", "torch") == "onnx" else None
+        self.f5_engine = "onnx" if onnx_cmd else "torch"
+        self.f5_ep = vcfg.get("f5_onnx_ep", "trt16ln")
+        if self.f5_on and self.f5_engine == "torch" and importlib.util.find_spec("f5_tts") is None:
             log.warning("[voice] f5 is on but F5-TTS isn't installed (uv sync --extra f5): Kokoro speaks")
             self.f5_on = False
         if self.f5_on and not (ref and ref_txt and Path(ref).exists() and Path(ref_txt).exists()):
@@ -297,7 +324,8 @@ class Tts:
         if not self.f5_on:
             self.speed = 1.0  # config's 0.90 is F5's; it drags in Kokoro
         if worker_factory is None:
-            from .f5_worker import F5Worker as worker_factory
+            from .f5_worker import F5Worker
+            worker_factory = (lambda: F5Worker(onnx_cmd)) if onnx_cmd else F5Worker
         self._worker_factory = worker_factory
         self.model = None      # the F5 worker, once loaded
         self._pending = None   # an F5 worker still loading
@@ -337,7 +365,8 @@ class Tts:
         from .clips import voice_id
         if self.engine == "kokoro":
             return f"{KOKORO}:{self.kvoice}:{self.speed:g}"
-        return voice_id(Path(self.ref), self.ref_text, self.speed, self.nfe, f"{MODEL}+{RENDER}")
+        engine = f"{MODEL}+{RENDER}" + ("+onnx-" + self.f5_ep if self.f5_engine == "onnx" else "")  # torch keeps its old key
+        return voice_id(Path(self.ref), self.ref_text, self.speed, self.nfe, engine)
 
     @property
     def loaded(self) -> bool:
@@ -454,7 +483,8 @@ class Tts:
             raise TtsUnloaded("tts is unloaded")
         from .f5_worker import WorkerGone
         try:
-            data, sr, _secs = model.call("synth", calm(speakable(text)))
+            value, data = model.request("synth", calm(speakable(text)))
+            sr = value["sr"]
         except WorkerGone as e:
             log.error("%s", e)
             with self._lock:
@@ -464,4 +494,4 @@ class Tts:
             self.crashed = True
             raise TtsUnloaded("the F5 worker ended") from e
         self.last_used = time.monotonic()
-        return np.frombuffer(data, dtype=np.float32).copy(), int(sr)
+        return np.frombuffer(data, dtype="<f4").astype(np.float32), int(sr)
