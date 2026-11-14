@@ -10,10 +10,13 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+chrono = "0.4"
+cpal = "0.18.2"
 ct2rs = { version = "0.11.1", default-features = false, features = ["whisper", "cuda", "cudnn", "ruy", "cuda-small-binary"], optional = true }
 # the low-level Whisper (features in, token ids out), as faster-whisper calls CTranslate2
 ct2rs-sys = { version = "0.11.1", optional = true, default-features = false }
 fancy-regex = "0.14"
+futures-util = "0.3"
 hound = "3.5"
 libloading = "0.8"
 npyz = "0.8"
@@ -25,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-tungstenite = "0.24"
 toml = "0.8"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 zip = { version = "2", default-features = false }

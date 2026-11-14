@@ -23,7 +23,7 @@ fn chrono_now() -> String {
     format!("t={}.{:03}", t.as_secs(), t.subsec_millis())
 }
 
-fn read_block(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
+pub fn read_block(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     let mut n = [0u8; 4];
     r.read_exact(&mut n)?;
     let mut buf = vec![0u8; u32::from_le_bytes(n) as usize];
@@ -31,7 +31,7 @@ fn read_block(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn write_frame(w: &mut impl Write, header: &Value, payload: &[u8]) -> std::io::Result<()> {
+pub fn write_frame(w: &mut impl Write, header: &Value, payload: &[u8]) -> std::io::Result<()> {
     let h = serde_json::to_vec(header)?;
     w.write_all(&(h.len() as u32).to_le_bytes())?;
     w.write_all(&h)?;

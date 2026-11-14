@@ -6,6 +6,7 @@
 mod f5;
 mod kokoro;
 mod parity;
+mod voice;
 mod whisper;
 mod worker;
 
@@ -295,6 +296,15 @@ fn main() -> anyhow::Result<()> {
             let rep = parity::run(Path::new(&args[1]), ep, &dll, &dirs, wav_out)?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
             Ok(())
+        }
+        None | Some("--root") => {
+            // the voice process (started by the agent's supervisor)
+            let root = opt(&args, "--root").map(PathBuf::from).unwrap_or_else(|| {
+                let exe = std::env::current_exe().unwrap_or_default();
+                exe.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or_default()
+            });
+            tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(voice::run(root))?;
+            std::process::exit(0)
         }
         _ => {
             eprintln!("usage: raphael-voice.exe parity <f5-onnx dir> | bench-f5 <config.toml> <f5-onnx dir> <out dir> [--ep cpu|cuda|trt|trt16]");
