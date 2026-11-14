@@ -318,7 +318,10 @@ pub fn log_args(args: &Map<String, Value>) -> Value {
     }
     Value::Object(args.iter().map(|(k, v)| {
         let s = v.as_str().unwrap_or("");
-        let shown = if CONTENT_ARGS.contains(&k.as_str()) || k == "command" { chars(v) }
+        // a search, a question about the screen, a memory topic: Saber's own words, so a length
+        // ("tool look_up {"query":"capital of Japan"}" reached agent.log, smoke 2026-11-15)
+        let saber_words = matches!(k.as_str(), "command" | "query" | "question" | "topic");
+        let shown = if CONTENT_ARGS.contains(&k.as_str()) || saber_words { chars(v) }
                     else if s.chars().count() > 80 { json!(s.chars().take(80).collect::<String>() + "…") } else { v.clone() };
         (k.clone(), shown)
     }).collect())
@@ -555,7 +558,11 @@ mod tests {
         assert_eq!(audit_args(&a), json!({"path": "C:/a.txt", "text": "<9 chars>"}));
         assert_eq!(log_args(&m(json!({"command": "Get-Date", "fact": "x"}))), json!({"command": "<8 chars>", "fact": "<1 chars>"}));
         assert_eq!(audit_args(&m(json!({"command": "Get-Date"}))), json!({"command": "Get-Date"}));
-        assert_eq!(log_args(&m(json!({"query": "y".repeat(100)})))["query"].as_str().unwrap().chars().count(), 81);
+        // Saber's words in a search, a screen question or a memory topic: a length only
+        assert_eq!(log_args(&m(json!({"query": "capital of Japan", "question": "what's this?", "topic": "teal"}))),
+                   json!({"query": "<16 chars>", "question": "<12 chars>", "topic": "<4 chars>"}));
+        // anything else long is cut to 80 characters
+        assert_eq!(log_args(&m(json!({"url": "y".repeat(100)})))["url"].as_str().unwrap().chars().count(), 81);
     }
 
     #[test]
