@@ -12,8 +12,8 @@ use crate::memory::{now, Memory, IDLE_S};
 use crate::{info, warn};
 
 const EXTRACT_PROMPT: &str = r#"You maintain long-term memory for Raphael, a desktop companion, about her user Saber.
-From what Saber said below, list durable facts about Saber worth remembering for weeks: preferences, people, projects, routines, important dates, how Saber likes things done. Each fact is one short sentence that starts with "Saber" and uses the name Saber, never he, she or they.
-Do NOT store: small talk, one-off requests or tasks (reminders, opening apps, questions asked once), the time or date. Return at most 6 facts, or none.
+Today is {today}. From what Saber said below, list durable facts about Saber worth remembering for weeks: preferences, people, projects, routines, yearly dates such as birthdays, how Saber likes things done. Each fact is one short sentence that starts with "Saber" and uses the name Saber, never he, she or they.
+Do NOT store: small talk, one-off requests or tasks (reminders, opening apps, questions asked once), the time or date, or one-off events that are over within days (an exam, a meeting, a deadline or an appointment on a set day: the calendar and reminders keep those). Never write today, tonight, tomorrow, yesterday or next week in a fact. Return at most 6 facts, or none.
 Also write a one-sentence summary of what Saber talked about. Never use a pronoun for Saber (no he/she/his/her/they/their): repeat the name, e.g. "Saber mentioned that Saber's sister is visiting."
 
 What Saber said (Raphael's replies are left out):
@@ -48,13 +48,30 @@ pub fn parse(out: &Value) -> (Vec<String>, String) {
     (facts, out["summary"].as_str().unwrap_or("").trim().to_string())
 }
 
+/// A fact pinned to the day it was said ("an exam tomorrow"): stored, it stays "tomorrow" for good and
+/// came back as upcoming days after the exam (2026-11-15). The prompt forbids them; this drops what
+/// slips through.
+pub fn relative_in_time(fact: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(today|tonight|tomorrow|yesterday|this (morning|afternoon|evening|week|weekend)|next (week|month|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|last night|in (a|an|two|three|\d+) (hours?|days?))\b").unwrap());
+    RE.is_match(fact)
+}
+
 async fn extract(llm: &Ollama, mem: &Memory, cid: i64) -> bool {
     let msgs = mem.messages(cid);
     let convo = saber_lines(&msgs);
     let (mut facts, mut summary) = (Vec::new(), String::new());
     if !convo.trim().is_empty() {
-        match llm.complete_json(&EXTRACT_PROMPT.replace("{conversation}", &convo), &schema()).await {
-            Ok(out) => (facts, summary) = parse(&out),
+        let today = chrono::Local::now().format("%A %Y-%m-%d").to_string();
+        match llm.complete_json(&EXTRACT_PROMPT.replace("{today}", &today).replace("{conversation}", &convo), &schema()).await {
+            Ok(out) => {
+                (facts, summary) = parse(&out);
+                let n = facts.len();
+                facts.retain(|f| !relative_in_time(f));
+                if facts.len() < n {
+                    info!("memory", "conversation {cid}: {} fact(s) tied to the day dropped", n - facts.len());
+                }
+            }
             Err(e) => {
                 warn!("memory", "extraction failed for conversation {cid}: {e}");
                 return false; // stays unextracted; retried next time
@@ -110,6 +127,17 @@ pub async fn run(agent: Arc<crate::orch::Agent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_tied_to_the_day_are_dropped() {
+        // the fact that brought back an exam that was over (memory.db #113, 2026-11-09)
+        assert!(relative_in_time("Saber has an exam scheduled from 09:00 to 11:00 tomorrow in CS4533."));
+        assert!(relative_in_time("Saber is meeting Nimi next Friday."));
+        assert!(relative_in_time("Saber has a deadline in 3 days."));
+        assert!(!relative_in_time("Saber's favourite colour is teal."));
+        assert!(!relative_in_time("Saber studies parallel and concurrent programming."));
+        assert!(!relative_in_time("Saber's birthday is on 12 March."));
+    }
 
     #[test]
     fn transcript_and_reply() {
