@@ -515,6 +515,10 @@ impl Agent {
             if let Some(items) = cloud.filter(|c| !c.is_empty()) {
                 self.overlay("cloud", json!({"items": items}));
             }
+            // a studio that connected first asked while there was no overlay to answer
+            if self.hub.has("studio") {
+                self.overlay("character_get", json!({}));
+            }
         } else if role == "voice" {
             if let Some(vt) = self.st.lock().unwrap().voice_tune.clone() {
                 self.hub.send("voice", vt);
