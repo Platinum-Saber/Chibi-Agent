@@ -194,5 +194,23 @@ Live, deployed, 3D mode, 60 s per process:
 
 **The overlay crash seen at the first Rust start isn't the Rust agent's:** the same native crash (0xC0000005) hit under the Python agent at 22:53. With faulthandler now on, the stack shows the overlay's main thread inside Qt's event loop (`main.py` `app.exec()`) and every other thread idle. It's a crash inside Qt itself (Qt6Gui/Qt6Core per Windows' error reports), going back to 2026-10-31. Finding it needs a native crash dump.
 
+## Raphael Studio's 3D preview (plan B step 6, 2026-11-15)
+Candidate (a): a second Godot instance (`overlay3d --studio-preview`, render scale 1, MSAA off), embedded in
+the studio's Character viewport (1070x641 px), raphael.vrm, measured beside Saber's running Raphael (3D body).
+Script: scratchpad `studio-3d-test.ps1` (throwaway agent, fake overlay).
+
+| | value |
+|---|---|
+| Ready (spawn to hello: model load + Mixamo bake 2.2 s) | 4.0 s warm, 6.1 s the first time |
+| Godot private memory | 370–390 MB (working set 230–270 MB) |
+| Godot GPU memory | 182–186 MB dedicated + 22–24 MB shared |
+| Godot CPU, studio focused (30 fps) | 21–25 % of one core |
+| Godot CPU, studio unfocused (5 fps) | 4–6 % of one core |
+| The studio itself | ~110 MB private |
+
+It runs only while the Character tab shows a 3D outfit and ends with the tab, the outfit or the studio
+(a kill-on-close job; it also quits when its link drops). Step 0's baseline (the overlay with Customize
+opened) still needs Saber, so the decision rule isn't applied yet; Saber already OK'd a second Godot.
+
 ## The overlay's startup crash (fixed 2026-11-08)
 Windows' error reports showed the overlay crashing at one address: `Qt6Gui.dll+0x27d9cd` (7 times since 2026-10-31; twice `Qt6Core.dll+0x18c1bd`). Matched against the DLL's exports with `dumpbin`, that address is in QRhi, Qt 6's layer for compositing a `QOpenGLWidget`. Faulthandler (now on) showed the main thread inside Qt's event loop. Every crash came about 1 s after the overlay logged "following her to \.\DISPLAY1": the window was created on the primary monitor (2560×1440) and moved to her home on the second one (1920×1080) right after calibrating, as it faded in. The window now starts on the monitor under her home spot (`MonitorWindow.screen_at_feet`), so there's no screen change at startup. Verified live: 6 starts in a row (5 forced overlay restarts), all on her home monitor, with no crash reports. Before the fix, 3 of 4 starts crashed that evening.
