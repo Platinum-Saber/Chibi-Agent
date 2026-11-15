@@ -23,6 +23,8 @@ var yaw := 25.0  # degrees about Y; 0 looks at her front
 var pitch := 8.0  # degrees above the horizon
 var dist := 3.0
 var _drag := 0  # the button orbiting (left/middle) or panning (right), 0 when none
+var _moved := false  # the mouse moved the camera: a resize no longer reframes her
+var _framed_for := Vector2.ZERO  # the view size she was last framed for
 var _grid: MeshInstance3D
 var _gizmo: Control
 
@@ -54,7 +56,8 @@ func frame_her() -> void:
 	target = Vector3(0, height_m * 0.5, 0)
 	yaw = 25.0
 	pitch = 8.0
-	var aspect := maxf(box.size.x / maxf(box.size.y, 1.0), 0.1)
+	var size := get_viewport().get_visible_rect().size
+	var aspect := maxf(size.x / maxf(size.y, 1.0), 0.1)
 	var half_v := deg_to_rad(FOV) / 2.0
 	var half_h := atan(tan(half_v) * aspect)
 	var r := height_m * 0.62  # half her height plus room for hair, arms and the grid around her feet
@@ -69,6 +72,10 @@ func update() -> void:
 	var view := get_viewport().get_visible_rect().size
 	if box.size != view:
 		box.size = view
+	# framed at setup the window had no size yet: frame her for the real one (until the mouse takes over)
+	if not _moved and view != _framed_for and view.x > 1.0 and view.y > 1.0:
+		frame_her()
+		_framed_for = view
 	var b := Basis.from_euler(Vector3(deg_to_rad(-pitch), deg_to_rad(yaw), 0))
 	eye.position = target + b * Vector3(0, 0, dist)
 	eye.look_at(target, Vector3.UP)
@@ -82,17 +89,21 @@ func handle(event: InputEvent) -> void:
 				if event.pressed:
 					if event.double_click and event.button_index == MOUSE_BUTTON_LEFT:
 						frame_her()
+						_moved = false
 					_drag = event.button_index
 				elif event.button_index == _drag:
 					_drag = 0
 			MOUSE_BUTTON_WHEEL_UP:
 				if event.pressed:
 					dist = maxf(dist * ZOOM_STEP, 0.2)
+					_moved = true
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
 					dist = minf(dist / ZOOM_STEP, 40.0)
+					_moved = true
 	elif event is InputEventMouseMotion and _drag != 0:
 		var d: Vector2 = event.relative
+		_moved = true
 		if _drag == MOUSE_BUTTON_RIGHT:
 			# pan: move the target in the view plane, a pixel matching a pixel at the target's depth
 			var per_px := 2.0 * dist * tan(deg_to_rad(FOV) / 2.0) / maxf(box.size.y, 1.0)

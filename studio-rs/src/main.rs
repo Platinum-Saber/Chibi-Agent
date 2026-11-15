@@ -10,6 +10,8 @@ mod link;
 mod voice;
 mod agent;
 mod character;
+mod clipcfg;
+mod anims;
 mod preview3d;
 mod settings;
 mod shell;
@@ -52,7 +54,7 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     // testing / screenshots: --tab <name> opens on that tab, --appearance with the Appearance dialog open
-    let start = shell::Start { tab: arg("--tab"), appearance: args.iter().any(|a| a == "--appearance"), demo_say: args.iter().any(|a| a == "--demo-say"), demo_agent: args.iter().any(|a| a == "--demo-agent"), demo_character: args.iter().any(|a| a == "--demo-character"), overlay3d: arg("--overlay3d"), yaw: arg("--yaw").and_then(|y| y.parse().ok()), view: arg("--view").and_then(|v| v.parse().ok()) };
+    let start = shell::Start { tab: arg("--tab"), appearance: args.iter().any(|a| a == "--appearance"), demo_say: args.iter().any(|a| a == "--demo-say"), demo_agent: args.iter().any(|a| a == "--demo-agent"), demo_character: args.iter().any(|a| a == "--demo-character"), overlay3d: arg("--overlay3d"), yaw: arg("--yaw").and_then(|y| y.parse().ok()), view: arg("--view").and_then(|v| v.parse().ok()), demo_anims: args.iter().any(|a| a == "--demo-anims"), demo_fbx: arg("--demo-fbx") };
     shell::log("start: renderer glow");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

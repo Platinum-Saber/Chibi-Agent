@@ -281,11 +281,12 @@ impl Drop for Preview3d {
 }
 
 /// One frame for main.gd `_apply`: her feet near the bottom middle of a `w` x `h` px window, `frac` of
-/// its height tall, playing `motion` with `expression`, turned `yaw` degrees, drawn at `fps`.
-pub fn frame(w: f32, h: f32, frac: f32, motion: &str, expression: &str, yaw: f32, fps: u32) -> serde_json::Value {
+/// its height tall, playing `motion` (one `take` of it, "" = any) with `expression`, turned `yaw`
+/// degrees, drawn at `fps`.
+pub fn frame(w: f32, h: f32, frac: f32, motion: &str, expression: &str, take: &str, yaw: f32, fps: u32) -> serde_json::Value {
     serde_json::json!({
         "t": "frame", "feet": [(w / 2.0).round(), (h * 0.93).round()], "vel": [0, 0], "h": (h * frac).round(),
-        "motion": motion, "expression": expression, "walking": false, "facing_left": false,
+        "motion": motion, "expression": expression, "take": take, "walking": false, "facing_left": false,
         "params": {}, "gaze": null, "headset": "", "yaw": (yaw * 10.0).round() / 10.0, "fps": fps, "visible": true,
     })
 }
@@ -294,7 +295,7 @@ pub fn frame(w: f32, h: f32, frac: f32, motion: &str, expression: &str, yaw: f32
 mod tests {
     #[test]
     fn frame_shape() {
-        let f = super::frame(800.0, 600.0, 0.8, "Wave", "happy", 30.04, 30);
+        let f = super::frame(800.0, 600.0, 0.8, "Wave", "happy", "", 30.04, 30);
         assert_eq!(f["feet"], serde_json::json!([400.0, 558.0]));
         assert_eq!(f["h"], serde_json::json!(480.0));
         assert_eq!(f["yaw"], serde_json::json!(30.0));

@@ -315,6 +315,10 @@ func _on_message(msg: Dictionary) -> void:
 				_studio.set_grid(bool(msg["grid"]))
 			if _studio and msg.get("frame", false):
 				_studio.frame_her()
+				_studio._moved = false
+		"clips_reload":  # Raphael Studio changed clip_sources.cfg or added a take
+			body.load_sources(args.get("source", "") == "keyed")
+			body._restart(body.clip_name())
 		"quit":
 			get_tree().quit()
 
@@ -344,6 +348,10 @@ func _apply(f: Dictionary, delta: float) -> void:
 	_yaw = rad_to_deg(lerp_angle(deg_to_rad(_yaw), deg_to_rad(goal), 1.0 - exp(-delta * 12.0)))
 	model.rotation_degrees.y = _yaw
 	body.play(f.get("motion", "Idle"))
+	# Raphael Studio's Animations tab: one take of the slot, kept when the slot loops on to another
+	var take: String = f.get("take", "")
+	if take != "" and (body._src == null or body._src.name != take):
+		body.force_take(take)
 	body.hold(f.get("expression", ""))
 	var params: Dictionary = f.get("params", {})
 	body.params = params

@@ -34,6 +34,9 @@ pub struct App {
     voice: crate::voice::VoiceTab,
     agent: crate::agent::AgentTab,
     character: crate::character::CharacterTab,
+    anims: crate::anims::AnimTab,
+    demo_anims: bool,
+    demo_fbx: Option<std::path::PathBuf>,
     char_tex: Option<(std::path::PathBuf, TextureHandle, u128)>, // the 2D preview: image, texture, ms to load
     demo_character: bool,
     char_ribbon_sword: bool,
@@ -100,6 +103,8 @@ pub struct Start {
     pub overlay3d: Option<String>, // testing: the overlay3d project for the 3D preview instead of the app's
     pub yaw: Option<f32>,          // testing: turn the 3D preview this many degrees
     pub view: Option<usize>,       // testing: the opening tab's document view (Character: 2 = Wireframe)
+    pub demo_anims: bool,          // testing: add a take to Wave, save and reload (the tab's own code)
+    pub demo_fbx: Option<String>,  // testing: add this FBX to the group studio-test (no dialog)
 }
 
 impl App {
@@ -122,6 +127,9 @@ impl App {
             voice: crate::voice::VoiceTab::new(),
             agent: crate::agent::AgentTab::default(),
             character: crate::character::CharacterTab::default(),
+            anims: crate::anims::AnimTab::default(),
+            demo_anims: false,
+            demo_fbx: None,
             char_tex: None,
             demo_character: false,
             char_ribbon_sword: true,
@@ -161,6 +169,8 @@ impl App {
         app.demo_say = start.demo_say;
         app.demo_agent = start.demo_agent;
         app.demo_character = start.demo_character;
+        app.demo_anims = start.demo_anims;
+        app.demo_fbx = start.demo_fbx.map(std::path::PathBuf::from);
         app.overlay3d = start.overlay3d.map(std::path::PathBuf::from);
         app.p3d_yaw = start.yaw.unwrap_or(0.0);
         if let (Some(v), Some(i)) = (start.view, Tab::ALL.iter().position(|&t| t == app.tab)) {
@@ -263,6 +273,17 @@ impl App {
                 }
             }
             "Frame her" if self.tab == Tab::Character => self.p3d_frame = true,
+            "Add Mixamo FBX…" => self.anims_add_fbx(),
+            "Save cfg" => self.anims_save(),
+            "Play" if self.tab == Tab::Animations => {
+                self.anims.take.clear();
+                self.status = format!("Playing {} (a random take each time)", self.anims.selected);
+            }
+            "Open anims folder" => {
+                if let Some(p) = &self.anims.project {
+                    let _ = std::process::Command::new("explorer").arg(p.join("anims").join("mixamo")).spawn();
+                }
+            }
             "Apply" if self.tab == Tab::Character => self.status = "Character changes apply as you make them (and go into her character.toml)".into(),
             "Send test turn" => self.send_test_turn(),
             "Refresh from Ollama" => self.status = "The model list is read when the studio connects: reopen the studio to refresh it".into(),
@@ -452,9 +473,14 @@ impl App {
 
 // --- the Win32 file picker (no extra crate) ----------------------------------------------------
 fn open_image_dialog() -> Option<std::path::PathBuf> {
+    open_dialog("Images (*.jpg, *.jpeg, *.png)\0*.jpg;*.jpeg;*.png\0\0", "Studio backdrop")
+}
+
+/// The Windows open-file dialog: `filter` in its "name\0pattern\0\0" form.
+fn open_dialog(filter: &str, title: &str) -> Option<std::path::PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
-    let filter: Vec<u16> = "Images (*.jpg, *.jpeg, *.png)\0*.jpg;*.jpeg;*.png\0\0".encode_utf16().collect();
-    let title: Vec<u16> = "Studio backdrop\0".encode_utf16().collect();
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title: Vec<u16> = format!("{title}\0").encode_utf16().collect();
     let mut file = vec![0u16; 1024];
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -672,6 +698,45 @@ impl eframe::App for App {
         self.sync_voice_ribbon();
         self.sync_agent_ribbon();
         self.sync_character_ribbon();
+        if self.tab == Tab::Animations {
+            if let Some(p) = self.anim_project().filter(|p| self.anims.project.as_ref() != Some(p)) {
+                self.anims.load(&p);
+                log(&format!("animations: {} ({} slots, {} takes in the library, {})", p.display(), self.anims.slots.len(), self.anims.library.len(), if self.anims.from_user { "your copy" } else { "the shipped cfg" }));
+            }
+            if self.anims.import.is_some() {
+                if let Some(rel) = self.anims.poll_import() {
+                    log(&format!("animations: imported {rel} in {} ms", self.anims.import_ms.unwrap_or(0)));
+                }
+                self.status = self.anims.note.clone();
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            if self.anims.reload_at.is_some() && self.anims.bake_ms.is_none() {
+                if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+                    self.anims.read_bake(&std::path::PathBuf::from(dir).join("ChibiAgent").join("logs").join("godot-studio.log"));
+                }
+                if let Some(ms) = self.anims.bake_ms {
+                    log(&format!("animations: the preview's Godot rebaked in {ms} ms"));
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
+            }
+            if let Some(f) = self.demo_fbx.take().filter(|_| self.anims.project.is_some() && !self.character.godot_exe.is_empty()) {
+                self.anims.group = "studio-test".into();
+                let exe = self.character.godot_exe.clone();
+                self.anims.add_fbx(&f, &exe);
+            }
+            if self.demo_anims && self.p3d.as_ref().map(|g| g.ready()).unwrap_or(false) && !self.anims.slots.is_empty() {
+                self.demo_anims = false;
+                self.anims.selected = "Wave".into();
+                let mut f = self.anims.files("Wave");
+                if let Some((_, extra)) = self.anims.library.iter().find(|(_, r)| r.ends_with("Happy.fbx")).cloned() {
+                    f.push(extra.clone());
+                    self.anims.set_files("Wave", &f);
+                    self.anims.take = extra;
+                }
+                self.anims_save();
+            }
+        }
         let g = self.glass(ctx);
         // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
         if let Some(g) = &g {
@@ -1019,6 +1084,17 @@ impl App {
                 },
             ];
         }
+        if self.tab == Tab::Animations && self.anims.project.is_some() {
+            let a = &self.anims;
+            let with = a.slots.iter().filter(|s| !a.files(&s.0).is_empty()).count();
+            let groups = a.library.iter().map(|x| x.0.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+            return vec![
+                ("SLOTS".into(), format!("{with} / {}", a.slots.len()), "with Mixamo takes (the rest keyed)".into()),
+                ("TAKES".into(), a.library.len().to_string(), format!("in anims/mixamo, {groups} group{}", if groups == 1 { "" } else { "s" })),
+                ("REBAKE".into(), a.bake_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| if a.reload_at.is_some() { "…".into() } else { "—".into() }), "the preview's Godot, after Save".into()),
+                ("IMPORT".into(), a.import_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| if a.import.is_some() { "…".into() } else { "—".into() }), "a new FBX, headless".into()),
+            ];
+        }
         if self.tab == Tab::Agent {
             if let Some(s) = self.agent.got.clone() {
                 let size = s.model.split(':').nth(1).map(|t| t.to_uppercase()).unwrap_or_else(|| s.model.clone());
@@ -1360,6 +1436,219 @@ impl App {
     /// drive_preview3d); here only what's around it, and dragging turns her.
     fn character_view_3d(&mut self, p: &egui::Painter, vp: Rect, resp: &egui::Response) {
         let _ = resp;
+        let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+        let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° · drag or middle-drag orbit · right-drag pan · wheel zoom · double-click frames her", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
+        self.view_3d(p, vp, caption, "The 3D preview starts while this tab shows a 3D outfit");
+    }
+
+    /// The 3D outfit the Animations tab previews on: the one she wears if it's 3D, else the first 3D one.
+    fn anim_rig(&self) -> Option<crate::character::Rig> {
+        let c = &self.character;
+        let pick = |n: &String| c.rigs.get(n).map(|(a, _)| a.clone()).filter(|r| r.kind == "godot");
+        let worn = c.worn.as_ref().map(|w| w.outfit.clone()).unwrap_or_default();
+        pick(&worn).or_else(|| c.order.iter().find_map(pick))
+    }
+
+    /// The overlay3d project the Animations tab edits (the --overlay3d test override, else the 3D rig's).
+    fn anim_project(&self) -> Option<std::path::PathBuf> {
+        self.overlay3d.clone().or_else(|| {
+            let r = self.anim_rig()?;
+            std::path::Path::new(&r.path).parent()?.parent().map(|p| p.to_path_buf())
+        })
+    }
+
+    fn anims_save(&mut self) {
+        if self.anims.save() {
+            log("animations: clip_sources.cfg saved; clips_reload sent");
+            self.send(crate::anims::AnimTab::reload_msg());
+            if let Some(g) = self.p3d.as_mut() {
+                g.send(&crate::anims::AnimTab::reload_msg());
+            }
+        }
+        self.status = self.anims.note.clone();
+    }
+
+    fn anims_add_fbx(&mut self) {
+        if self.character.godot_exe.is_empty() {
+            self.status = "No [overlay] godot_exe in config.toml: can't import takes".into();
+            return;
+        }
+        if let Some(p) = open_dialog("Mixamo FBX (*.fbx)\0*.fbx\0\0", "Add a Mixamo take") {
+            let exe = self.character.godot_exe.clone();
+            self.anims.add_fbx(&p, &exe);
+            self.status = self.anims.note.clone();
+        }
+    }
+
+    /// The Animations tab's right side: clips.gd's slots (Mixamo takes or keyed), and the selected slot's
+    /// takes and settings, edited in the studio's copy of clip_sources.cfg until Save.
+    fn right_anims(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        let mut act: Option<&'static str> = None;
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let a = &mut self.anims;
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, "Clip slots");
+                ui.separator();
+                if a.slots.is_empty() {
+                    caption(ui, "Waiting for Raphael (her 3D outfit's overlay3d)…", MUTED, 11.0);
+                }
+                egui::ScrollArea::vertical().id_salt("slots").max_height(230.0).show(ui, |ui| {
+                    for (name, _) in a.slots.clone() {
+                        let n = a.files(&name).len();
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
+                        let p = ui.painter();
+                        if name == a.selected {
+                            p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                        } else if resp.hovered() {
+                            p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                        }
+                        paint_icon(p, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0)), if n > 0 { Icon::Dot } else { Icon::Box });
+                        p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, &name, if name == a.selected { theme::semibold(11.5) } else { FontId::proportional(11.5) }, INK);
+                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, if n > 0 { format!("{n} take{}", if n == 1 { "" } else { "s" }) } else { "keyed".into() }, FontId::proportional(10.0), MUTED);
+                        if resp.clicked() && a.selected != name {
+                            a.selected = name.clone();
+                            a.take.clear();
+                        }
+                    }
+                });
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                let slot = a.selected.clone();
+                if slot.is_empty() {
+                    return;
+                }
+                kicker(ui, &format!("SLOT · {}", slot.to_uppercase()));
+                let mut files = a.files(&slot);
+                let mut changed_files = false;
+                if files.is_empty() {
+                    caption(ui, "No takes: she plays the clip keyed in clips.gd", MUTED, 10.5);
+                }
+                let mut remove = None;
+                for (i, f) in files.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let previewing = a.take == *f;
+                        if ui.add(egui::Button::selectable(previewing, "▶").min_size(vec2(22.0, 18.0))).on_hover_text("Preview this take").clicked() {
+                            a.take = if previewing { String::new() } else { f.clone() };
+                        }
+                        let missing = !a.library.iter().any(|(_, r)| r == f);
+                        ui.add(egui::Label::new(egui::RichText::new(f.as_str()).size(11.0).color(if missing { theme::WARN } else { INK })).truncate()).on_hover_text(if missing { "not in anims/mixamo: skipped" } else { "" });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("remove").on_hover_text("Remove from this slot (the file stays)").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    });
+                }
+                if let Some(i) = remove {
+                    if a.take == files[i] {
+                        a.take.clear();
+                    }
+                    files.remove(i);
+                    changed_files = true;
+                }
+                ui.horizontal(|ui| {
+                    let lib: Vec<String> = a.library.iter().filter(|(_, r)| !files.contains(r)).map(|(_, r)| r.clone()).collect();
+                    egui::ComboBox::from_id_salt("add-take").width(ui.available_width() - 48.0).selected_text(if a.add_pick.is_empty() { "Add a take…".to_string() } else { a.add_pick.clone() }).show_ui(ui, |ui| {
+                        let mut last = String::new();
+                        for (gname, r) in a.library.iter().filter(|(_, r)| lib.contains(r)) {
+                            if *gname != last {
+                                ui.label(egui::RichText::new(gname.as_str()).size(10.0).color(FAINT));
+                                last = gname.clone();
+                            }
+                            ui.selectable_value(&mut a.add_pick, r.clone(), r.rsplit('/').next().unwrap_or(r));
+                        }
+                    });
+                    if ui.add_enabled(!a.add_pick.is_empty() && !files.contains(&a.add_pick), egui::Button::new("Add")).clicked() {
+                        files.push(std::mem::take(&mut a.add_pick));
+                        changed_files = true;
+                    }
+                });
+                if changed_files {
+                    a.set_files(&slot, &files);
+                }
+                ui.add_space(4.0);
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        add(ui);
+                    });
+                };
+                let keyed_loop = a.slots.iter().find(|s| s.0 == slot).map(|s| s.1).unwrap_or(true);
+                let (mut lp, mut vary, mut keep) = (a.loops(&slot), a.flag(&slot, "vary", true), a.flag(&slot, "keep_height", false));
+                let (mut start, mut end, mut lift) = (a.number(&slot, "start"), a.number(&slot, "end"), a.number(&slot, "lift"));
+                row(ui, "Loop", &mut |ui| {
+                    ui.checkbox(&mut lp, "");
+                });
+                row(ui, "Vary", &mut |ui| {
+                    ui.checkbox(&mut vary, "a new take each loop");
+                });
+                row(ui, "Keep height", &mut |ui| {
+                    ui.checkbox(&mut keep, "her hips at standing height");
+                });
+                row(ui, "Start", &mut |ui| {
+                    ui.add(egui::DragValue::new(&mut start).speed(0.01).range(0.0..=60.0).suffix(" s"));
+                });
+                row(ui, "End", &mut |ui| {
+                    ui.add(egui::DragValue::new(&mut end).speed(0.01).range(0.0..=60.0).suffix(" s"));
+                    caption(ui, "0 = to the end", MUTED, 10.0);
+                });
+                row(ui, "Lift", &mut |ui| {
+                    ui.add(egui::DragValue::new(&mut lift).speed(0.005).range(-1.0..=1.0).suffix(" m"));
+                });
+                let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
+                // only what was changed: a value equal to the default but written out stays as it is
+                let j = |v: f64| serde_json::json!(r3(v));
+                if lp != a.loops(&slot) { a.set(&slot, "loop", serde_json::json!(lp), serde_json::json!(keyed_loop)); }
+                if vary != a.flag(&slot, "vary", true) { a.set(&slot, "vary", serde_json::json!(vary), serde_json::json!(true)); }
+                if keep != a.flag(&slot, "keep_height", false) { a.set(&slot, "keep_height", serde_json::json!(keep), serde_json::json!(false)); }
+                if r3(start) != r3(a.number(&slot, "start")) { a.set(&slot, "start", j(start), serde_json::json!(0.0)); }
+                if r3(end) != r3(a.number(&slot, "end")) { a.set(&slot, "end", j(end), serde_json::json!(0.0)); }
+                if r3(lift) != r3(a.number(&slot, "lift")) { a.set(&slot, "lift", j(lift), serde_json::json!(0.0)); }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let dirty = a.dirty();
+                    if ui.add_enabled(dirty, egui::Button::new(egui::RichText::new("Save & reload").color(ACCENT).strong()).stroke(Stroke::new(1.0_f32, theme::checked_line()))).clicked() {
+                        act = Some("save");
+                    }
+                    if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+                        act = Some("revert");
+                    }
+                });
+                ui.add_space(6.0);
+                kicker(ui, "NEW TAKE");
+                row(ui, "Group", &mut |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.group).hint_text("idle, talk, react, emotes, dance…").desired_width(ui.available_width()));
+                });
+                let busy = a.import.is_some();
+                if ui.add_enabled(!busy, egui::Button::new(if busy { "Importing…" } else { "Add Mixamo FBX…" })).clicked() {
+                    act = Some("fbx");
+                }
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new(if a.from_user { "Editing your copy: %APPDATA%\\ChibiAgent\\clip_sources.cfg (a redeploy keeps it)." } else { "Editing the shipped clip_sources.cfg: Save makes your own copy in %APPDATA%\\ChibiAgent." }).size(10.5).color(MUTED)).wrap());
+                if !a.note.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(a.note.as_str()).size(10.5).color(GOOD)).wrap());
+                }
+            });
+        });
+        match act {
+            Some("save") => self.anims_save(),
+            Some("revert") => {
+                self.anims.revert();
+                self.status = "Animations: back to the saved clip_sources.cfg".into();
+            }
+            Some("fbx") => self.anims_add_fbx(),
+            _ => {}
+        }
+    }
+
+    /// The 3D viewport's surroundings (Character and Animations): the Godot window covers the middle.
+    fn view_3d(&mut self, p: &egui::Painter, vp: Rect, caption: String, idle: &str) {
         let inner = Rect::from_min_max(pos2(vp.left() + 1.0, vp.top() + 50.0), pos2(vp.right() - 1.0, vp.bottom() - 46.0));
         self.p3d_rect = Some(inner);
         let state = match (&self.p3d, &self.p3d_failed) {
@@ -1368,22 +1657,26 @@ impl App {
             (Some(_), _) => "Starting the 3D preview (a second Godot)…".into(),
             (None, Some((_, why))) => format!("The 3D preview failed: {why}"),
             (None, None) if self.character.godot_exe.is_empty() => "No [overlay] godot_exe in config.toml: no 3D preview".into(),
-            (None, None) => "The 3D preview starts while this tab shows a 3D outfit".into(),
+            (None, None) => idle.to_string(),
         };
         if !state.is_empty() {
             figure(p, inner.center().x, inner.bottom() - 20.0, inner.height() * 0.7, 0.35);
             p.text(pos2(inner.center().x, inner.top() + 20.0), Align2::CENTER_TOP, state, FontId::proportional(12.0), MUTED);
         }
-        let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
-        let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° · drag or middle-drag orbit · right-drag pan · wheel zoom · double-click frames her", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
         p.text(pos2(vp.left() + 12.0, vp.bottom() - 30.0), Align2::LEFT_BOTTOM, caption, FontId::proportional(10.5), MUTED);
     }
+
+
 
     /// Start, place, drive and stop the second Godot: it runs while the Character tab shows a 3D outfit,
     /// hides under the Appearance dialog, and ends when the tab or the outfit changes (another model
     /// restarts it) or the studio closes.
     fn drive_preview3d(&mut self, ctx: &egui::Context) {
-        let rig = if self.tab == Tab::Character { self.character.rig().filter(|r| r.kind == "godot") } else { None };
+        let rig = match self.tab {
+            Tab::Character => self.character.rig().filter(|r| r.kind == "godot"),
+            Tab::Animations => self.anim_rig(),
+            _ => None,
+        };
         let key = rig.as_ref().and_then(|r| {
             let model = std::path::Path::new(&r.path);
             let project = self.overlay3d.clone().or_else(|| model.parent()?.parent().map(|p| p.to_path_buf()))?;
@@ -1446,12 +1739,17 @@ impl App {
                 let pw = (r.width() * ppp).round() as i32;
                 let ph = (r.height() * ppp).round() as i32;
                 g.place((px, py, pw, ph));
-                let (_, motion, expression) = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+                let (motion, expression, take) = if self.tab == Tab::Animations {
+                    (self.anims.selected.clone(), "neutral".to_string(), crate::anims::take_name(&self.anims.take))
+                } else {
+                    let (_, m, e) = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+                    (m, e, String::new())
+                };
                 let motion = if motion.is_empty() { "Idle".to_string() } else { motion };
                 // 30 fps while the studio has focus, 5 behind other windows (Godot's CPU follows its frame rate)
                 let fps = if ctx.input(|i| i.viewport().focused.unwrap_or(true)) { PREVIEW_FPS } else { PREVIEW_FPS_AWAY };
-                g.send(&crate::preview3d::frame(pw as f32, ph as f32, 0.86, &motion, &expression, self.p3d_yaw, fps));
-                let wire = Tab::ALL.iter().position(|&t| t == Tab::Character).map(|i| self.pages[i].view == 2).unwrap_or(false);
+                g.send(&crate::preview3d::frame(pw as f32, ph as f32, 0.86, &motion, &expression, &take, self.p3d_yaw, fps));
+                let wire = self.tab == Tab::Character && Tab::ALL.iter().position(|&t| t == Tab::Character).map(|i| self.pages[i].view == 2).unwrap_or(false);
 
                 if wire != self.p3d_wire || self.settings.msaa != self.p3d_msaa || grid != self.p3d_grid || self.p3d_frame {
                     let frame = std::mem::take(&mut self.p3d_frame);
@@ -1597,6 +1895,9 @@ impl App {
         }
         if self.tab == Tab::Character {
             return self.right_character(ctx, g);
+        }
+        if self.tab == Tab::Animations && self.anims.project.is_some() {
+            return self.right_anims(ctx, g);
         }
         let tab = self.tab;
         let mut clicked: Option<String> = None;
@@ -1766,8 +2067,13 @@ impl App {
             let pg = self.page();
             (pg.vp_title, pg.vp_sub, pg.hint, pg.hint_r)
         };
+        let title = if tab == Tab::Animations && self.anims.project.is_some() { self.anims.selected.clone() } else { title.to_string() };
         p.text(vp.min + vec2(12.0, 12.0), Align2::LEFT_TOP, title, theme::semibold(12.5), INK);
-        let sub = if tab == Tab::Character && self.character.worn.is_some() {
+        let sub = if tab == Tab::Animations && self.anims.project.is_some() {
+            let n = self.anims.files(&self.anims.selected).len();
+            let rig = self.anim_rig().map(|r| std::path::Path::new(&r.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
+            format!("{} · on {rig}", if n == 0 { "keyed in clips.gd".to_string() } else if self.anims.take.is_empty() { format!("{n} take{}, a random one each time", if n == 1 { "" } else { "s" }) } else { format!("previewing {}", self.anims.take) })
+        } else if tab == Tab::Character && self.character.worn.is_some() {
             let r = self.character.rig().unwrap_or_default();
             let file = std::path::Path::new(&r.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
             format!("{} · {} form · {} rig {}", self.character.selected, self.character.form, if r.kind.is_empty() { "no" } else { &r.kind }, file)
@@ -1800,6 +2106,12 @@ impl App {
                 p.add(Shape::ellipse_stroke(pos2(c.x, feet), vec2(h * 0.55, h * 0.11), Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.35))));
                 figure(&p, c.x, feet, h, 1.0);
                 gizmo(&p, pos2(vp.right() - 60.0, vp.top() + 70.0));
+            }
+            Tab::Animations if self.anims.project.is_some() => {
+                let slot = self.anims.selected.clone();
+                let take = if self.anims.take.is_empty() { format!("{} takes, a random one each time", self.anims.files(&slot).len()) } else { self.anims.take.clone() };
+                let caption = format!("{slot} · {take} · {} · drag orbit · right-drag pan · wheel zoom · double-click frames her", if self.anims.loops(&slot) { "loops" } else { "plays once" });
+                self.view_3d(&p, vp, caption, "The 3D preview starts while this tab is open (it needs a 3D outfit)");
             }
             Tab::Animations => {
                 let h = vp.height() * 0.5;
