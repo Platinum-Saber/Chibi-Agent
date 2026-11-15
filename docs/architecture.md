@@ -89,6 +89,15 @@ Voice ↔ agent:
 Voice → overlay: `lip` `{rms}` at 60 Hz while audio plays. The overlay
 smooths it and maps it to `ParamMouthOpenY` (form-aware gain).
 
+Raphael Studio (`studio-rs/`, `raphael-studio.exe`, plan B) is a third client, `role: "studio"` (Rust
+agent only). It opens on demand and exits when closed.
+
+| type | payload |
+|---|---|
+| `state` (agent → studio) | the same as the overlay's |
+| `studio_status` (agent → studio) | `{clients[], procs: [{name, pid}], ollama, model, muted, gaming, agent, agent_pid}`: when the studio or another client connects, then every 5 s while a studio is connected |
+| anything (studio → agent) | ignored and logged for now; each plan B step wires the messages it needs |
+
 ## Turn data flow
 
 ```mermaid
