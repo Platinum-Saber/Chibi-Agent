@@ -5,8 +5,12 @@
 `packaging/build.ps1`. It has the 12 cats of Saber's reference sheet, the pose traced pixel for pixel,
 and picks whichever stands out on the desktop behind it. Docs: `docs/architecture.md` → The desktop
 cat, `assets/cat/README.md`; status and measurements at the top of the Plan A file.
-- **Not deployed:** Saber deploys after quitting Raphael.
-- **Not checked live:** the supervisor start, a real double-click/drag/menu, DPI changes.
+- **Deployed and live-checked (15:41):** the agent starts it.
+  - The first live run crashed on right-click (the menu's modal loop re-borrowed the state); fixed in
+    41b1057 and redeployed.
+  - Since then it has run clean through Saber's drag and menu tries: 0 ms CPU over 30 s idle,
+    2.6 MB private.
+  - Still unchecked: a display-scaling (DPI) change.
 - **Double-click:** does nothing until Plan B's studio exists. `cat-rs/examples/studio_stub.rs`
   stands in for it.
 - **Studio contract:** the studio must own the window class `RaphaelStudio` and the mutex
