@@ -415,9 +415,45 @@ impl App {
     }
 }
 
-/// Double-click / menu: Raphael Studio (plan B). Wired in step 6.
+/// Where raphael-studio.exe is: `--studio-exe <path>`, else beside this exe (the deployed bin\),
+/// else a dev build in studio-rs\target\release next to cat-rs.
+fn studio_exe() -> Option<std::path::PathBuf> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(p) = args.iter().position(|a| a == "--studio-exe").and_then(|i| args.get(i + 1)) {
+        return Some(p.into());
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join("raphael-studio.exe"), dir.join("../../../studio-rs/target/release/raphael-studio.exe")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Double-click / menu: bring Raphael Studio (plan B) to the front, or start it. The studio keeps
+/// itself to one instance (mutex Local\RaphaelStudio) and owns the window class "RaphaelStudio".
 fn open_studio() {
-    log("open studio: not built yet");
+    unsafe {
+        let h = FindWindowW(wide("RaphaelStudio").as_ptr(), null_mut());
+        if !h.is_null() {
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            }
+            SetForegroundWindow(h);
+            log("studio: already open, brought to the front");
+            return;
+        }
+    }
+    let Some(exe) = studio_exe() else {
+        log("studio: raphael-studio.exe isn't installed yet");
+        return;
+    };
+    use std::os::windows::process::CommandExt;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000; // outlive the cat if the agent restarts it
+    let spawn = |flags| std::process::Command::new(&exe).creation_flags(flags).spawn();
+    match spawn(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(0)) {
+        Ok(c) => log(&format!("studio: started {} (pid {})", exe.display(), c.id())),
+        Err(e) => log(&format!("studio: couldn't start {}: {e}", exe.display())),
+    }
 }
 
 /// WinEvent hook (out of context, on this thread's message loop): the desktop changed, sample soon.
@@ -511,6 +547,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // --open-studio: run the double-click's action once and exit (testing; no cat)
+        if std::env::args().any(|a| a == "--open-studio") {
+            open_studio();
+            return;
+        }
         // one cat at a time
         let _mutex = CreateMutexW(null_mut(), 0, wide("Local\\RaphaelCat").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
