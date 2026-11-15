@@ -252,9 +252,11 @@ mod tests {
     #[test]
     fn every_frame_exists_in_the_sheet() {
         let s = crate::sheet::Sheet::decode(crate::sheet::EMBEDDED).unwrap();
-        for c in [Clip::Breathe, Clip::Blink, Clip::Tail, Clip::Ear, Clip::Yawn, Clip::Groom, Clip::Sleep, Clip::Wake] {
-            for (f, _) in c.frames() {
-                assert!(s.rows[c.row()].get(*f).is_some(), "{c:?} frame {f}");
+        for coat in &s.coats {
+            for c in [Clip::Breathe, Clip::Blink, Clip::Tail, Clip::Ear, Clip::Yawn, Clip::Groom, Clip::Sleep, Clip::Wake] {
+                for (f, _) in c.frames() {
+                    assert!(coat[c.row()].get(*f).is_some(), "{c:?} frame {f}");
+                }
             }
         }
     }

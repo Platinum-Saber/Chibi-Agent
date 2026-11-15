@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::ptr::null_mut;
 
-use cat::palette::{self as pal, Coat, Palette, Picker};
-use cat::sheet::Sheet;
+use cat::coat::{self, Look, Picker};
+use cat::sheet::{Sheet, SIZE};
 use cat::anim::Brain;
 use cat::{place, render};
 use windows_sys::Win32::Foundation::*;
@@ -59,7 +59,8 @@ fn log(msg: &str) {
 struct App {
     hwnd: HWND,
     sheet: Sheet,
-    pal: Palette,
+    looks: Vec<Look>,         // per coat, for scoring against the backdrop
+    pinned: Option<usize>,    // --coat <name|index>: always this coat
     anim: (usize, usize), // (sheet row, frame) on screen
     dpi: u32,
     scale: usize,
@@ -74,7 +75,7 @@ struct App {
     presents: u32, // frames handed to the window since the last debug report
     report_at: u64,
     picker: Picker,
-    fade: Option<(Palette, Palette, u64)>, // from, to, start
+    fade: Option<(usize, u64)>, // the coat fading out, start
     excluded: bool,                         // WDA_EXCLUDEFROMCAPTURE took
     sample_px: Vec<u32>,
     captureblt: bool, // --captureblt: BitBlt with CAPTUREBLT (no difference measured; off)
@@ -142,17 +143,21 @@ impl App {
             self.sample_due = now + SAMPLE_EVERY_MS;
             if let Some(bg) = self.sample() {
                 let took = t.elapsed().as_micros();
-                let changed = self.picker.offer(&bg);
-                if changed.is_none() && pal::wanted(&bg, self.picker.coat) != self.picker.coat {
+                let scores: Vec<f32> = self.looks.iter().map(|l| l.score(&bg)).collect();
+                let before = self.picker.coat;
+                let changed = if self.pinned.is_some() { None } else { self.picker.offer(&scores) };
+                if changed.is_none() && self.pinned.is_none() && self.picker.unhappy(&scores) {
                     self.sample_due = now + SAMPLE_CONFIRM_MS;
                     unsafe { SetTimer(self.hwnd, TIMER_WORLD_SOON, SAMPLE_CONFIRM_MS as u32, None) };
                 }
                 if self.debug {
-                    log(&format!("debug: sample lum {:.3} hue {:.0} sat {:.2} -> {} ({} us)", bg.lum, bg.hue, bg.sat, self.picker.coat.name(), took));
+                    let best = (0..scores.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b])).unwrap_or(0);
+                    log(&format!("debug: sample lum {:.3} hue {:.0} sat {:.2}: {} {:.2}, best {} {:.2} ({} us)",
+                        bg.lum, bg.hue, bg.sat, Sheet::name(self.picker.coat), scores[self.picker.coat], Sheet::name(best), scores[best], took));
                 }
                 if let Some(c) = changed {
-                    log(&format!("coat: {} (backdrop lum {:.3}, hue {:.0}, sat {:.2})", c.name(), bg.lum, bg.hue, bg.sat));
-                    self.fade = Some((self.pal, c.palette(), self.now()));
+                    log(&format!("coat: {} (was {}; backdrop lum {:.3}, hue {:.0}, sat {:.2})", Sheet::name(c), Sheet::name(before), bg.lum, bg.hue, bg.sat));
+                    self.fade = Some((before, self.now()));
                     unsafe { SetTimer(self.hwnd, TIMER_FADE, FADE_STEP_MS, None) };
                 }
             }
@@ -163,7 +168,7 @@ impl App {
     /// The desktop around her: 3 widths wide, from one height above her to her feet (not the taskbar
     /// under her), clipped to her monitor. Her own window is excluded from captures when Windows allows;
     /// otherwise only the parts beside and above her count.
-    fn sample(&mut self) -> Option<pal::Backdrop> {
+    fn sample(&mut self) -> Option<coat::Backdrop> {
         let side = render::side(self.scale) as i32;
         let (mut l, mut t) = (self.pos.0 - side, self.pos.1 - side);
         let (mut r, mut b) = (self.pos.0 + 2 * side, self.pos.1 + side - self.scale as i32);
@@ -224,17 +229,15 @@ impl App {
                 return None;
             }
         }
-        Some(pal::backdrop(&self.sample_px))
+        Some(coat::backdrop(&self.sample_px))
     }
 
     fn fade_tick(&mut self) {
-        let Some((from, to, t0)) = self.fade else {
+        let Some((_, t0)) = self.fade else {
             unsafe { KillTimer(self.hwnd, TIMER_FADE) };
             return;
         };
-        let t = (self.now() - t0) as f32 / FADE_MS as f32;
-        self.pal = pal::lerp(&from, &to, t);
-        if t >= 1.0 {
+        if self.now() - t0 >= FADE_MS {
             self.fade = None;
             unsafe { KillTimer(self.hwnd, TIMER_FADE) };
         }
@@ -257,10 +260,18 @@ impl App {
     fn present(&mut self) {
         let side = render::side(self.scale);
         let (row, i) = self.anim;
-        let frame = self.sheet.rows.get(row).and_then(|r| r.get(i)).or_else(|| self.sheet.rows[0].first()).copied().unwrap_or([0; 256]);
+        let get = |c: usize| -> [u32; SIZE * SIZE] {
+            let coat = &self.sheet.coats[c.min(self.sheet.coats.len() - 1)];
+            coat.get(row).and_then(|r| r.get(i).or(r.first())).copied().unwrap_or(coat[0][0])
+        };
+        let mut frame = get(self.picker.coat);
+        if let Some((from, t0)) = self.fade {
+            let t = (self.now() - t0) as f32 / FADE_MS as f32;
+            frame = render::blend(&get(from), &frame, t);
+        }
         self.presents += 1;
         self.pixels.resize(side * side, 0);
-        render::draw(&frame, &self.pal, self.scale, &mut self.pixels);
+        render::draw(&frame, self.scale, &mut self.pixels);
         unsafe {
             let screen = GetDC(null_mut());
             let mem = CreateCompatibleDC(screen);
@@ -445,15 +456,25 @@ fn main() {
             return;
         }
         let t0 = std::time::Instant::now();
-        let sheet = Sheet::load();
-        let debug = std::env::args().any(|a| a == "--debug");
+        let (sheet, note) = Sheet::load();
+        if let Some(n) = note {
+            log(&n);
+        }
+        let looks: Vec<Look> = sheet.coats.iter().map(|c| Look::of(&c[0][0])).collect();
+        let args: Vec<String> = std::env::args().collect();
+        let debug = args.iter().any(|a| a == "--debug");
+        // --coat <name|index>: always this coat (testing)
+        let pinned = args.iter().position(|a| a == "--coat").and_then(|i| args.get(i + 1)).and_then(|v| {
+            v.parse::<usize>().ok().filter(|&i| i < sheet.coats.len())
+                .or_else(|| (0..sheet.coats.len()).find(|&i| Sheet::name(i).eq_ignore_ascii_case(v)))
+        });
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
-                hwnd, sheet, pal: Coat::White.palette(), anim: (0, 0), dpi: 96, scale: 4, pos: (0, 0),
+                hwnd, sheet, looks, pinned, anim: (0, 0), dpi: 96, scale: 3, pos: (0, 0),
                 at_home: true, drag: None, dragged: false, pixels: Vec::new(),
                 brain: Brain::new(0, seed), t0, debug, presents: 0, report_at: 10_000,
-                picker: Picker::new(Coat::White), fade: None, excluded: false, sample_px: Vec::new(),
+                picker: Picker::new(pinned.unwrap_or(0), seed.rotate_left(17)), fade: None, excluded: false, sample_px: Vec::new(),
                 captureblt: std::env::args().any(|a| a == "--captureblt"), sample_due: SAMPLE_EVERY_MS,
             })
         });
@@ -474,11 +495,15 @@ fn main() {
         }
         with_app(|a| {
             // start in the right coat, without a fade
-            if let Some(bg) = a.sample() {
-                a.picker = Picker::new(pal::wanted(&bg, Coat::White));
-                a.pal = a.picker.coat.palette();
-                a.present();
+            if a.pinned.is_none() {
+                if let Some(bg) = a.sample() {
+                    let scores: Vec<f32> = a.looks.iter().map(|l| l.score(&bg)).collect();
+                    let c = a.picker.choose(&scores);
+                    a.picker.coat = c;
+                    log(&format!("coat: {} (start; backdrop lum {:.3}, hue {:.0}, sat {:.2})", Sheet::name(c), bg.lum, bg.hue, bg.sat));
+                }
             }
+            a.present();
             a.step()
         });
         with_app(|a| log(&format!("up in {} ms: {}x at {} dpi, at {:?}", t0.elapsed().as_millis(), a.scale, a.dpi, a.pos)));

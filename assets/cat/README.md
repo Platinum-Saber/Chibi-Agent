@@ -1,20 +1,26 @@
 # The desktop cat's sprite sheet
 
-`cat.png`: 8-bit **indexed** PNG, 16 × 16 frames, one row per animation, up to 4 frames a row.
-Our own art (Saber, 2026-11-15: it goes into git). `raphael-cat.exe` loads it from
+`cat.png`: an RGBA PNG of 20 × 20 frames. It is our own art, drawn after Saber's reference sheet
+of 12 sitting pixel cats (2026-11-15), and it goes into git. `raphael-cat.exe` loads it from
 `assets\cat\cat.png` beside the app, falling back to the copy built into the exe.
 
-| Index | Meaning | White | Black | Dark orange |
-|---|---|---|---|---|
-| 0 | transparent | | | |
-| 1 | outline (and the mouth) | `#2a2a33` | `#cfc8bd` | `#2a1608` |
-| 2 | body | `#f4f1ea` | `#17161b` | `#b5531c` |
-| 3 | eyes | `#3a7d44` | `#f2c14e` | `#6fbf73` |
-| 4 | nose, inner ears, tongue | `#e89aa6` | `#b56576` | `#f0a07a` |
+Layout: 12 coat blocks from top to bottom. Each block is 7 rows (animations) of up to 4 frames,
+so the sheet is 80 × 1680. The coat order is `COATS` in `cat-rs/src/sheet.rs`:
 
-The PNG's own palette is the white one; the app swaps palettes itself, so **only the indices
-matter**. Keep the file indexed when editing (Aseprite: Indexed mode), and use indices 0–4 only.
-The loader refuses anything else and falls back to the built-in sheet.
+| # | Coat | Pattern |
+|---|---|---|
+| 0 | white | solid, blue eyes |
+| 1 | grey | solid, green eyes |
+| 2 | ginger | tabby stripes |
+| 3 | orange | tabby stripes |
+| 4 | grey & white | bicolour (grey head top, back and tail) |
+| 5 | silver tabby | tabby stripes |
+| 6 | black | solid, yellow eyes |
+| 7 | calico | dark and orange patches |
+| 8 | brown tabby | tabby stripes |
+| 9 | siamese | points (ears, face mask, tail) |
+| 10 | pink | solid |
+| 11 | tuxedo | black with white muzzle, blaze, chest and paws |
 
 | Row | Animation | Frames |
 |---|---|---|
@@ -24,11 +30,17 @@ The loader refuses anything else and falls back to the built-in sheet.
 | 3 | ear twitch | rest, right ear back |
 | 4 | yawn | eyes shut, mouth open |
 | 5 | groom | paw up, lick |
-| 6 | sleep (loaf) | head down, head up (eyes shut) |
+| 6 | sleep | head low, head up (eyes shut) |
 
-The timing of each animation is in `cat-rs/src/anim.rs`, not in the sheet.
+- **Timing:** each animation's timing is in `cat-rs/src/anim.rs`, not in the sheet.
+- **Shadow:** a black drop shadow at ~31 % alpha, one pixel down-right.
+- **Choosing a cat:** the app scores each coat's sitting frame against the desktop behind it
+  (`cat-rs/src/coat.rs`). So a hand-edited coat is scored as it now looks.
 
-- `cargo run --example make_sheet` (in `cat-rs/`) regenerates the sheet from its ASCII source.
-  Don't run it after hand edits: it overwrites them.
-- `cargo run --example preview_sheet -- out.png` draws every frame in all three palettes, to
-  check edits.
+## Tools (in `cat-rs/`)
+- `cargo run --example make_sheet` regenerates the sheet from its ASCII pose and the coat
+  patterns. Don't run it after hand edits: it overwrites them.
+- `cargo run --example preview_sheet -- out.png [RRGGBB]` draws every coat and frame on a flat
+  background, to check edits.
+- `cargo test print_scores -- --ignored --nocapture` prints every coat's score on a few
+  backdrops.
