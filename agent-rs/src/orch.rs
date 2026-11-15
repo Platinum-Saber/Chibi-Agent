@@ -898,7 +898,18 @@ impl Agent {
                 // a declined tool is gone for the rest of the turn: she asked again up to 5 times.
                 // Dropping its schema isn't enough (she still calls it by the prompt's name), so
                 // run_calls answers a repeat itself, without another card.
-                self.run_calls(&calls, &mut messages, &mut declined, &mut tainted, false).await;
+                let quick = self.run_calls(&calls, &mut messages, &mut declined, &mut tainted, false).await;
+                // plan step 5: one simple call that worked, with no words of hers before it: its own
+                // result line is the answer, without a second model call (final bubble 290 -> 10 ms after the tool)
+                if let Some(line) = quick.filter(|_| tools::quick_replies() && step_text.trim().is_empty() && !urgent) {
+                    info!("orchestrator", "quick reply: no second model call");
+                    reply = format!("{reply} Confirmed. {line}").trim().to_string();
+                    self.overlay("bubble", json!({"text": reply, "stream": true, "done": false}));
+                    self.mood("talking");
+                    self.say("Confirmed.", true);
+                    self.say(&line, false);
+                    break;
+                }
                 if !declined.is_empty() {
                     if let Some(a) = schemas.as_array_mut() {
                         a.retain(|s| !declined.iter().any(|d| s["function"]["name"].as_str() == Some(d.as_str())));
@@ -943,8 +954,10 @@ impl Agent {
     /// Runs the calls in order; adds the tools Saber declines to `declined`, and answers any
     /// call to one of those without asking again. `saber_asked`: the call is the screenshot
     /// Saber's own words asked for ("look at this"), not one the model chose.
-    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>, declined: &mut Vec<String>, tainted: &mut bool, saber_asked: bool) {
+    /// Returns the quick reply (tools::quick_line) when the step was one simple call that worked.
+    async fn run_calls(&self, calls: &[Value], messages: &mut Vec<Value>, declined: &mut Vec<String>, tainted: &mut bool, saber_asked: bool) -> Option<String> {
         let n = calls.len();
+        let mut quick = None;
         for (i, call) in calls.iter().enumerate() {
             let f = call.get("function").cloned().unwrap_or(json!({}));
             let name = f["name"].as_str().unwrap_or("").to_string();
@@ -956,6 +969,7 @@ impl Agent {
             let label = if tool.is_some() { tools::summary(&name, &args) } else { name.clone() };
             self.overlay("hud", json!({"title": label, "items": ["Working…"], "progress": i as f64 / n as f64}));
             info!("orchestrator", "tool {name} {}", tools::log_args(&args));
+            let mut ran = false; // the tool really ran: not declined, not missing, not unknown
             let res = match tool {
                 None => tools::Outcome { text: format!("Error: there is no tool named {name}."), failed: false, untrusted: false, image_b64: None },
                 Some(t) => {
@@ -971,6 +985,7 @@ impl Agent {
                             tools::declined(t, &args)
                         } else {
                             let ctx = tools::Ctx { llm: &self.llm, memory: self.mem.as_deref() };
+                            ran = true;
                             tools::execute(t, &args, &ctx, confirmed).await
                         }
                     }
@@ -994,7 +1009,9 @@ impl Agent {
             }
             let first = res.text.lines().next().unwrap_or("Done").chars().take(80).collect::<String>();
             self.overlay("hud", json!({"title": label, "items": [if res.text.is_empty() { "Done".to_string() } else { first }], "progress": (i + 1) as f64 / n as f64}));
+            if ran && n == 1 && !saber_asked { quick = tools::quick_line(&name, &args, &res); }
         }
+        quick
     }
 
     /// A reminder is due (orchestrator.announce).

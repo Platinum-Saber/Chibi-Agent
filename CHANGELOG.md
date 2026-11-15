@@ -4,6 +4,7 @@
 Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 
 ### Chat
+- A simple tool that worked (media keys, volume, opening an app, focusing, arranging or closing a window) answers with its own result line, "Confirmed. Opened Calculator.", instead of a second model call: the reply ends ~0.28 s sooner after the tool (290 → 10 ms), and the marker is the right one ("Confirmed." where the model said "Answer."). `[tools] quick_replies = false` brings the second call back.
 - Everyday turns use `qwen3.5-text:4b`, which setup builds from `qwen3.5:4b` without its vision projector: 5.4 s cold load instead of 6.6–7.9 s, 3.1 GB of VRAM instead of 4.0 GB. A turn with an image (screen reading) switches to `qwen3.5:4b`. Re-run setup to create the new model.
 - The chat model starts loading when you press push-to-talk, so it loads while you speak: her first word after the model unloads came 11.35 s → 5.86 s after you let go.
 

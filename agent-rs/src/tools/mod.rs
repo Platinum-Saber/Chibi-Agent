@@ -172,6 +172,65 @@ impl Args<'_> {
     }
 }
 
+/// [tools] quick_replies (plan step 5): a simple tool's own result ends the turn, without a second
+/// model call to phrase it. Set from the config in main.
+pub static QUICK_REPLIES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn quick_replies() -> bool {
+    QUICK_REPLIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A window title as she says it: the app part after the last " - " ("Song - Spotify Premium" → "Spotify Premium").
+fn short_title(t: &str) -> Option<String> {
+    let cut = [" - ", " — ", " – "].iter().filter_map(|sep| t.trim_end().rfind(sep).map(|i| i + sep.len())).max();
+    let last = cut.map(|i| &t[i..]).filter(|s| !s.trim().is_empty()).unwrap_or(t).trim();
+    let short: String = last.chars().take(40).collect();
+    (!short.is_empty()).then_some(short)
+}
+
+/// The text between the first pair of single quotes ("Focused 'Notepad'." → Notepad).
+fn quoted(s: &str) -> Option<&str> {
+    let a = s.find('\'')?;
+    let b = s.rfind('\'')?;
+    (b > a + 1).then(|| &s[a + 1..b])
+}
+
+/// The spoken line that stands in for the second model call, or None when the turn needs the model
+/// (the tool's result isn't a plain success: unknown action, no matching window or app, an error).
+pub fn quick_line(name: &str, args: &Map<String, Value>, out: &Outcome) -> Option<String> {
+    if out.failed || out.untrusted || out.image_b64.is_some() { return None; }
+    let t = out.text.trim();
+    let a = Args(args);
+    match name {
+        "media" => Some(match t.strip_prefix("Sent ")?.trim_end_matches('.') {
+            "pause" => "Paused.",
+            "play" => "Playing.",
+            "toggle" => "Playback toggled.",
+            "next" => "Next track.",
+            "previous" => "Previous track.",
+            "stop" => "Stopped.",
+            _ => return None,
+        }.to_string()),
+        "set_volume" => match t {
+            "Muted." | "Unmuted." => Some(t.to_string()),
+            _ => t.strip_prefix("Volume ").filter(|r| r.ends_with("%.")).map(|r| format!("Volume set to {r}")),
+        },
+        "open_app" => t.starts_with("Opened ").then(|| t.to_string()),
+        "focus_window" if t.starts_with("Focused '") => Some(format!("Switched to {}.", short_title(quoted(t)?)?)),
+        "close_window" if t.starts_with("Asked '") => Some(format!("Asked {} to close.", short_title(quoted(t)?)?)),
+        "arrange_window" if !t.starts_with("No open window") && !t.starts_with("Unknown action") => {
+            let w = short_title(quoted(t)?)?;
+            let act = a.s("action").to_lowercase();
+            Some(if act.starts_with("min") { format!("Minimised {w}.") }
+                 else if act.starts_with("max") { format!("Maximised {w}.") }
+                 else if act.starts_with("rest") { format!("Restored {w}.") }
+                 else if act == "left" || act == "right" { format!("Moved {w} to the {act} half.") }
+                 else { return None })
+        }
+        _ => None,
+    }
+}
+
 /// The confirm card's line (each tool's `summary` in the Python registry).
 pub fn summary(name: &str, args: &Map<String, Value>) -> String {
     let a = |k: &str| Args(args).s(k);
@@ -598,5 +657,38 @@ mod tests {
         assert_eq!(schemas(Some(&["media", "get_time"])).as_array().unwrap().len(), 2);
         let open = s.as_array().unwrap().iter().find(|f| f["function"]["name"] == "open_app").unwrap();
         assert_eq!(open["function"]["parameters"]["required"], json!(["name"]));
+    }
+}
+
+#[cfg(test)]
+mod quick_tests {
+    use super::*;
+
+    fn line(name: &str, args: Value, out: Outcome) -> Option<String> {
+        quick_line(name, args.as_object().unwrap(), &out)
+    }
+
+    #[test]
+    fn quick_lines_only_for_plain_successes() {
+        assert_eq!(line("media", json!({"action": "pause"}), ok("Sent pause.")).as_deref(), Some("Paused."));
+        assert_eq!(line("media", json!({"action": "skip"}), ok("Sent next.")).as_deref(), Some("Next track."));
+        assert_eq!(line("media", json!({"action": "jump"}), ok("Unknown media action 'jump'.")), None);
+        assert_eq!(line("set_volume", json!({"level": "40"}), ok("Volume 40%.")).as_deref(), Some("Volume set to 40%."));
+        assert_eq!(line("set_volume", json!({"level": "mute"}), ok("Muted.")).as_deref(), Some("Muted."));
+        assert_eq!(line("set_volume", json!({"level": "loud"}), ok("'loud' is not a volume level.")), None);
+        assert_eq!(line("set_volume", json!({"level": "40"}), fail("OSError: x")), None);
+        assert_eq!(line("open_app", json!({"name": "spotify"}), ok("Opened Spotify.")).as_deref(), Some("Opened Spotify."));
+        assert_eq!(line("open_app", json!({"name": "x"}), ok("No installed application matches 'x'.")), None);
+        assert_eq!(line("focus_window", json!({"title": "spot"}), ok("Focused 'Song - Spotify Premium'.")).as_deref(),
+                   Some("Switched to Spotify Premium."));
+        assert_eq!(line("focus_window", json!({"title": "zz"}), ok("No open window matches 'zz'.")), None);
+        assert_eq!(line("arrange_window", json!({"title": "code", "action": "left"}), ok("left 'main.rs — Visual Studio Code'.")).as_deref(),
+                   Some("Moved Visual Studio Code to the left half."));
+        assert_eq!(line("arrange_window", json!({"title": "code", "action": "minimize"}), ok("minimize 'Notepad'.")).as_deref(),
+                   Some("Minimised Notepad."));
+        assert_eq!(line("close_window", json!({"title": "note"}), ok("Asked 'notes.txt - Notepad' to close.")).as_deref(),
+                   Some("Asked Notepad to close."));
+        assert_eq!(line("list_folder", json!({}), ok("a.txt")), None);
+        assert_eq!(line("open_app", json!({}), Outcome { untrusted: true, ..ok("Opened X.") }), None);
     }
 }

@@ -311,3 +311,16 @@ From Saber's `voice.log` and `agent.log`:
 - **Test:** `BENCH_ALL_TOOLS=1` sends every tool on every turn, so ~4,200 tokens are byte-identical across turns and only the last user message differs.
 - **Result:** Ollama still evaluates the whole prompt on every call 1 (392-425 ms, 9 of 9 calls); call 2 stays cached (~110 ms). For this hybrid model (linear-attention layers carry a running state), Ollama only resumes when the new prompt extends the previous one completely. llama-server keeps state checkpoints and resumed ~1,600 tokens in.
 - **Verdict:** reordering the prompt gains nothing on Ollama. Getting call 1 cached there would need an append-only conversation (fixed tools, context lines and tool messages kept in history, replies stored exactly as generated), which conflicts with tool picking, offer stripping and history trimming. Not pursued; the ~0.2-0.3 s stays the price of Ollama.
+
+## Plan step 5: quick replies for simple tools (2026-11-15)
+- **Change:** when a step's only call is `media`, `set_volume`, `open_app`, `focus_window`, `arrange_window` or `close_window`, it really ran (not declined) and its result is a plain success, and the model wrote nothing before the call, the agent says "Confirmed." plus a line made from the tool's result and ends the turn. Anything else (a failure, "no window matches", a declined card, several calls, an urgent turn) keeps the second model call. `[tools] quick_replies`.
+- **Bench:** `spikes/perf/bench_quick_reply.py`, "Open Calculator" through the release agent with a fake overlay and voice; the card is accepted at once and times count from the click. Warm-up plus 5 runs each.
+
+| median after the click | second model call (`quick_replies = false`) | quick reply |
+|---|---|---|
+| her first line after the tool | 221 ms | 11 ms |
+| final bubble | 290 ms | 10 ms |
+
+- **Wording:** before, "Answer. Calculator is open." (the model used the wrong marker); now "Confirmed. Opened Calculator.", and "Confirmed." plays from its cached clip. Her first line ("Understood.", ~0.9 s) is unchanged: call 1 is the same.
+- **Checks:** `cargo test --release` 92 passed (new `quick_lines_only_for_plain_successes`), `smoke.py` ALL PASS. `cases_live.py` not re-run: tool choice (call 1) is untouched.
+- **Kept.**

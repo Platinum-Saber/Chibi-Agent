@@ -141,6 +141,9 @@ families = 3        # top families by embedding similarity
 margin = 0.03       # plus any family this close to the last one picked
 min_sim = 0.35      # below this the request is unclear: send every tool
 sticky_turns = 2    # families of tools called in the last N turns stay in
+# A simple tool that worked (media, volume, opening an app, a window) answers with its own result
+# line ("Confirmed. Paused.") instead of a second model call: her reply ends ~0.28 s sooner (Rust agent).
+quick_replies = true
 
 [web]
 # Online lookups (news, weather, price, look_up). Each one is confirmed before it goes out.
