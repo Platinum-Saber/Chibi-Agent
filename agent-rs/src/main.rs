@@ -26,6 +26,7 @@ mod procs;
 mod orch;
 mod reactions;
 mod screen;
+mod studio_config;
 mod supervisor;
 mod tools;
 mod util;
@@ -192,7 +193,16 @@ async fn main() -> anyhow::Result<()> {
                     // changes what an open studio should show
                     if agent.hub.has("studio") {
                         let a = agent.clone();
-                        tokio::spawn(async move { send_studio_status(&a).await });
+                        let studio = role == "studio";
+                        tokio::spawn(async move {
+                            send_studio_status(&a).await;
+                            if studio {
+                                // the Agent tab: Ollama's models, read once a connect
+                                let models = a.llm.list_models().await;
+                                *a.models.lock().unwrap() = models;
+                                a.hub.send("studio", a.studio_agent());
+                            }
+                        });
                     }
                 }
                 Inbound::Message(role, m) => {

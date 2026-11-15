@@ -64,13 +64,20 @@ const CORE: &[&str] = &["look_at_screen", "remember", "open_app"];
 /// "read the second one" means little alone: let the last turn's topic count too
 const PREV_WEIGHT: f32 = 0.7;
 
-pub struct Picker {
-    enabled: bool,
-    k: usize,
-    margin: f32,
-    min_sim: f32,
+/// The picker's settings ([tools]), changeable at runtime from Raphael Studio (config_set).
+#[derive(Clone, Copy, Debug)]
+pub struct PickCfg {
+    pub enabled: bool,
+    pub k: usize,
+    pub margin: f32,
+    pub min_sim: f32,
     pub sticky_turns: usize,
+}
+
+pub struct Picker {
+    cfg: Mutex<PickCfg>,
     vecs: Mutex<Option<Vec<Vec<f32>>>>, // unit vectors, one per family
+    last: Mutex<String>,                // the last pick, as logged ("media 0.61, calendar 0.58" / "all")
 }
 
 fn unit(v: &[f32]) -> Vec<f32> {
@@ -88,22 +95,42 @@ impl Picker {
         let t = cfg.get("tools");
         let f = |k: &str, d: f64| t.and_then(|t| t.get(k)).and_then(|v| v.as_f64()).unwrap_or(d);
         Picker {
-            enabled: t.and_then(|t| t.get("select")).and_then(|v| v.as_bool()).unwrap_or(true),
-            k: f("families", 3.0) as usize,
-            margin: f("margin", 0.03) as f32,
-            min_sim: f("min_sim", 0.35) as f32,
-            sticky_turns: f("sticky_turns", 2.0) as usize,
+            cfg: Mutex::new(PickCfg {
+                enabled: t.and_then(|t| t.get("select")).and_then(|v| v.as_bool()).unwrap_or(true),
+                k: f("families", 3.0) as usize,
+                margin: f("margin", 0.03) as f32,
+                min_sim: f("min_sim", 0.35) as f32,
+                sticky_turns: f("sticky_turns", 2.0) as usize,
+            }),
             vecs: Mutex::new(None),
+            last: Mutex::new(String::new()),
         }
     }
 
+    pub fn settings(&self) -> PickCfg {
+        *self.cfg.lock().unwrap()
+    }
+
+    pub fn set(&self, c: PickCfg) {
+        *self.cfg.lock().unwrap() = c;
+    }
+
+    pub fn sticky_turns(&self) -> usize {
+        self.settings().sticky_turns
+    }
+
+    /// The families the last turn's pick sent, as logged.
+    pub fn last(&self) -> String {
+        self.last.lock().unwrap().clone()
+    }
+
     pub fn enabled(&self) -> bool {
-        self.enabled
+        self.settings().enabled
     }
 
     /// Embed the family descriptors once; retried on the next turn if Ollama wasn't up yet.
     pub async fn warm(&self, llm: &Ollama) -> bool {
-        if !self.enabled {
+        if !self.enabled() {
             return false;
         }
         if self.vecs.lock().unwrap().is_some() {
@@ -141,15 +168,19 @@ impl Picker {
         let mut ranked: Vec<usize> = (0..scores.len()).collect();
         ranked.sort_by(|&a, &b| scores[b].partial_cmp(&scores[a]).unwrap()); // stable, as sorted()
         let best = ranked[0];
-        if scores[best] < self.min_sim {
-            info!("select", "tools: all (best family {} {:.2} is unsure)", FAMILIES[best].0, scores[best]);
+        let c = self.settings();
+        if scores[best] < c.min_sim {
+            let why = format!("all (best family {} {:.2} is unsure)", FAMILIES[best].0, scores[best]);
+            info!("select", "tools: {why}");
+            *self.last.lock().unwrap() = why;
             return None;
         }
-        let cut = scores[ranked[self.k.clamp(1, ranked.len()) - 1]] - self.margin;
+        let cut = scores[ranked[c.k.clamp(1, ranked.len()) - 1]] - c.margin;
         let mut chosen: HashSet<usize> = ranked.iter().copied().filter(|&f| scores[f] >= cut).collect();
         chosen.extend(sticky.iter().filter_map(|t| family_of(t)));
-        info!("select", "tools: {}", ranked.iter().filter(|f| chosen.contains(f))
-              .map(|&f| format!("{} {:.2}", FAMILIES[f].0, scores[f])).collect::<Vec<_>>().join(", "));
+        let picked = ranked.iter().filter(|f| chosen.contains(f)).map(|&f| format!("{} {:.2}", FAMILIES[f].0, scores[f])).collect::<Vec<_>>().join(", ");
+        info!("select", "tools: {picked}");
+        *self.last.lock().unwrap() = picked;
         let names: HashSet<&str> = CORE.iter().copied().chain(chosen.iter().flat_map(|&f| FAMILIES[f].1.iter().copied())).collect();
         // a tool with no family is always sent rather than silently hidden
         Some(TOOLS.iter().map(|t| t.name).filter(|n| names.contains(n) || family_of(n).is_none()).collect())

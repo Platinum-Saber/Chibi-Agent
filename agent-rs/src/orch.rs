@@ -334,6 +334,10 @@ pub struct Agent {
     pub procs: OnceLock<Arc<Mutex<Vec<(String, u32)>>>>,
     /// config.toml's [voice] for Raphael Studio's Voice tab (paths resolved), set by main
     pub voice_cfg: OnceLock<Value>,
+    /// Ollama's models, read when a studio connects (its Agent tab's model list)
+    pub models: Mutex<Vec<String>>,
+    /// the current turn was typed in Raphael Studio: its reply and tool pick go to the studio too
+    pub studio_turn: std::sync::atomic::AtomicBool,
 }
 
 impl Agent {
@@ -342,7 +346,75 @@ impl Agent {
                          reactor: Mutex::new(Reactor::default()), picker,
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
                          vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
-                         procs: OnceLock::new(), voice_cfg: OnceLock::new() })
+                         procs: OnceLock::new(), voice_cfg: OnceLock::new(), models: Mutex::new(Vec::new()),
+                         studio_turn: std::sync::atomic::AtomicBool::new(false) })
+    }
+
+    /// The Agent tab's facts: the model and sampling in use, the tool picker's settings, Ollama's models,
+    /// the families and the last pick.
+    pub fn studio_agent(&self) -> Value {
+        let p = self.picker.settings();
+        let families: Vec<&str> = tools::select::FAMILIES.iter().map(|f| f.0).collect();
+        msg("studio_agent", json!({
+            "llm": self.llm.settings(),
+            "tools": {"select": p.enabled, "families": p.k, "margin": p.margin, "min_sim": p.min_sim,
+                      "sticky_turns": p.sticky_turns, "quick_replies": tools::quick_replies()},
+            "logging": {"content": crate::util::log_content()},
+            "models": self.models.lock().unwrap().clone(),
+            "family_names": families,
+            "last_pick": self.picker.last(),
+        }))
+    }
+
+    /// Raphael Studio changes a setting: checked, written into Saber's config.toml, applied live when
+    /// it can be; the studio hears how it went (`config_state`) and gets the new values.
+    fn config_set(&self, m: &Value) {
+        let (section, key) = (m["section"].as_str().unwrap_or(""), m["key"].as_str().unwrap_or(""));
+        let r = (|| {
+            let (kind, live) = crate::studio_config::find(section, key)?;
+            let v = crate::studio_config::check(kind, &m["value"])?;
+            crate::studio_config::write_user(section, key, &v)?;
+            if live {
+                self.apply_setting(section, key, &v);
+            }
+            Ok::<_, String>((v, live))
+        })();
+        let state = match r {
+            Ok((v, live)) => {
+                info!("controller", "studio set [{section}] {key} = {v} ({})", if live { "applied" } else { "after a restart" });
+                json!({"section": section, "key": key, "ok": true, "value": v, "live": live})
+            }
+            Err(e) => {
+                warn!("controller", "studio couldn't set [{section}] {key}: {e}");
+                json!({"section": section, "key": key, "ok": false, "error": e})
+            }
+        };
+        self.hub.send("studio", msg("config_state", state));
+        self.hub.send("studio", self.studio_agent());
+    }
+
+    fn apply_setting(&self, section: &str, key: &str, v: &Value) {
+        use std::sync::atomic::Ordering::Relaxed;
+        match (section, key) {
+            ("ollama", "model") => self.llm.set_text_model(v.as_str().unwrap_or("")),
+            ("ollama", "temperature") | ("ollama", "num_ctx") => self.llm.set_option(key, v.clone()),
+            ("ollama", "keep_alive") => self.llm.set_keep_alive(v.as_str().unwrap_or("120s")),
+            ("tools", "quick_replies") => tools::QUICK_REPLIES.store(v.as_bool().unwrap_or(true), Relaxed),
+            ("tools", k) => {
+                let mut c = self.picker.settings();
+                match k {
+                    "select" => c.enabled = v.as_bool().unwrap_or(true),
+                    "families" => c.k = v.as_u64().unwrap_or(3) as usize,
+                    "margin" => c.margin = v.as_f64().unwrap_or(0.03) as f32,
+                    "min_sim" => c.min_sim = v.as_f64().unwrap_or(0.35) as f32,
+                    "sticky_turns" => c.sticky_turns = v.as_u64().unwrap_or(2) as usize,
+                    _ => {}
+                }
+                self.picker.set(c);
+            }
+            ("logging", "content") => crate::util::LOG_CONTENT.store(v.as_bool().unwrap_or(false), Relaxed),
+            _ => {}
+        }
     }
 
     /// The Voice tab's facts: config.toml's [voice] (paths resolved) and the voice in use now
@@ -365,7 +437,13 @@ impl Agent {
                                     "agent": "rust", "agent_pid": std::process::id()}))
     }
 
-    pub(crate) fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
+    pub(crate) fn overlay(&self, t: &str, f: Value) {
+        // a turn typed in Raphael Studio: its reply goes to the studio too
+        if t == "bubble" && self.studio_turn.load(std::sync::atomic::Ordering::Relaxed) {
+            self.hub.send("studio", msg("bubble", f.clone()));
+        }
+        self.hub.send("overlay", msg(t, f));
+    }
     pub(crate) fn voice(&self, t: &str, f: Value) { self.hub.send("voice", msg(t, f)); }
     pub(crate) fn mood(&self, m: &str) { self.overlay("mood", json!({"mood": m})); }
     fn confirming(&self) -> bool { !self.gate.lock().unwrap().is_empty() }
@@ -446,6 +524,13 @@ impl Agent {
                     return true;
                 }
                 "command" if s("name") == "voice_test" => {} // handled below, as the overlay's
+                // Step 4 (Agent tab): its settings, and a test turn typed in the studio (the same as
+                // typing in her panel: tools still go through the confirmation gate on her HUD)
+                "config_set" => {
+                    self.config_set(m);
+                    return true;
+                }
+                "text_input" => self.studio_turn.store(true, std::sync::atomic::Ordering::Relaxed),
                 _ => {
                     info!("server", "ignored `{t}` from the studio: not wired yet");
                     return true;
@@ -460,6 +545,7 @@ impl Agent {
         }
         match t {
             "transcript" => {
+                self.studio_turn.store(false, std::sync::atomic::Ordering::Relaxed);
                 // what Saber said stays in memory.db's messages, not in the log
                 if crate::util::log_content() {
                     info!("orchestrator", "heard ({} ms): {}", m["ms"].as_i64().unwrap_or(0), s("text"));
@@ -473,6 +559,9 @@ impl Agent {
                 }
             }
             "text_input" => {
+                if role != "studio" {
+                    self.studio_turn.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.st.lock().unwrap().t_release = Some(Instant::now());
                 self.start_turn(s("text"));
             }
@@ -844,6 +933,10 @@ impl Agent {
             (st.prev_vec.clone(), st.recent_tools.iter().flatten().cloned().collect::<HashSet<String>>())
         };
         let mut names = self.picker.pick(vec.as_deref(), prev.as_deref(), &sticky);
+        if self.studio_turn.load(std::sync::atomic::Ordering::Relaxed) {
+            let picked = if self.picker.enabled() { self.picker.last() } else { "all (selection off)".to_string() };
+            self.hub.send("studio", msg("turn_tools", json!({"picked": picked})));
+        }
         // the user folder too: without it she guessed C:\Users\Saber for "my Downloads"
         let mut context = format!("It is now {}. Saber's user folder is {}.", chrono::Local::now().format("%A %d %B %Y, %H:%M"),
                                   std::env::var("USERPROFILE").unwrap_or_default());
@@ -1056,7 +1149,7 @@ impl Agent {
             if n > 2 * HISTORY_TURNS { st.history.drain(..n - 2 * HISTORY_TURNS); }
             st.prev_vec = vec;
             st.recent_tools.push(called);
-            let keep = self.picker.sticky_turns;
+            let keep = self.picker.sticky_turns();
             let n = st.recent_tools.len();
             if n > keep { st.recent_tools.drain(..n - keep); }
         }

@@ -22,9 +22,8 @@ pub struct Ollama {
     embed_model: String,
     embed_options: Value,
     embed_keep_alive: String,
-    keep_alive: String,
-    keep_alive_s: f64,
-    options: Value,
+    keep_alive: Mutex<String>, // changeable at runtime (Raphael Studio)
+    options: Mutex<Value>,
     http: reqwest::Client,
     vision_until: Mutex<Option<Instant>>,
     on_vision: Mutex<bool>,
@@ -103,7 +102,7 @@ impl Ollama {
             // how long Ollama keeps the embedding runner (408 MB private) after a call; it was a
             // fixed 30 min. In-process ONNX was measured and lost (perf report 2026-11-11, step 2).
             embed_keep_alive: cfg_str(cfg, "ollama", "embed_keep_alive", &ka).to_string(),
-            keep_alive_s: seconds(&ka), keep_alive: ka, options,
+            keep_alive: Mutex::new(ka), options: Mutex::new(options),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(300)).build().unwrap(),
             vision_until: Mutex::new(None), on_vision: Mutex::new(false),
         }
@@ -116,6 +115,42 @@ impl Ollama {
     /// The Ollama server this agent talks to.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    pub fn keep_alive(&self) -> String {
+        self.keep_alive.lock().unwrap().clone()
+    }
+
+    pub fn options(&self) -> Value {
+        self.options.lock().unwrap().clone()
+    }
+
+    // --- changed at runtime by Raphael Studio (config_set); the next request uses them ---------
+    pub fn set_text_model(&self, m: &str) {
+        *self.text_model.lock().unwrap() = m.to_string();
+    }
+    pub fn set_keep_alive(&self, ka: &str) {
+        *self.keep_alive.lock().unwrap() = ka.to_string();
+    }
+    pub fn set_option(&self, key: &str, v: Value) {
+        self.options.lock().unwrap()[key] = v;
+    }
+
+    /// What Raphael Studio's Agent tab shows.
+    pub fn settings(&self) -> Value {
+        let o = self.options();
+        json!({"model": self.text(), "vision_model": self.vision_model, "embed_model": self.embed_model,
+               "temperature": o.get("temperature").cloned().unwrap_or(Value::Null), "num_ctx": o["num_ctx"], "keep_alive": self.keep_alive()})
+    }
+
+    /// The models Ollama has (`/api/tags`), sorted; empty when it doesn't answer.
+    pub async fn list_models(&self) -> Vec<String> {
+        let r = self.http.get(format!("{}/api/tags", self.url)).timeout(Duration::from_secs(3)).send().await;
+        let Ok(r) = r else { return Vec::new() };
+        let v: Value = r.json().await.unwrap_or(Value::Null);
+        let mut names: Vec<String> = v["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+        names.sort();
+        names
     }
 
     /// The chat model in use now.
@@ -137,7 +172,7 @@ impl Ollama {
 
     async fn pick(&self, messages: &[Value]) -> String {
         let text = self.text();
-        let ka = Duration::from_secs_f64(self.keep_alive_s);
+        let ka = Duration::from_secs_f64(seconds(&self.keep_alive()));
         if self.vision_model != text && messages.iter().any(|m| m.get("images").is_some()) {
             *self.vision_until.lock().unwrap() = Some(Instant::now() + ka);
         }
@@ -157,7 +192,7 @@ impl Ollama {
 
     pub async fn chat(&self, messages: &[Value], tools: Option<&Value>) -> anyhow::Result<ChatStream> {
         let mut body = json!({"model": self.pick(messages).await, "messages": messages, "stream": true, "think": false,
-                              "keep_alive": self.keep_alive, "options": self.options});
+                              "keep_alive": self.keep_alive(), "options": self.options()});
         if let Some(t) = tools {
             body["tools"] = t.clone();
         }
@@ -172,7 +207,7 @@ impl Ollama {
     pub async fn warm(&self) {
         let model = self.model();
         let r = self.http.post(format!("{}/api/generate", self.url))
-            .json(&json!({"model": model, "keep_alive": self.keep_alive, "options": {"num_ctx": self.options["num_ctx"]}}))
+            .json(&json!({"model": model, "keep_alive": self.keep_alive(), "options": {"num_ctx": self.options()["num_ctx"]}}))
             .send().await;
         match r {
             Ok(r) if r.status().is_success() => info!("llm", "{model} loaded"),
@@ -187,9 +222,9 @@ impl Ollama {
 
     /// llm.complete_json: one non-streamed answer shaped by a JSON schema (mail labels, memory mining).
     pub async fn complete_json(&self, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
-        let mut options = self.options.clone();
+        let mut options = self.options();
         options["temperature"] = json!(0.2);
-        let body = json!({"model": self.pick(&[]).await, "stream": false, "think": false, "keep_alive": self.keep_alive,
+        let body = json!({"model": self.pick(&[]).await, "stream": false, "think": false, "keep_alive": self.keep_alive(),
                           "format": schema, "options": options, "messages": [{"role": "user", "content": prompt}]});
         let r = self.http.post(format!("{}/api/chat", self.url)).json(&body).send().await?;
         if !r.status().is_success() {

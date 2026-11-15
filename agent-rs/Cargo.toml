@@ -29,6 +29,8 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.24"
 toml = "0.8"
+# Raphael Studio writes Saber's config.toml with comments kept (already in the tree through toml)
+toml_edit = "0.22"
 uuid = { version = "1", features = ["v4"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
