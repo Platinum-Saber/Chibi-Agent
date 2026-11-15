@@ -369,3 +369,8 @@ From Saber's `voice.log` and `agent.log`:
 - **Godot's 4 s** (offscreen, `--seconds=0.5`, wall time, 2 runs each): 4.3-4.7 s with the Mixamo takes, 3.2-3.3 s with `--source=keyed`. The bake of every take at load is 1.0-1.4 s; the rest is the engine and the model.
 - **Overlay memory (live 357 MB, 3D body):** no sprite pack is loaded in 3D mode (her puppet is the Godot model). A bare PySide6 app with one transparent QOpenGLWidget (deployed overlay venv, one OpenBLAS thread): imports 26 MB, the window shown 224 MB at 2560×1439 against 116 MB at 520×1000. So ~200 MB is the GL driver's for a full-monitor transparent window, and ~130 MB is the overlay's own.
 - **Candidates:** a disk cache of the baked takes (−1.0-1.4 s at each start, invalidated by the take files and her skeleton); a smaller overlay window (~−100 MB, but its panels, bubbles and walking span the monitor: a redesign). Neither done yet.
+
+### Step 6: the baked takes cached between starts (2026-11-15)
+- **Change** (`overlay3d/raphael.gd`): after a bake, the takes go to `user://baked-takes-<md5>.bin` (`store_var`, 5.4 MB); the md5 covers `clip_sources.cfg`, each take file's size and time (and its `.import`), `mixamo.gd` itself and her skeleton (names, parents, rests), so any change bakes again; an older cache file is removed.
+- **Offscreen, Sleep / "Sleeping Idle", `--seconds=0.5`, wall time:** first start bakes (1,159 ms, 4.85 s in all); the next three load the cache in 26-30 ms (3.32-3.39 s). Live, the bake was 1,137 ms.
+- **Same pose:** baked against cached screenshots differ by 0.41-0.66 mean abs per channel, inside cached-to-cached run noise (0.64-0.83: springs and frame timing).

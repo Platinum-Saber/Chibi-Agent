@@ -17,6 +17,9 @@ const Clips = preload("res://clips.gd")
 const Mixamo = preload("res://mixamo.gd")
 const CoatClearance = preload("res://coat_clearance.gd")
 const SOURCES := "res://clip_sources.cfg"
+## The baked takes, kept between starts: the bake took ~1.1 s of every start (2026-11-15). Its name
+## carries a hash of everything the bake reads, so any change bakes again.
+const BAKE_CACHE := "user://baked-takes-%s.bin"
 const BREATH_PERIOD := 4.2
 const CROSSFADE := 0.25  # s between clips
 const FADE := 8.0  # expression weight change per second
@@ -165,6 +168,12 @@ func load_sources(keyed := false) -> void:
 		push_warning("No %s: keyed clips only" % SOURCES)
 		return
 	var t0 := Time.get_ticks_msec()
+	var cache := BAKE_CACHE % _bake_key(cfg)
+	if _load_baked(cache):
+		print("RAPHAEL3D clips: Mixamo for %s; keyed for the rest; from the bake cache in %d ms" % [
+			", ".join(_sources.keys()), Time.get_ticks_msec() - t0])
+		_src = _take(_clip)
+		return
 	var used := []
 	for slot in cfg.get_sections():
 		var takes := []
@@ -189,7 +198,62 @@ func load_sources(keyed := false) -> void:
 			used.append("%s(%d)" % [slot, takes.size()])
 	print("RAPHAEL3D clips: Mixamo for %s; keyed for the rest; baked in %d ms" % [
 		", ".join(used), Time.get_ticks_msec() - t0])
+	_save_baked(cache)
 	_src = _take(_clip)
+
+
+## What the bake reads: the take list and settings, each take file (size, time), the bake code and
+## her skeleton (bone names, parents, rests).
+func _bake_key(cfg: ConfigFile) -> String:
+	var parts := PackedStringArray([cfg.encode_to_text(), FileAccess.get_md5("res://mixamo.gd")])
+	for slot in cfg.get_sections():
+		for f in cfg.get_value(slot, "files", []):
+			var path := "res://anims/mixamo/%s" % f
+			if ResourceLoader.exists(path):
+				parts.append("%s %d %d" % [f, FileAccess.get_modified_time(path), FileAccess.get_size(path)])
+				parts.append(str(FileAccess.get_modified_time(path + ".import")))
+	for j in skeleton.get_bone_count():
+		parts.append("%s %d %s" % [skeleton.get_bone_name(j), skeleton.get_bone_parent(j), skeleton.get_bone_rest(j)])
+	return "|".join(parts).md5_text()
+
+
+func _save_baked(path: String) -> void:
+	var data := {}
+	for slot in _sources:
+		var takes := []
+		for b in _sources[slot]["takes"]:
+			takes.append({"name": b.name, "meta": b.meta, "frames": b.frames, "length": b.length, "bones": b.bones, "drop": b.drop})
+		data[slot] = {"takes": takes, "loop": _sources[slot]["loop"], "vary": _sources[slot]["vary"]}
+	for old in DirAccess.get_files_at("user://"):  # one cache: an older bake is stale
+		if old.begins_with("baked-takes-"):
+			DirAccess.remove_absolute("user://" + old)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_warning("bake cache: can't write %s" % path)
+		return
+	f.store_var(data)
+
+
+func _load_baked(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	var data = f.get_var() if f else null
+	if not data is Dictionary or data.is_empty():
+		return false
+	for slot in data:
+		var takes := []
+		for t in data[slot]["takes"]:
+			var b := Mixamo.Baked.new()
+			b.name = t["name"]
+			b.meta = t["meta"]
+			b.frames = t["frames"]
+			b.length = t["length"]
+			b.bones = t["bones"]
+			b.drop = t["drop"]
+			takes.append(b)
+		_sources[slot] = {"takes": takes, "loop": data[slot]["loop"], "vary": data[slot]["vary"]}
+	return true
 
 
 ## Play a clip slot (clips.gd names; unknown names play Idle). The same name keeps running.
