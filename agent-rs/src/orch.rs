@@ -65,7 +65,7 @@ const WIDEN: &str = "(System: every tool is available now. If one fits the reque
 /// persona._LOOKUPS: with any of these listed, she is told to look things up instead of guessing.
 const LOOKUPS: [&str; 4] = ["news", "weather", "price", "look_up"];
 
-fn system_prompt(names: Option<&[&str]>) -> String {
+pub(crate) fn system_prompt(names: Option<&[&str]>) -> String {
     let listing = tools::listing(names);
     let lookups = if listing.iter().any(|(n, _)| LOOKUPS.contains(n)) {
         " For news, weather, prices or a fact you are unsure of, look it up online instead of guessing."

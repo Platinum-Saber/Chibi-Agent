@@ -9,6 +9,7 @@
 //! tools, mail and notification watchers, briefings, memory relief, gaming mode, memory mining.
 
 mod bench;
+mod bench_llm;
 mod briefing;
 mod control;
 mod google;
@@ -62,6 +63,10 @@ async fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let root = root_dir();
     let cfg = util::load_config(&root);
+    if let Some(target) = std::env::args().skip_while(|a| a != "--bench-llm").nth(1) {
+        let runs = std::env::args().skip_while(|a| a != "--runs").nth(1).and_then(|r| r.parse().ok()).unwrap_or(3);
+        return bench_llm::run(&cfg, &target, runs).await;
+    }
     if std::env::args().any(|a| a == "--bench-embed") {
         return bench::embed(&cfg, std::env::args().any(|a| a == "--wait-unload")).await;
     }
