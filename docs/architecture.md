@@ -96,7 +96,11 @@ agent only). It opens on demand and exits when closed.
 |---|---|
 | `state` (agent → studio) | the same as the overlay's |
 | `studio_status` (agent → studio) | `{clients[], procs: [{name, pid}], ollama, model, muted, gaming, agent, agent_pid}`: when the studio or another client connects, then every 5 s while a studio is connected |
-| anything (studio → agent) | ignored and logged for now; each plan B step wires the messages it needs |
+| `studio_voice` (agent → studio) | `{config: {f5, reference, kokoro_dir, speed, nfe, f5_engine, f5_onnx_ep, stt_model}, current}`: config.toml's [voice] (paths resolved) and the voice in use (null = config's); on connect and whenever the voice changes |
+| `speak_timing` (agent → studio) | `{utt_id, text, state: start \| end \| cancel, ms}`: a `voice_test` line's first audio and end, in ms since it was asked |
+| `voice_tune` (studio → agent) | clamped (engine f5/kokoro, speed 0.5–1.6, nfe 4–32); relayed to the voice, kept as the current voice, and sent to the overlay as `voice_set {engine, voice, speed, nfe}`, which it saves in `character.toml` (so it's sent again on every connect) |
+| `command` `voice_test` (studio → agent) | as the overlay's: the line is spoken as a `test-` utterance |
+| anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
 ## Turn data flow
 

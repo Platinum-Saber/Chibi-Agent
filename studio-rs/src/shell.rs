@@ -32,6 +32,7 @@ pub struct App {
     link: Link,
     live: Live,
     voice: crate::voice::VoiceTab,
+    demo_say: bool,
     status: String,
     renderer: &'static str,
     t0: Instant,
@@ -74,6 +75,7 @@ fn step_of(tab: Tab) -> u8 {
 pub struct Start {
     pub tab: Option<String>,
     pub appearance: bool,
+    pub demo_say: bool, // testing: once connected, pick Kokoro and press Say (the buttons' own code)
 }
 
 impl App {
@@ -94,6 +96,7 @@ impl App {
             link: { let c = cc.egui_ctx.clone(); link::start(move || c.request_repaint()) },
             live: Live { why: "connecting…".into(), ..Live::default() },
             voice: crate::voice::VoiceTab::new(),
+            demo_say: false,
             status: "Raphael Studio · step 2: watching Raphael (tabs still static)".into(),
             renderer,
             t0,
@@ -116,6 +119,7 @@ impl App {
             app.step = data::STEPS.iter().position(|s| s.1 == t).unwrap_or(0);
         }
         app.show_appearance = start.appearance;
+        app.demo_say = start.demo_say;
         app
     }
 
@@ -186,6 +190,19 @@ impl App {
             "F5 clone" if self.tab == Tab::Voice => self.set_engine(false),
             "Kokoro" if self.tab == Tab::Voice => self.set_engine(true),
             "Say line" | "Say test line" => self.say_line_now(),
+            "Clear history" => {
+                self.voice.history.clear();
+                self.status = "Test history cleared".into();
+            }
+            "Replay last" => match self.voice.history.first().map(|t| t.text.clone()) {
+                Some(line) => {
+                    self.voice.line = line;
+                    self.say_line_now();
+                }
+                None => self.status = "No test line yet".into(),
+            },
+            "Reference clips" | "Kokoro voices" => self.status = "Pick a voice in the list on the right (it follows the engine)".into(),
+            "Stop" if self.tab == Tab::Voice => self.status = "Stop: not wired yet (the studio may only set the voice and say test lines)".into(),
             "Apply" | "Save" | "Apply voice" if self.tab == Tab::Voice => self.apply_voice(),
             "Use config.toml's voice" => {
                 self.voice.reset();
@@ -466,6 +483,11 @@ impl eframe::App for App {
             if let link::Event::Message(m) = &ev {
                 self.voice.on_message(m);
             }
+        }
+        if self.demo_say && self.live.up && self.live.has("voice") && self.voice.config.is_some() {
+            self.demo_say = false;
+            self.set_engine(true);
+            self.say_line_now();
         }
         self.sync_voice_ribbon();
         let g = self.glass(ctx);
@@ -778,7 +800,139 @@ impl App {
         });
     }
 
+    /// The stat cards: live for the wired tabs, the page's static values for the rest.
+    fn metrics(&mut self) -> Vec<(String, String, String)> {
+        if self.tab == Tab::Voice {
+            let v = self.voice.current.clone().unwrap_or_else(|| self.voice.config_tune());
+            let runtime = self.voice.config.as_ref().map(|c| if c.f5_engine == "onnx" { "TensorRT worker".to_string() } else { format!("{} worker", c.f5_engine) }).unwrap_or_else(|| "—".into());
+            let last = self.voice.history.iter().find(|t| t.first_ms.is_some());
+            return vec![
+                ("ENGINE".into(), if v.kokoro { "Kokoro".into() } else { "F5".into() }, if v.kokoro { "CPU preset voices".into() } else { runtime }),
+                ("SPEED".into(), format!("{:.2}×", v.speed), if self.voice.dirty() { "changes not applied".into() } else { "in use".into() }),
+                ("NFE".into(), if v.kokoro { "—".into() } else { v.nfe.to_string() }, if v.kokoro { "F5 only".into() } else { "flow steps a sentence".into() }),
+                ("LAST TEST".into(), last.and_then(|t| t.first_ms).map(|m| format!("{:.2} s", m as f64 / 1000.0)).unwrap_or_else(|| "—".into()),
+                 if last.is_some() { "to first audio".into() } else { "say a line to measure".into() }),
+            ];
+        }
+        self.page().metrics.iter().map(|(k, v, d)| (k.to_string(), v.to_string(), d.to_string())).collect()
+    }
+
+    /// The Voice tab's right side: its voices (Scene) and the voice being edited (Properties).
+    fn right_voice(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        let mut clicked: Option<&'static str> = None;
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let v = &mut self.voice;
+            let cfg = v.config.clone();
+            let mut e = v.edit.clone().unwrap_or_else(|| v.config_tune());
+            let in_use = v.current.clone().unwrap_or_else(|| v.config_tune());
+            // Scene: the voices of the engine being edited
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, if e.kokoro { "Kokoro voices" } else { "F5 reference clips" });
+                ui.separator();
+                let rows: Vec<(String, String, String)> = if e.kokoro {
+                    v.kokoro.iter().map(|id| (id.clone(), id.clone(), crate::voice::group_of(id).to_string())).collect()
+                } else {
+                    std::iter::once((String::new(), "config.toml's reference".to_string(), "default".to_string()))
+                        .chain(v.refs.iter().map(|p| (p.display().to_string(), p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), String::new())))
+                        .collect()
+                };
+                if rows.is_empty() || (e.kokoro && v.kokoro.is_empty()) {
+                    caption(ui, if cfg.is_none() { "Waiting for Raphael's voice settings…" } else { "Kokoro's voices-v1.0.bin isn't in [voice] kokoro_dir" }, MUTED, 11.0);
+                }
+                egui::ScrollArea::vertical().id_salt("voice-rows").max_height(260.0).show(ui, |ui| {
+                    for (value, label, meta) in rows {
+                        let sel = e.voice == value;
+                        let used = in_use.kokoro == e.kokoro && in_use.voice == value;
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+                        let p = ui.painter();
+                        if sel {
+                            p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                        } else if resp.hovered() {
+                            p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                        }
+                        paint_icon(p, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0)), if used { Icon::Dot } else { Icon::Box });
+                        p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, &label, if sel { theme::semibold(11.5) } else { FontId::proportional(11.5) }, INK);
+                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, if used { "in use".to_string() } else { meta }, FontId::proportional(10.0), MUTED);
+                        if resp.clicked() {
+                            e.voice = value;
+                        }
+                    }
+                });
+            });
+            // Properties: the voice being edited
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                kicker(ui, "VOICE");
+                let full = ui.available_width();
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        add(ui);
+                    });
+                };
+                let have_f5 = cfg.as_ref().map(|c| c.f5).unwrap_or(true);
+                row(ui, "Engine", &mut |ui| {
+                    let text = if e.kokoro { "Kokoro (preset voices)" } else { "F5 (her own voice)" };
+                    egui::ComboBox::from_id_salt("voice-engine").width(ui.available_width()).selected_text(text).show_ui(ui, |ui| {
+                        if ui.add_enabled(have_f5, egui::Button::selectable(!e.kokoro, "F5 (her own voice)")).clicked() {
+                            clicked = Some("F5 clone");
+                        }
+                        if ui.selectable_label(e.kokoro, "Kokoro (preset voices)").clicked() {
+                            clicked = Some("Kokoro");
+                        }
+                    });
+                });
+                row(ui, "Speed", &mut |ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                    ui.add(egui::Slider::new(&mut e.speed, 0.5..=1.6).step_by(0.05).suffix("×"));
+                });
+                row(ui, "NFE", &mut |ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                    ui.add_enabled(!e.kokoro, egui::Slider::new(&mut e.nfe, 4..=32));
+                });
+                if !have_f5 {
+                    caption(ui, "F5 is off in config.toml ([voice] f5 = false).", theme::WARN, 10.5);
+                }
+                ui.add_space(6.0);
+                kicker(ui, "RUNTIME (config.toml; restart the voice to change)");
+                if let Some(c) = &cfg {
+                    row(ui, "F5 engine", &mut |ui| caption(ui, &c.f5_engine, INK, 11.0));
+                    if c.f5_engine == "onnx" {
+                        row(ui, "Execution", &mut |ui| caption(ui, &c.f5_onnx_ep, INK, 11.0));
+                    }
+                    row(ui, "Speech to text", &mut |ui| caption(ui, &c.stt_model, INK, 11.0));
+                } else {
+                    caption(ui, "Waiting for Raphael…", MUTED, 11.0);
+                }
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new("Apply sends the voice through the agent to the voice process; the overlay keeps it in character.toml. Switching F5 clips reloads the model (~15 s).").size(10.5).color(MUTED)).wrap());
+                ui.add_space(4.0);
+                if ui.add_sized([full, 26.0], egui::Button::new(egui::RichText::new("Apply voice").color(ACCENT).strong()).stroke(Stroke::new(1.0_f32, theme::checked_line()))).clicked() {
+                    clicked = Some("Apply voice");
+                }
+                if ui.add_sized([full, 22.0], egui::Button::new(egui::RichText::new("Use config.toml's voice").size(11.0))).clicked() {
+                    clicked = Some("Use config.toml's voice");
+                }
+            });
+            // nothing is edited until Raphael has said what her voice is (config + the voice in use)
+            if v.config.is_some() {
+                v.edit = Some(e);
+            }
+        });
+        if let Some(c) = clicked {
+            self.action(ctx, c);
+        }
+    }
+
     fn right(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        if self.tab == Tab::Voice {
+            return self.right_voice(ctx, g);
+        }
         let tab = self.tab;
         let mut clicked: Option<String> = None;
         let note = self.backdrop_note.clone();
@@ -908,7 +1062,7 @@ impl App {
             let resp = ui.allocate_rect(vp, Sense::click());
             self.viewport(ui, vp, &resp, tab);
             ui.allocate_rect(cards, Sense::hover());
-            let page = self.page();
+            let metrics = self.metrics();
             let p = ui.painter();
             match g {
                 Some(g) => p.extend(g.pane(cards, 8, 0.55)),
@@ -917,14 +1071,14 @@ impl App {
                 }
             }
             let w = cards.width() / 4.0;
-            for (i, (k, v, d)) in page.metrics.iter().enumerate() {
+            for (i, (k, v, d)) in metrics.iter().enumerate() {
                 let x = cards.left() + i as f32 * w + 12.0;
                 if i > 0 {
                     p.line_segment([pos2(x - 12.0, cards.top() + 10.0), pos2(x - 12.0, cards.bottom() - 10.0)], Stroke::new(1.0_f32, theme::line()));
                 }
-                p.text(pos2(x, cards.top() + 8.0), Align2::LEFT_TOP, *k, FontId::proportional(9.5), FAINT);
-                let r = p.text(pos2(x, cards.top() + 21.0), Align2::LEFT_TOP, *v, theme::semibold(18.0), INK);
-                p.text(pos2(r.right() + 8.0, r.center().y + 2.0), Align2::LEFT_CENTER, *d, FontId::proportional(10.0), MUTED);
+                p.text(pos2(x, cards.top() + 8.0), Align2::LEFT_TOP, k, FontId::proportional(9.5), FAINT);
+                let r = p.text(pos2(x, cards.top() + 21.0), Align2::LEFT_TOP, v, theme::semibold(18.0), INK);
+                p.text(pos2(r.right() + 8.0, r.center().y + 2.0), Align2::LEFT_CENTER, d, FontId::proportional(10.0), MUTED);
             }
         });
     }
@@ -948,6 +1102,12 @@ impl App {
             (pg.vp_title, pg.vp_sub, pg.hint, pg.hint_r)
         };
         p.text(vp.min + vec2(12.0, 12.0), Align2::LEFT_TOP, title, theme::semibold(12.5), INK);
+        let sub = if tab == Tab::Voice {
+            let v = self.voice.current.clone().unwrap_or_else(|| self.voice.config_tune());
+            format!("In use: {} · speed {:.2}{}", v.label(), v.speed, if v.kokoro { String::new() } else { format!(" · NFE {}", v.nfe) })
+        } else {
+            sub.to_string()
+        };
         p.text(vp.min + vec2(12.0, 30.0), Align2::LEFT_TOP, sub, FontId::proportional(10.5), MUTED);
         let c = vp.center();
         match tab {
