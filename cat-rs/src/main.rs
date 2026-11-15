@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::ptr::null_mut;
 
-use cat::palette::{Coat, Palette};
+use cat::palette::{self as pal, Coat, Palette, Picker};
 use cat::sheet::Sheet;
 use cat::anim::Brain;
 use cat::{place, render};
@@ -28,6 +28,19 @@ const TIMER_ANIM: usize = 1; // one-shot, set to the brain's next deadline
 const TIMER_WORLD: usize = 2; // 1 Hz: cursor nearby (and, later, the background sample)
 const WORLD_MS: u32 = 1_000;
 const NEAR_DIP: i32 = 150; // a cursor this close (96-dpi px from her centre) keeps her awake
+const TIMER_FADE: usize = 3;
+const TIMER_WORLD_SOON: usize = 4; // one-shot: a desktop event asked for an early sample
+const FADE_MS: u64 = 250; // cross-fade between coats
+const FADE_STEP_MS: u32 = 42; // ~6 frames
+const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11; // Win10 2004+: screen captures see behind her
+// A screen BitBlt costs ~22 ms of wall time (waiting on DWM) and a few ms of CPU, so she samples when
+// the desktop changes (foreground, move/size, minimise/restore: a WinEvent hook) and every 5 s
+// regardless (wallpaper slideshows, video), not every second.
+const SAMPLE_EVERY_MS: u64 = 5_000;
+const SAMPLE_AFTER_EVENT_MS: u64 = 300; // debounce
+const SAMPLE_CONFIRM_MS: u64 = 500; // a coat change is pending: look again soon
+const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -60,6 +73,12 @@ struct App {
     debug: bool,
     presents: u32, // frames handed to the window since the last debug report
     report_at: u64,
+    picker: Picker,
+    fade: Option<(Palette, Palette, u64)>, // from, to, start
+    excluded: bool,                         // WDA_EXCLUDEFROMCAPTURE took
+    sample_px: Vec<u32>,
+    captureblt: bool, // --captureblt: BitBlt with CAPTUREBLT (no difference measured; off)
+    sample_due: u64,
 }
 
 thread_local! {
@@ -117,7 +136,109 @@ impl App {
             let now = self.now();
             self.brain.near(now);
         }
+        let now = self.now();
+        if self.drag.is_none() && now >= self.sample_due {
+            let t = std::time::Instant::now();
+            self.sample_due = now + SAMPLE_EVERY_MS;
+            if let Some(bg) = self.sample() {
+                let took = t.elapsed().as_micros();
+                let changed = self.picker.offer(&bg);
+                if changed.is_none() && pal::wanted(&bg, self.picker.coat) != self.picker.coat {
+                    self.sample_due = now + SAMPLE_CONFIRM_MS;
+                    unsafe { SetTimer(self.hwnd, TIMER_WORLD_SOON, SAMPLE_CONFIRM_MS as u32, None) };
+                }
+                if self.debug {
+                    log(&format!("debug: sample lum {:.3} hue {:.0} sat {:.2} -> {} ({} us)", bg.lum, bg.hue, bg.sat, self.picker.coat.name(), took));
+                }
+                if let Some(c) = changed {
+                    log(&format!("coat: {} (backdrop lum {:.3}, hue {:.0}, sat {:.2})", c.name(), bg.lum, bg.hue, bg.sat));
+                    self.fade = Some((self.pal, c.palette(), self.now()));
+                    unsafe { SetTimer(self.hwnd, TIMER_FADE, FADE_STEP_MS, None) };
+                }
+            }
+        }
         self.step();
+    }
+
+    /// The desktop around her: 3 widths wide, from one height above her to her feet (not the taskbar
+    /// under her), clipped to her monitor. Her own window is excluded from captures when Windows allows;
+    /// otherwise only the parts beside and above her count.
+    fn sample(&mut self) -> Option<pal::Backdrop> {
+        let side = render::side(self.scale) as i32;
+        let (mut l, mut t) = (self.pos.0 - side, self.pos.1 - side);
+        let (mut r, mut b) = (self.pos.0 + 2 * side, self.pos.1 + side - self.scale as i32);
+        unsafe {
+            let mon = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTOPRIMARY);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(mon, &mut mi);
+            let m = mi.rcMonitor;
+            l = l.max(m.left);
+            t = t.max(m.top);
+            r = r.min(m.right);
+            b = b.min(m.bottom);
+            let (w, h) = (r - l, b - t);
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            let screen = GetDC(null_mut());
+            let mem = CreateCompatibleDC(screen);
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            let bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            let mut ok = false;
+            if !bmp.is_null() && !bits.is_null() {
+                let old = SelectObject(mem, bmp);
+                let rop = if self.captureblt { SRCCOPY | CAPTUREBLT } else { SRCCOPY };
+                ok = BitBlt(mem, 0, 0, w, h, screen, l, t, rop) != 0;
+                if ok {
+                    let src = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize);
+                    self.sample_px.clear();
+                    if self.excluded {
+                        self.sample_px.extend_from_slice(src);
+                    } else {
+                        // skip her own rect: the capture would contain her
+                        for y in 0..h {
+                            for x in 0..w {
+                                let (sx, sy) = (l + x, t + y);
+                                if sx >= self.pos.0 && sx < self.pos.0 + side && sy >= self.pos.1 && sy < self.pos.1 + side {
+                                    continue;
+                                }
+                                self.sample_px.push(src[(y * w + x) as usize]);
+                            }
+                        }
+                    }
+                }
+                SelectObject(mem, old);
+                DeleteObject(bmp);
+            }
+            DeleteDC(mem);
+            ReleaseDC(null_mut(), screen);
+            if !ok {
+                return None;
+            }
+        }
+        Some(pal::backdrop(&self.sample_px))
+    }
+
+    fn fade_tick(&mut self) {
+        let Some((from, to, t0)) = self.fade else {
+            unsafe { KillTimer(self.hwnd, TIMER_FADE) };
+            return;
+        };
+        let t = (self.now() - t0) as f32 / FADE_MS as f32;
+        self.pal = pal::lerp(&from, &to, t);
+        if t >= 1.0 {
+            self.fade = None;
+            unsafe { KillTimer(self.hwnd, TIMER_FADE) };
+        }
+        self.present();
     }
 
     /// Re-read the primary monitor; rescale, and go back home if she's there (or always, with `force`).
@@ -198,8 +319,16 @@ fn open_studio() {
     log("open studio: not built yet");
 }
 
-fn lparam_pt(l: LPARAM) -> (i32, i32) {
-    ((l & 0xffff) as i16 as i32, ((l >> 16) & 0xffff) as i16 as i32)
+/// WinEvent hook (out of context, on this thread's message loop): the desktop changed, sample soon.
+unsafe extern "system" fn on_desktop_event(_h: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK, _ev: u32, _w: HWND, _obj: i32, _child: i32, _thread: u32, _t: u32) {
+    with_app(|a| {
+        let due = a.now() + SAMPLE_AFTER_EVENT_MS;
+        if due < a.sample_due {
+            a.sample_due = due;
+            // the 1 Hz world tick is too coarse for this: come back at the due time
+            SetTimer(a.hwnd, TIMER_WORLD_SOON, SAMPLE_AFTER_EVENT_MS as u32, None);
+        }
+    });
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -260,6 +389,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             match w {
                 TIMER_ANIM => with_app(|a| a.step()),
                 TIMER_WORLD => with_app(|a| a.world()),
+                TIMER_FADE => with_app(|a| a.fade_tick()),
+                TIMER_WORLD_SOON => with_app(|a| {
+                    KillTimer(hwnd, TIMER_WORLD_SOON);
+                    a.world()
+                }),
                 _ => None,
             };
             0
@@ -269,10 +403,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             PostQuitMessage(0);
             0
         }
-        _ => {
-            let _ = lparam_pt(l);
-            DefWindowProcW(hwnd, msg, w, l)
-        }
+        _ => DefWindowProcW(hwnd, msg, w, l),
     }
 }
 
@@ -322,12 +453,34 @@ fn main() {
                 hwnd, sheet, pal: Coat::White.palette(), anim: (0, 0), dpi: 96, scale: 4, pos: (0, 0),
                 at_home: true, drag: None, dragged: false, pixels: Vec::new(),
                 brain: Brain::new(0, seed), t0, debug, presents: 0, report_at: 10_000,
+                picker: Picker::new(Coat::White), fade: None, excluded: false, sample_px: Vec::new(),
+                captureblt: std::env::args().any(|a| a == "--captureblt"), sample_due: SAMPLE_EVERY_MS,
             })
         });
+        let excluded = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
+        if !excluded {
+            log("SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) failed: sampling around her, not behind her");
+        }
+        with_app(|a| a.excluded = excluded);
         with_app(|a| a.place(true));
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(hwnd, TIMER_WORLD, WORLD_MS, None);
-        with_app(|a| a.step());
+        use windows_sys::Win32::UI::Accessibility::SetWinEventHook;
+        const WINEVENT_OUTOFCONTEXT: u32 = 0;
+        const WINEVENT_SKIPOWNPROCESS: u32 = 2;
+        let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, null_mut(), Some(on_desktop_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if hook.is_null() {
+            log("SetWinEventHook failed: sampling every 5 s only");
+        }
+        with_app(|a| {
+            // start in the right coat, without a fade
+            if let Some(bg) = a.sample() {
+                a.picker = Picker::new(pal::wanted(&bg, Coat::White));
+                a.pal = a.picker.coat.palette();
+                a.present();
+            }
+            a.step()
+        });
         with_app(|a| log(&format!("up in {} ms: {}x at {} dpi, at {:?}", t0.elapsed().as_millis(), a.scale, a.dpi, a.pos)));
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
