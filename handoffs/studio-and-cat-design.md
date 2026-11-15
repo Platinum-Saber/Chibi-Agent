@@ -1,6 +1,18 @@
 # Handoff · Raphael Studio + desktop cat (design round, 2026-11-15)
 
-Design only. Nothing is implemented and nothing is committed (the new files are untracked).
+## Update, later on 2026-11-15: the cat is built (Plan A steps 1–8)
+`cat-rs/` → `bin\raphael-cat.exe`, started by the Rust agent (`[processes] cat`, default on), built by
+`packaging/build.ps1`. It has the 12 cats of Saber's reference sheet, the pose traced pixel for pixel,
+and picks whichever stands out on the desktop behind it. Docs: `docs/architecture.md` → The desktop
+cat, `assets/cat/README.md`; status and measurements at the top of the Plan A file.
+- **Not deployed:** Saber deploys after quitting Raphael.
+- **Not checked live:** the supervisor start, a real double-click/drag/menu, DPI changes.
+- **Double-click:** does nothing until Plan B's studio exists. `cat-rs/examples/studio_stub.rs`
+  stands in for it.
+- **Studio contract:** the studio must own the window class `RaphaelStudio` and the mutex
+  `Local\RaphaelStudio`, and ship as `bin\raphael-studio.exe`.
+
+The original design-round note follows.
 
 ## Design
 - Figma: https://www.figma.com/design/BiZXcg1mK9TdtDukLXd7ke ("Raphael Studio").

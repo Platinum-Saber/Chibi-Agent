@@ -3,6 +3,9 @@
 ## Unreleased
 Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 
+### Desktop cat
+- A pixel-art cat sits in the bottom-left corner of the main screen, in its own small Rust process (`bin\raphael-cat.exe`, about 2 MB of RAM). It breathes, blinks, flicks its tail, grooms, yawns and naps after 5 minutes without the mouse nearby, and wears one of 12 coats (white, grey, ginger, orange, grey & white, silver tabby, black, calico, brown tabby, siamese, pink, tuxedo): whichever stands out on the desktop behind it, changing about a second after the background does. It hides while a fullscreen app is in front. Drag it anywhere; right-click → Go home or Hide cat. Double-clicking it will open Raphael Studio once that exists. `[processes] cat = false` turns it off. Note: it doesn't appear in screenshots or recordings.
+
 ### Chat
 - A simple tool that worked (media keys, volume, opening an app, focusing, arranging or closing a window) answers with its own result line, "Confirmed. Opened Calculator.", instead of a second model call: the reply ends ~0.28 s sooner after the tool (290 → 10 ms), and the marker is the right one ("Confirmed." where the model said "Answer."). `[tools] quick_replies = false` brings the second call back.
 - Everyday turns use `qwen3.5-text:4b`, which setup builds from `qwen3.5:4b` without its vision projector: 5.4 s cold load instead of 6.6–7.9 s, 3.1 GB of VRAM instead of 4.0 GB. A turn with an image (screen reading) switches to `qwen3.5:4b`. Re-run setup to create the new model.
