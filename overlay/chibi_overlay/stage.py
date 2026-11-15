@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, Confirm, ConfirmResult, FormReq, Hud, Lip, MoodAck,
-                                   MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility)
+                                   MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility,
+                                   BodyReq, CharacterGet, CharacterPatch, CharacterState)
 
 from .body import motion, music
 from .body.brain import Brain, Moment, Mood, moment_ms
@@ -555,8 +556,52 @@ class Stage:
         self.send_outfit_state(f"3D body unavailable: {why}")
 
     def send_outfit_state(self, error: str = "") -> None:
-        self.link.send(OutfitState(outfit=self.outfit, outfits=self.wardrobe.names,
-                                   ok=not error, error=error))
+        self.link.send(OutfitState(outfit=self.outfit, outfits=self.wardrobe.names, ok=not error, error=error,
+                                   body=self.body, form=self.form,
+                                   kinds={n: o.body for n, o in self.wardrobe.outfits.items()}))
+
+    # --- Raphael Studio: her customization (character.toml) -------------------------------------
+    def _save_character(self, what: str) -> bool:
+        try:
+            save_character(self.character, paths.DATA / FILE_NAME)
+            return True
+        except OSError as e:
+            log.warning("can't save her %s: %s", what, e)
+            return False
+
+    def send_character_state(self, error: str = "") -> None:
+        import tomllib
+        from .character import dumps
+        self.link.send(CharacterState(character=tomllib.loads(dumps(self.character)), outfit=self.outfit,
+                                      body=self.body, ok=not error, error=error))
+
+    def patch_character(self, patch: dict) -> None:
+        """Merge the studio's change into her customization (character.toml's shape), check it with
+        character.parse, apply it live and save it; answer with the new state."""
+        import tomllib
+        from .character import dumps, parse
+
+        def merge(into: dict, add: dict) -> None:
+            for k, v in add.items():
+                if isinstance(v, dict) and isinstance(into.get(k), dict):
+                    merge(into[k], v)
+                else:
+                    into[k] = v
+
+        if not isinstance(patch, dict) or set(patch) - {"behaviour", "outfits"}:
+            self.send_character_state("only behaviour and outfits.<name> can be changed")
+            return
+        d = tomllib.loads(dumps(self.character))
+        merge(d, patch)
+        try:
+            ch = parse(d)
+        except (TypeError, ValueError) as e:
+            self.send_character_state(f"refused: {e}")
+            return
+        ch.voice = self.character.voice  # the voice has its own path (voice_set)
+        self.apply_character(ch)
+        log.info("customization from the studio: %s", ", ".join(sorted(patch)))
+        self.send_character_state("" if self._save_character("customization") else "applied, but not saved")
 
     def transform_progress(self) -> float | None:
         if self.transform_t0 is None:
@@ -602,7 +647,19 @@ class Stage:
             if not msg.sticky:
                 self.serious_until = now_s + SERIOUS_HOLD_S if msg.form == "serious" else 0.0
         elif isinstance(msg, OutfitReq):
+            if msg.keep and msg.outfit in self.wardrobe.outfits:  # Raphael Studio: also the outfit she starts in
+                self.character.outfit = msg.outfit
+                self._save_character("outfit")
             self.request_outfit(msg.outfit)
+        elif isinstance(msg, BodyReq):
+            if msg.body != self.body and self.switch_body() is not None:
+                self._save_character("body")
+            elif msg.body == self.body:
+                self.send_outfit_state()
+        elif isinstance(msg, CharacterGet):
+            self.send_character_state()
+        elif isinstance(msg, CharacterPatch):
+            self.patch_character(msg.patch)
         elif isinstance(msg, Hud):
             self.ov.hud = msg if (msg.title or msg.items) else None
         elif isinstance(msg, Confirm):

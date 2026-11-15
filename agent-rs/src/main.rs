@@ -77,6 +77,43 @@ fn voice_config(cfg: &serde_json::Value, root: &std::path::Path) -> serde_json::
     })
 }
 
+/// [overlay.outfits] for Raphael Studio's Character tab: each outfit's chibi and serious rig as
+/// {kind: sprites | godot | live2d | vector, path (absolute), map (absolute)}, the start outfit and
+/// [overlay] bodies.
+fn character_config(cfg: &serde_json::Value, root: &std::path::Path) -> serde_json::Value {
+    let ov = cfg.get("overlay").cloned().unwrap_or(json!({}));
+    let abs = |p: &str| {
+        let p = util::expand_vars(p);
+        let pb = std::path::PathBuf::from(&p);
+        if pb.is_absolute() { p } else { root.join(pb).display().to_string() }
+    };
+    let rig = |spec: &str, map: &str| {
+        let (kind, path) = if let Some(rest) = spec.strip_prefix("sprites:") {
+            ("sprites", abs(rest))
+        } else if let Some(rest) = spec.strip_prefix("godot:") {
+            let (dir, file) = rest.split_once('#').unwrap_or((rest, ""));
+            ("godot", if file.is_empty() { abs(dir) } else { std::path::Path::new(&abs(dir)).join("models").join(file).display().to_string() })
+        } else if spec.starts_with("vector:") {
+            ("vector", String::new())
+        } else {
+            ("live2d", abs(spec))
+        };
+        let map = if map.is_empty() { String::new() } else { root.join("overlay").join(map).display().to_string() };
+        json!({"kind": kind, "path": path, "map": map})
+    };
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let (dchibi, dserious) = (s(&ov, "chibi_map"), s(&ov, "serious_map"));
+    let mut outfits = serde_json::Map::new();
+    if let Some(t) = ov.get("outfits").and_then(|o| o.as_object()) {
+        for (name, o) in t {
+            let cm = Some(s(o, "chibi_map")).filter(|x| !x.is_empty()).unwrap_or_else(|| dchibi.clone());
+            let sm = Some(s(o, "serious_map")).filter(|x| !x.is_empty()).unwrap_or_else(|| dserious.clone());
+            outfits.insert(name.clone(), json!({"chibi": rig(&s(o, "chibi_rig"), &cm), "serious": rig(&s(o, "serious_rig"), &sm)}));
+        }
+    }
+    json!({"outfits": outfits, "start": s(&ov, "outfit"), "bodies": ov.get("bodies").cloned().unwrap_or(json!({}))})
+}
+
 /// Raphael Studio's status (Agent::studio_status) with Ollama checked first.
 async fn send_studio_status(agent: &std::sync::Arc<orch::Agent>) {
     let up = supervisor::ollama_up(agent.llm.url()).await;
@@ -167,6 +204,7 @@ async fn main() -> anyhow::Result<()> {
     // Raphael Studio's Live processes pane: a status every 5 s while a studio is connected
     let _ = agent.procs.set(sup.processes());
     let _ = agent.voice_cfg.set(voice_config(&cfg, &root));
+    let _ = agent.character_cfg.set(character_config(&cfg, &root));
     {
         let agent = agent.clone();
         tokio::spawn(async move {

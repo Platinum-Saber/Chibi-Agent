@@ -65,9 +65,39 @@ class FormReq(Msg):
 
 
 class OutfitReq(Msg):
-    """Change into another outfit (a name from `outfit_state.outfits`); she keeps form and mood."""
+    """Change into another outfit (a name from `outfit_state.outfits`); she keeps form and mood.
+    `keep` (Raphael Studio): also make it the outfit she starts in (character.toml)."""
     t: Literal["outfit"] = "outfit"
     outfit: str
+    keep: bool = False
+
+
+class BodyReq(Msg):
+    """Her 2D art or her 3D model (Raphael Studio, as the tray's switch); remembered in character.toml."""
+    t: Literal["body"] = "body"
+    body: Literal["2d", "3d"]
+
+
+class CharacterGet(Msg):
+    """Raphael Studio asks for her customization (answered with `character_state`)."""
+    t: Literal["character_get"] = "character_get"
+
+
+class CharacterPatch(Msg):
+    """Raphael Studio changes part of her customization: merged into character.toml's tables (the same
+    shape: behaviour, outfits.<name>), checked by character.parse, applied live and saved."""
+    t: Literal["character_patch"] = "character_patch"
+    patch: dict = {}
+
+
+class CharacterState(Msg):
+    """Her customization as character.toml's tables, what she wears and her body (overlay -> agent -> studio)."""
+    t: Literal["character_state"] = "character_state"
+    character: dict = {}
+    outfit: str = ""
+    body: str = ""
+    ok: bool = True
+    error: str = ""
 
 
 class Bubble(Msg):
@@ -155,6 +185,9 @@ class OutfitState(Msg):
     outfits: list[str] = []
     ok: bool = True
     error: str = ""
+    body: str = ""                # "2d" / "3d": the body she wears now (Raphael Studio)
+    form: str = ""                # "chibi" / "serious"
+    kinds: dict[str, str] = {}    # outfit -> "2d" / "3d"
 
 
 CommandName = Literal[
@@ -255,7 +288,7 @@ class Lip(Msg):
 Message = Annotated[
     Union[Hello, Welcome, Quit, MoodReq, FormReq, OutfitReq, Bubble, Hud, Confirm, Cloud, Visibility,
           MoodAck, ConfirmResult, Touch, React, TextInput, FileDrop, Fullscreen, OutfitState, Command, State,
-          MemoryItems, VoiceTune, VoiceSet,
+          MemoryItems, VoiceTune, VoiceSet, BodyReq, CharacterGet, CharacterPatch, CharacterState,
           Ptt, Transcript, Speak, SpeakState, Stop, Load, Lip],
     Field(discriminator="t"),
 ]

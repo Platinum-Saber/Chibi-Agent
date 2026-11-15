@@ -278,6 +278,27 @@ struct St {
     gaming: bool,
     cloud: Option<Vec<String>>,          // the last Cloud sent (notifywatch.push_cloud)
     tests: std::collections::HashMap<String, (Instant, String)>, // voice_test lines: asked at, text
+    outfit_state: Option<Value>,         // the overlay's last outfit_state (Raphael Studio)
+}
+
+/// Raphael Studio's Character-tab messages, rebuilt for the overlay with only their own fields (the
+/// overlay checks names and values); None when one is malformed.
+pub fn studio_to_overlay(m: &Value) -> Option<Value> {
+    let s = |k: &str| m.get(k).and_then(|v| v.as_str()).map(|x| x.trim().to_string());
+    match m.get("t")?.as_str()? {
+        "outfit" => {
+            let name = s("outfit").filter(|n| !n.is_empty() && n.len() <= 80)?;
+            Some(msg("outfit", json!({"outfit": name, "keep": m.get("keep").and_then(|v| v.as_bool()).unwrap_or(false)})))
+        }
+        "form" => s("form").filter(|f| f == "chibi" || f == "serious").map(|f| msg("form", json!({"form": f, "sticky": true}))),
+        "body" => s("body").filter(|b| b == "2d" || b == "3d").map(|b| msg("body", json!({"body": b}))),
+        "character_get" => Some(msg("character_get", json!({}))),
+        "character_patch" => {
+            let p = m.get("patch")?.as_object()?;
+            (p.keys().all(|k| k == "behaviour" || k == "outfits")).then(|| msg("character_patch", json!({"patch": p})))
+        }
+        _ => None,
+    }
 }
 
 /// What a `voice_tune` / `voice_set` may carry: the four voice fields, clamped to the Customize ranges.
@@ -334,6 +355,8 @@ pub struct Agent {
     pub procs: OnceLock<Arc<Mutex<Vec<(String, u32)>>>>,
     /// config.toml's [voice] for Raphael Studio's Voice tab (paths resolved), set by main
     pub voice_cfg: OnceLock<Value>,
+    /// [overlay.outfits] with each rig and map path resolved, for the Character tab's 2D preview
+    pub character_cfg: OnceLock<Value>,
     /// Ollama's models, read when a studio connects (its Agent tab's model list)
     pub models: Mutex<Vec<String>>,
     /// the current turn was typed in Raphael Studio: its reply and tool pick go to the studio too
@@ -346,7 +369,7 @@ impl Agent {
                          reactor: Mutex::new(Reactor::default()), picker,
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
                          vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
-                         procs: OnceLock::new(), voice_cfg: OnceLock::new(), models: Mutex::new(Vec::new()),
+                         procs: OnceLock::new(), voice_cfg: OnceLock::new(), character_cfg: OnceLock::new(), models: Mutex::new(Vec::new()),
                          studio_turn: std::sync::atomic::AtomicBool::new(false) })
     }
 
@@ -497,7 +520,12 @@ impl Agent {
                 self.hub.send("voice", vt);
             }
         } else if role == "studio" {
-            // the tray state and the Voice tab's facts now; the full status (with Ollama checked)
+            self.hub.send("studio", self.studio_voice());
+            self.hub.send("studio", msg("studio_character", self.character_cfg.get().cloned().unwrap_or(json!({}))));
+            if let Some(o) = self.st.lock().unwrap().outfit_state.clone() {
+                self.hub.send("studio", o);
+            }
+            self.overlay("character_get", json!({}));
             // follows from main's studio loop
             self.push_state();
             self.hub.send("studio", self.studio_voice());
@@ -531,6 +559,16 @@ impl Agent {
                     return true;
                 }
                 "text_input" => self.studio_turn.store(true, std::sync::atomic::Ordering::Relaxed),
+                // Step 5 (Character tab): outfit, form, body and her customization go to the overlay,
+                // which checks them (unknown outfits, bad values) and answers with outfit_state / character_state
+                "outfit" | "form" | "body" | "character_get" | "character_patch" => {
+                    if let Some(fwd) = studio_to_overlay(m) {
+                        self.hub.send("overlay", fwd);
+                    } else {
+                        warn!("server", "ignored a malformed `{t}` from the studio");
+                    }
+                    return true;
+                }
                 _ => {
                     info!("server", "ignored `{t}` from the studio: not wired yet");
                     return true;
@@ -606,7 +644,12 @@ impl Agent {
                     _ => {}
                 }
             }
-            "outfit_state" => {
+            "outfit_state" | "character_state" if role == "overlay" => {
+                // what she wears and her customization: kept for (and passed to) Raphael Studio
+                if t == "outfit_state" {
+                    self.st.lock().unwrap().outfit_state = Some(m.clone());
+                }
+                self.hub.send("studio", m.clone());
                 if !m["ok"].as_bool().unwrap_or(true) {
                     warn!("controller", "outfit change refused: {}", s("error"));
                 }
@@ -1391,5 +1434,23 @@ mod studio_voice_tests {
         assert_eq!(v, json!({"engine": "kokoro", "voice": "bf_emma", "speed": 1.0, "nfe": 8}));
         let w = voice_fields(&json!({"engine": "evil", "speed": 9.0, "nfe": 999}));
         assert_eq!(w, json!({"engine": "f5", "voice": "", "speed": 1.6, "nfe": 32}));
+    }
+}
+
+#[cfg(test)]
+mod studio_character_tests {
+    use super::studio_to_overlay;
+    use serde_json::json;
+
+    #[test]
+    fn character_messages_are_rebuilt_or_refused() {
+        let o = studio_to_overlay(&json!({"t": "outfit", "outfit": " raphael ", "keep": true, "junk": 1})).unwrap();
+        assert_eq!((o["t"].as_str(), o["outfit"].as_str(), o["keep"].as_bool(), o.get("junk")), (Some("outfit"), Some("raphael"), Some(true), None));
+        assert!(studio_to_overlay(&json!({"t": "form", "form": "goblin"})).is_none());
+        assert_eq!(studio_to_overlay(&json!({"t": "form", "form": "serious"})).unwrap()["sticky"], true);
+        assert!(studio_to_overlay(&json!({"t": "body", "body": "4d"})).is_none());
+        assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"voice": {}}})).is_none());
+        assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"behaviour": {"effects": false}}})).is_some());
+        assert!(studio_to_overlay(&json!({"t": "quit"})).is_none());
     }
 }

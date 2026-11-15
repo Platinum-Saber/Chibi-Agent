@@ -318,3 +318,43 @@ def test_a_voice_from_the_studio_is_kept_in_character_toml(st, monkeypatch, tmp_
     assert st.character.voice == character.VoiceSettings("kokoro", "bf_emma", 1.05, 8)
     saved = character.load(tmp_path / character.FILE_NAME)
     assert saved.voice == character.VoiceSettings("kokoro", "bf_emma", 1.05, 8)
+
+
+def test_studio_reads_and_patches_her_customization(st, monkeypatch, tmp_path):
+    from chibi_overlay import character
+    from chibi_shared.protocol import CharacterGet, CharacterPatch, CharacterState
+    monkeypatch.setattr(stage_mod.paths, "DATA", tmp_path)
+    st.on_message(CharacterGet())
+    (m,) = [x for x in st.link.sent if isinstance(x, CharacterState)]
+    assert m.ok and m.outfit == "robe" and m.body == "2d" and "behaviour" in m.character
+    st.on_message(CharacterPatch(patch={"behaviour": {"effects": False}, "outfits": {"robe": {"height_dip": 400, "sword": False}}}))
+    m = [x for x in st.link.sent if isinstance(x, CharacterState)][-1]
+    assert m.ok, m.error
+    assert st.character.behaviour.effects is False
+    assert st.character.outfits["robe"].height_dip == 400 and st.character.outfits["robe"].sword is False
+    assert st.rigs["chibi"].height_dip == 400  # applied live
+    saved = character.load(tmp_path / character.FILE_NAME)
+    assert saved.outfits["robe"].height_dip == 400 and saved.behaviour.effects is False
+
+
+def test_studio_patch_outside_behaviour_and_outfits_is_refused(st, monkeypatch, tmp_path):
+    from chibi_shared.protocol import CharacterPatch, CharacterState
+    monkeypatch.setattr(stage_mod.paths, "DATA", tmp_path)
+    st.on_message(CharacterPatch(patch={"voice": {"engine": "kokoro"}}))
+    m = [x for x in st.link.sent if isinstance(x, CharacterState)][-1]
+    assert not m.ok and "only behaviour" in m.error
+
+
+def test_studio_outfit_keep_and_body(st, monkeypatch, tmp_path):
+    from chibi_overlay import character
+    from chibi_shared.protocol import BodyReq
+    monkeypatch.setattr(stage_mod.paths, "DATA", tmp_path)
+    st.on_message(OutfitReq(outfit="coat", keep=True))
+    assert st.character.outfit == "coat"
+    assert character.load(tmp_path / character.FILE_NAME).outfit == "coat"
+    st.on_message(OutfitReq(outfit="tuxedo", keep=True))  # unknown: not kept
+    assert st.character.outfit == "coat"
+    st.on_message(BodyReq(body="3d"))  # no 3D outfit in this wardrobe
+    m = st.link.states()[-1]
+    assert not m.ok and "other body" in m.error
+    assert m.body == "2d" and m.kinds == {"robe": "2d", "coat": "2d", "cape": "2d"} and m.form in ("chibi", "serious")
