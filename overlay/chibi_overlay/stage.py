@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, Confirm, ConfirmResult, FormReq, Hud, Lip, MoodAck,
-                                   MoodReq, OutfitReq, OutfitState, Quit, React, Touch, Visibility)
+                                   MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility)
 
 from .body import motion, music
 from .body.brain import Brain, Moment, Mood, moment_ms
@@ -23,7 +23,7 @@ from .body.motion import Clip, RigMap
 from .body.physics import Physics, Rect
 from chibi_shared import paths
 
-from .character import FILE_NAME, Character, apply_to_map, save as save_character
+from .character import FILE_NAME, Character, VoiceSettings, apply_to_map, save as save_character
 from .core_fx import CoreFX
 from .env import Ground, MediaWatcher
 from .outfits import Wardrobe
@@ -451,6 +451,16 @@ class Stage:
         self.send_outfit_state()
 
     # --- customization (tray -> Customize Raphael; character.py) -------------------------------------
+    def set_voice(self, msg: VoiceSet) -> None:
+        """Raphael Studio picked her voice (the agent has already passed it to the voice process):
+        keep it in character.toml, so it's the voice she starts with and sends on every connect."""
+        self.character.voice = VoiceSettings(msg.engine, msg.voice, round(float(msg.speed), 2), int(msg.nfe))
+        log.info("voice from the studio: %s %s, speed %.2f, nfe %d", msg.engine, msg.voice or "(config's)", msg.speed, msg.nfe)
+        try:
+            save_character(self.character, paths.DATA / FILE_NAME)
+        except OSError as e:
+            log.warning("can't save her voice: %s", e)
+
     def apply_character(self, ch: Character) -> None:
         """Kryo's customization, live: brain timings and the chibi rig map's overrides. A size
         change re-measures her (the outfit reload path); character_gen makes the windows
@@ -567,6 +577,8 @@ class Stage:
             # are we going?" used to bring back the last reply's expired panel.
             if self.ov.bubble and now_s < self.ov.bubble_until and now_s >= self.reacting_until:
                 self.ov.bubble_until = max(self.ov.bubble_until, now_s + BUBBLE_AFTER_SPEECH_S)
+        elif isinstance(msg, VoiceSet):
+            self.set_voice(msg)
         elif isinstance(msg, Bubble):
             self.ov.bubble = msg.text
             self.ov.bubble_until = now_s + (BUBBLE_HOLD_S if msg.done else 3600)

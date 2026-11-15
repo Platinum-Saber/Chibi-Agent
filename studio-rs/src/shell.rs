@@ -31,6 +31,7 @@ pub struct App {
     show_appearance: bool,
     link: Link,
     live: Live,
+    voice: crate::voice::VoiceTab,
     status: String,
     renderer: &'static str,
     t0: Instant,
@@ -44,7 +45,6 @@ pub struct App {
     dwm_pacing: bool,
     frames_report_at: u64,
     wheel_sel: usize,
-    say_line: String,
     chat_line: String,
 }
 
@@ -93,6 +93,7 @@ impl App {
             show_appearance: false,
             link: { let c = cc.egui_ctx.clone(); link::start(move || c.request_repaint()) },
             live: Live { why: "connecting…".into(), ..Live::default() },
+            voice: crate::voice::VoiceTab::new(),
             status: "Raphael Studio · step 2: watching Raphael (tabs still static)".into(),
             renderer,
             t0,
@@ -106,7 +107,6 @@ impl App {
             dwm_pacing: !std::env::args().any(|a| a == "--gl-vsync"),
             frames_report_at: 10,
             wheel_sel: 2,
-            say_line: "Yes, Sir. The analysis is complete.".into(),
             chat_line: String::new(),
         };
         app.rebuild_backdrop(&cc.egui_ctx);
@@ -182,8 +182,99 @@ impl App {
                 self.save_and_rebuild(ctx);
                 self.status = "Backdrop: Windows' wallpaper".into();
             }
+            // the Voice tab's ribbon and buttons
+            "F5 clone" if self.tab == Tab::Voice => self.set_engine(false),
+            "Kokoro" if self.tab == Tab::Voice => self.set_engine(true),
+            "Say line" | "Say test line" => self.say_line_now(),
+            "Apply" | "Save" | "Apply voice" if self.tab == Tab::Voice => self.apply_voice(),
+            "Use config.toml's voice" => {
+                self.voice.reset();
+                self.status = "Voice: config.toml's own (Apply to use it)".into();
+            }
             _ => self.status = format!("{label}: not wired yet (plan B step {})", step_of(self.tab)),
         }
+    }
+
+    fn send(&mut self, m: serde_json::Value) {
+        if self.link.send.send(m).is_err() {
+            self.status = "The hub link has stopped".into();
+        }
+    }
+
+    fn set_engine(&mut self, kokoro: bool) {
+        let have_f5 = self.voice.config.as_ref().map(|c| c.f5).unwrap_or(true);
+        if !kokoro && !have_f5 {
+            self.status = "F5 is off in config.toml ([voice] f5): only Kokoro can speak".into();
+            return;
+        }
+        let mut e = self.voice.edit.clone().unwrap_or_else(|| self.voice.config_tune());
+        if e.kokoro != kokoro {
+            e.kokoro = kokoro;
+            e.voice = if kokoro { self.voice.kokoro.iter().find(|v| *v == "bf_emma").cloned().or_else(|| self.voice.kokoro.first().cloned()).unwrap_or_else(|| "bf_emma".into()) } else { String::new() };
+            if kokoro && e.speed < 0.95 {
+                e.speed = 1.0; // F5's 0.90 drags in Kokoro (as Customize does)
+            }
+        }
+        self.voice.edit = Some(e);
+        self.status = format!("Voice: {} (Apply or Say to use it)", if kokoro { "Kokoro" } else { "F5 clone" });
+    }
+
+    fn apply_voice(&mut self) {
+        if !self.live.up {
+            self.status = format!("Can't apply the voice: {}", self.live.why);
+            return;
+        }
+        if let Some(m) = self.voice.apply() {
+            let label = self.voice.current.as_ref().map(|t| t.label()).unwrap_or_default();
+            self.send(m);
+            self.status = format!("Voice applied: {label} (saved in character.toml by the overlay)");
+        }
+    }
+
+    /// The Voice tab's ribbon shows the voice being edited (engine buttons, speed, NFE, runtime).
+    fn sync_voice_ribbon(&mut self) {
+        let Some(e) = self.voice.edit.clone() else { return };
+        let cfg = self.voice.config.clone();
+        let voice_up = self.live.has("voice");
+        let Some(i) = Tab::ALL.iter().position(|&t| t == Tab::Voice) else { return };
+        for g in self.pages[i].ribbon.iter_mut() {
+            for it in g.items.iter_mut() {
+                match it {
+                    Item::Big { label, on, .. } if label == "F5 clone" => *on = !e.kokoro,
+                    Item::Big { label, on, .. } if label == "Kokoro" => *on = e.kokoro,
+                    Item::Fields { rows, .. } => {
+                        for (l, v) in rows.iter_mut() {
+                            match l.as_str() {
+                                "Speed" => *v = format!("{:.2}", e.speed),
+                                "NFE" => *v = if e.kokoro { "—".into() } else { e.nfe.to_string() },
+                                "Engine" => if let Some(c) = &cfg { *v = c.f5_engine.clone() },
+                                "EP" => if let Some(c) = &cfg { *v = c.f5_onnx_ep.clone() },
+                                "Status" => *v = if voice_up { "connected".into() } else { "not connected".into() },
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn say_line_now(&mut self) {
+        if !self.live.up {
+            self.status = format!("Can't say it: {}", self.live.why);
+            return;
+        }
+        if !self.live.has("voice") {
+            self.status = "Her voice process isn't connected".into();
+            return;
+        }
+        let msgs = self.voice.say();
+        let applied = msgs.len() > 1;
+        for m in msgs {
+            self.send(m);
+        }
+        self.status = if applied { "Speaking… (the new voice loads first)".into() } else { "Speaking…".into() };
     }
 }
 
@@ -372,7 +463,11 @@ impl eframe::App for App {
         }
         while let Ok(ev) = self.link.events.try_recv() {
             self.live.apply(&ev);
+            if let link::Event::Message(m) = &ev {
+                self.voice.on_message(m);
+            }
         }
+        self.sync_voice_ribbon();
         let g = self.glass(ctx);
         // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
         if let Some(g) = &g {
@@ -923,28 +1018,58 @@ impl App {
                 p.text(wc + vec2(0.0, 20.0), Align2::CENTER_CENTER, format!("slot {}", self.wheel_sel + 1), FontId::proportional(10.0), MUTED);
                 figure(&p, vp.right() - vp.width() * 0.2, vp.top() + vp.height() * 0.85, vp.height() * 0.5, 0.9);
             }
-            Tab::Voice | Tab::Agent => {
-                // a text line to send, drawn as a real widget over the viewport
+            Tab::Voice => {
+                // the line to say, and the test history with the agent's timings
                 let field = Rect::from_min_size(vp.min + vec2(40.0, 70.0), vec2(vp.width() - 180.0, 32.0));
                 let button = Rect::from_min_size(pos2(field.right() + 10.0, field.top()), vec2(90.0, 32.0));
-                let (text, label) = if tab == Tab::Voice { (&mut self.say_line, "Say") } else { (&mut self.chat_line, "Send") };
-                ui.put(field, egui::TextEdit::singleline(text).hint_text(if tab == Tab::Voice { "A line for her to say" } else { "Type a test line for her…" }).font(FontId::proportional(14.0)));
-                let send = ui.put(button, egui::Button::new(egui::RichText::new(format!("▶ {label}")).strong()).fill(PLAY.gamma_multiply(0.6)));
-                if send.clicked() {
-                    self.status = format!("{label}: not wired yet (plan B step {})", step_of(tab));
+                let enter = ui.put(field, egui::TextEdit::singleline(&mut self.voice.line).hint_text("A line for her to say").font(FontId::proportional(14.0)));
+                let can = self.live.up && self.live.has("voice");
+                let say = ui.put(button, egui::Button::new(egui::RichText::new("▶ Say").strong()).fill(PLAY.gamma_multiply(if can { 0.7 } else { 0.25 })));
+                if say.clicked() || (enter.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                    self.say_line_now();
                 }
-                if tab == Tab::Voice {
-                    let base = vp.top() + 220.0;
-                    let n = ((vp.width() - 80.0) / 8.2) as usize;
-                    for i in 0..n {
-                        let a = ((i as f32 * 0.37).sin() * (i as f32 * 0.11 + 1.0).sin()).abs() * 90.0 + 6.0;
-                        let col = if i < n * 6 / 10 { ACCENT } else { theme::FIELD_LINE };
-                        p.rect_filled(Rect::from_min_size(pos2(vp.left() + 40.0 + i as f32 * 8.2, base - a / 2.0), vec2(4.5, a)), CornerRadius::same(2), col);
-                    }
-                    p.text(pos2(vp.left() + 40.0, base + 80.0), Align2::LEFT_TOP, "Test history appears here once the voice is wired (step 3).", FontId::proportional(11.0), MUTED);
+                let p = ui.painter_at(vp);
+                let mut y = field.bottom() + 24.0;
+                let note = if !self.live.up {
+                    format!("Not connected to Raphael: {}", self.live.why)
+                } else if !self.live.has("voice") {
+                    "Her voice process isn't connected, so nothing can be said yet.".into()
                 } else {
-                    p.text(pos2(vp.left() + 40.0, vp.top() + 130.0), Align2::LEFT_TOP, "Replies, tool families picked and timings appear here once the agent is wired (step 4).", FontId::proportional(11.0), MUTED);
+                    let v = self.voice.edit.clone().unwrap_or_else(|| self.voice.config_tune());
+                    format!("Says it as {} at {:.2}×{}{}", v.label(), v.speed, if v.kokoro { String::new() } else { format!(", NFE {}", v.nfe) }, if self.voice.dirty() { " (applied first)" } else { "" })
+                };
+                p.text(pos2(field.left(), y), Align2::LEFT_TOP, note, FontId::proportional(11.0), MUTED);
+                y += 34.0;
+                p.text(pos2(field.left(), y), Align2::LEFT_TOP, "TEST HISTORY", FontId::proportional(9.5), FAINT);
+                y += 18.0;
+                let cols = [field.left(), field.left() + vp.width() * 0.46, field.left() + vp.width() * 0.68, field.left() + vp.width() * 0.80];
+                for (x, h) in cols.iter().zip(["Line", "Voice", "First audio", "Whole line"]) {
+                    p.text(pos2(*x, y), Align2::LEFT_TOP, h, FontId::proportional(10.0), FAINT);
                 }
+                y += 20.0;
+                if self.voice.history.is_empty() {
+                    p.text(pos2(field.left(), y), Align2::LEFT_TOP, "Say a line: the times come from the agent (asked → first audio → end).", FontId::proportional(11.0), MUTED);
+                }
+                let secs = |ms: Option<u64>| ms.map(|m| format!("{:.2} s", m as f64 / 1000.0)).unwrap_or_else(|| "…".into());
+                for t in self.voice.history.iter().take(12) {
+                    let line: String = if t.text.chars().count() > 60 { t.text.chars().take(58).collect::<String>() + "…" } else { t.text.clone() };
+                    p.text(pos2(cols[0], y), Align2::LEFT_TOP, line, FontId::proportional(11.0), INK);
+                    p.text(pos2(cols[1], y), Align2::LEFT_TOP, &t.tune, FontId::proportional(11.0), MUTED);
+                    p.text(pos2(cols[2], y), Align2::LEFT_TOP, secs(t.first_ms), FontId::proportional(11.0), MUTED);
+                    let end = if t.cancelled { "stopped".to_string() } else { secs(t.total_ms) };
+                    p.text(pos2(cols[3], y), Align2::LEFT_TOP, end, FontId::proportional(11.0), MUTED);
+                    y += 22.0;
+                }
+            }
+            Tab::Agent => {
+                let field = Rect::from_min_size(vp.min + vec2(40.0, 70.0), vec2(vp.width() - 180.0, 32.0));
+                let button = Rect::from_min_size(pos2(field.right() + 10.0, field.top()), vec2(90.0, 32.0));
+                ui.put(field, egui::TextEdit::singleline(&mut self.chat_line).hint_text("Type a test line for her…").font(FontId::proportional(14.0)));
+                let send = ui.put(button, egui::Button::new(egui::RichText::new("▶ Send").strong()).fill(PLAY.gamma_multiply(0.6)));
+                if send.clicked() {
+                    self.status = format!("Send: not wired yet (plan B step {})", step_of(tab));
+                }
+                p.text(pos2(vp.left() + 40.0, vp.top() + 130.0), Align2::LEFT_TOP, "Replies, tool families picked and timings appear here once the agent is wired (step 4).", FontId::proportional(11.0), MUTED);
             }
         }
         let bar = Rect::from_min_max(pos2(vp.left(), vp.bottom() - 26.0), vp.max);

@@ -175,6 +175,16 @@ class VoiceTune(Msg):
     nfe: int = 8         # f5 only: diffusion steps (quality vs speed)
 
 
+class VoiceSet(Msg):
+    """Her voice, chosen in Raphael Studio (studio -> agent -> overlay): the overlay keeps it in
+    character.toml, so it sends it again as `voice_tune` every time it connects."""
+    t: Literal["voice_set"] = "voice_set"
+    engine: Literal["f5", "kokoro"] = "f5"
+    voice: str = ""
+    speed: float = 0.90
+    nfe: int = 8
+
+
 class Command(Msg):
     """A tray-menu action (overlay -> agent)."""
     t: Literal["command"] = "command"
@@ -245,7 +255,7 @@ class Lip(Msg):
 Message = Annotated[
     Union[Hello, Welcome, Quit, MoodReq, FormReq, OutfitReq, Bubble, Hud, Confirm, Cloud, Visibility,
           MoodAck, ConfirmResult, Touch, React, TextInput, FileDrop, Fullscreen, OutfitState, Command, State,
-          MemoryItems, VoiceTune,
+          MemoryItems, VoiceTune, VoiceSet,
           Ptt, Transcript, Speak, SpeakState, Stop, Load, Lip],
     Field(discriminator="t"),
 ]

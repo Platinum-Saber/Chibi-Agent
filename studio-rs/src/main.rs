@@ -7,6 +7,7 @@ mod backdrop;
 mod data;
 mod glass;
 mod link;
+mod voice;
 mod settings;
 mod shell;
 mod theme;

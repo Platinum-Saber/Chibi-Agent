@@ -22,7 +22,7 @@ pub enum Event {
 
 pub struct Link {
     pub events: Receiver<Event>,
-    #[allow(dead_code)] // the first messages the studio sends arrive with plan B step 3
+
     pub send: Sender<Value>,
 }
 

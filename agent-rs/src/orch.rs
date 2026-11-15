@@ -277,6 +277,16 @@ struct St {
     notif_access: String,                // allowed | denied | unspecified | unknown ("" = not read yet)
     gaming: bool,
     cloud: Option<Vec<String>>,          // the last Cloud sent (notifywatch.push_cloud)
+    tests: std::collections::HashMap<String, (Instant, String)>, // voice_test lines: asked at, text
+}
+
+/// What a `voice_tune` / `voice_set` may carry: the four voice fields, clamped to the Customize ranges.
+pub fn voice_fields(m: &Value) -> Value {
+    let engine = if m.get("engine").and_then(|v| v.as_str()) == Some("kokoro") { "kokoro" } else { "f5" };
+    let voice: String = m.get("voice").and_then(|v| v.as_str()).unwrap_or("").chars().take(400).collect();
+    let speed = m.get("speed").and_then(|v| v.as_f64()).unwrap_or(0.9).clamp(0.5, 1.6);
+    let nfe = m.get("nfe").and_then(|v| v.as_i64()).unwrap_or(8).clamp(4, 32);
+    json!({"engine": engine, "voice": voice, "speed": (speed * 100.0).round() / 100.0, "nfe": nfe})
 }
 
 /// An open confirm card. `click_only`: a spoken yes doesn't approve it (run_shell, programs).
@@ -322,6 +332,8 @@ pub struct Agent {
     pub restart: std::sync::atomic::AtomicBool,
     /// the supervisor's children (name, pid), for Raphael Studio's Live processes pane
     pub procs: OnceLock<Arc<Mutex<Vec<(String, u32)>>>>,
+    /// config.toml's [voice] for Raphael Studio's Voice tab (paths resolved), set by main
+    pub voice_cfg: OnceLock<Value>,
 }
 
 impl Agent {
@@ -330,7 +342,14 @@ impl Agent {
                          reactor: Mutex::new(Reactor::default()), picker,
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
                          vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
-                         procs: OnceLock::new() })
+                         procs: OnceLock::new(), voice_cfg: OnceLock::new() })
+    }
+
+    /// The Voice tab's facts: config.toml's [voice] (paths resolved) and the voice in use now
+    /// (the overlay's saved choice or the studio's; null = config.toml's own).
+    pub fn studio_voice(&self) -> Value {
+        let current = self.st.lock().unwrap().voice_tune.as_ref().map(voice_fields);
+        msg("studio_voice", json!({"config": self.voice_cfg.get().cloned().unwrap_or(json!({})), "current": current}))
     }
 
     /// Raphael Studio's view of her (plan B step 2): who's on the hub, the supervised processes, the
@@ -400,8 +419,10 @@ impl Agent {
                 self.hub.send("voice", vt);
             }
         } else if role == "studio" {
-            // the tray state now; the full status (with Ollama checked) follows from main's studio loop
+            // the tray state and the Voice tab's facts now; the full status (with Ollama checked)
+            // follows from main's studio loop
             self.push_state();
+            self.hub.send("studio", self.studio_voice());
         }
     }
 
@@ -409,11 +430,27 @@ impl Agent {
     pub fn on_message(self: &Arc<Self>, role: &str, m: &Value) -> bool {
         let t = m.get("t").and_then(|v| v.as_str()).unwrap_or("");
         let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        // Raphael Studio (plan B) only watches for now: each later step adds the messages it may send,
-        // so nothing it says can act through the overlay's or the voice's paths
+        // Raphael Studio (plan B) may send only what its wired steps need; everything else is ignored,
+        // so nothing it says can act through the overlay's or the voice's other paths.
+        // Step 3 (Voice tab): its voice, and a test line in that voice.
         if role == "studio" {
-            info!("server", "ignored `{t}` from the studio: not wired yet");
-            return true;
+            match t {
+                "voice_tune" => {
+                    let fields = voice_fields(m);
+                    info!("controller", "voice from the studio: {}", fields);
+                    let tune = msg("voice_tune", fields.clone());
+                    self.st.lock().unwrap().voice_tune = Some(tune.clone());
+                    self.hub.send("voice", tune);
+                    self.overlay("voice_set", fields); // the overlay keeps it in character.toml
+                    self.hub.send("studio", self.studio_voice());
+                    return true;
+                }
+                "command" if s("name") == "voice_test" => {} // handled below, as the overlay's
+                _ => {
+                    info!("server", "ignored `{t}` from the studio: not wired yet");
+                    return true;
+                }
+            }
         }
         // Each side only says its own messages: the voice can't answer a confirm card or send a
         // tray command, and the overlay can't claim Saber said something.
@@ -443,6 +480,21 @@ impl Agent {
             "speak_state" => {
                 let utt = s("utt_id");
                 if utt.starts_with("react-") { return true; }
+                if utt.starts_with("test-") {
+                    // a test line: Raphael Studio shows when its first audio came and when it ended
+                    let state = s("state");
+                    let timing = {
+                        let mut st = self.st.lock().unwrap();
+                        let t = st.tests.get(&utt).map(|(at, text)| (at.elapsed().as_millis() as u64, text.clone()));
+                        if state != "start" {
+                            st.tests.remove(&utt);
+                        }
+                        t
+                    };
+                    if let Some((ms, text)) = timing {
+                        self.hub.send("studio", msg("speak_timing", json!({"utt_id": utt, "text": text, "state": state, "ms": ms})));
+                    }
+                }
                 match s("state").as_str() {
                     "end" | "cancel" => {
                         let idle = {
@@ -479,6 +531,7 @@ impl Agent {
             "voice_tune" if role == "overlay" => {
                 self.st.lock().unwrap().voice_tune = Some(m.clone());
                 self.hub.send("voice", m.clone());
+                self.hub.send("studio", self.studio_voice());
             }
             "command" => match s("name").as_str() {
                 "quit" => return false,
@@ -504,7 +557,13 @@ impl Agent {
                 "voice_test" => {
                     let text: String = s("arg").trim().chars().take(300).collect();
                     if !text.is_empty() {
-                        self.voice("speak", json!({"utt_id": format!("test-{}", &uuid_hex()[..8]), "text": text}));
+                        let utt = format!("test-{}", &uuid_hex()[..8]);
+                        {
+                            let mut st = self.st.lock().unwrap();
+                            st.tests.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300)); // never answered
+                            st.tests.insert(utt.clone(), (Instant::now(), text.clone()));
+                        }
+                        self.voice("speak", json!({"utt_id": utt, "text": text}));
                     }
                 }
                 "mute" | "unmute" => {
@@ -1225,5 +1284,19 @@ mod tests {
         assert!(!hit(r, "Answer. The universe is about 5% ordinary matter."));
         assert!(!hit(r, "Answer. Your battery is at 96% and charging."));
         assert!(!hit(r, "Answer. The rainbow was mostly forgotten today."));
+    }
+}
+
+#[cfg(test)]
+mod studio_voice_tests {
+    use super::voice_fields;
+    use serde_json::json;
+
+    #[test]
+    fn voice_fields_are_clamped_and_cleaned() {
+        let v = voice_fields(&json!({"engine": "kokoro", "voice": "bf_emma", "speed": 1.004, "nfe": 8, "extra": 1}));
+        assert_eq!(v, json!({"engine": "kokoro", "voice": "bf_emma", "speed": 1.0, "nfe": 8}));
+        let w = voice_fields(&json!({"engine": "evil", "speed": 9.0, "nfe": 999}));
+        assert_eq!(w, json!({"engine": "f5", "voice": "", "speed": 1.6, "nfe": 32}));
     }
 }

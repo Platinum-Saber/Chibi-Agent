@@ -308,3 +308,13 @@ def test_a_reaction_doesnt_bring_back_her_last_words(st):
     st.on_message(Bubble(text="Answer. Two.", stream=False, done=False))
     st.on_message(Lip(rms=0.4))
     assert st.ov.bubble_until > now  # a live reply stays up while she speaks it
+
+
+def test_a_voice_from_the_studio_is_kept_in_character_toml(st, monkeypatch, tmp_path):
+    from chibi_overlay import character
+    from chibi_shared.protocol import VoiceSet
+    monkeypatch.setattr(stage_mod.paths, "DATA", tmp_path)
+    st.on_message(VoiceSet(engine="kokoro", voice="bf_emma", speed=1.05, nfe=8))
+    assert st.character.voice == character.VoiceSettings("kokoro", "bf_emma", 1.05, 8)
+    saved = character.load(tmp_path / character.FILE_NAME)
+    assert saved.voice == character.VoiceSettings("kokoro", "bf_emma", 1.05, 8)

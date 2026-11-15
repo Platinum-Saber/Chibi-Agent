@@ -53,6 +53,29 @@ fn root_dir() -> PathBuf {
     exe.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or_default()
 }
 
+/// config.toml's [voice] as Raphael Studio's Voice tab needs it: paths expanded (%VARS%, relative to the
+/// app folder), the F5 switch, engine and defaults.
+fn voice_config(cfg: &serde_json::Value, root: &std::path::Path) -> serde_json::Value {
+    let v = cfg.get("voice").cloned().unwrap_or(json!({}));
+    let path = |k: &str| {
+        let s = util::expand_vars(v.get(k).and_then(|x| x.as_str()).unwrap_or(""));
+        if s.is_empty() { s } else {
+            let p = std::path::PathBuf::from(&s);
+            if p.is_absolute() { s } else { root.join(p).display().to_string() }
+        }
+    };
+    json!({
+        "f5": v.get("f5").and_then(|x| x.as_bool()).unwrap_or(false),
+        "reference": path("reference"),
+        "kokoro_dir": path("kokoro_dir"),
+        "speed": v.get("speed").and_then(|x| x.as_f64()).unwrap_or(0.9),
+        "nfe": v.get("nfe").and_then(|x| x.as_i64()).unwrap_or(8),
+        "f5_engine": v.get("f5_engine").and_then(|x| x.as_str()).unwrap_or("torch"),
+        "f5_onnx_ep": v.get("f5_onnx_ep").and_then(|x| x.as_str()).unwrap_or("trt16ln"),
+        "stt_model": v.get("stt_model").and_then(|x| x.as_str()).unwrap_or("small.en"),
+    })
+}
+
 /// Raphael Studio's status (Agent::studio_status) with Ollama checked first.
 async fn send_studio_status(agent: &std::sync::Arc<orch::Agent>) {
     let up = supervisor::ollama_up(agent.llm.url()).await;
@@ -142,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(memrelief::run(agent.clone(), cfg.clone()));
     // Raphael Studio's Live processes pane: a status every 5 s while a studio is connected
     let _ = agent.procs.set(sup.processes());
+    let _ = agent.voice_cfg.set(voice_config(&cfg, &root));
     {
         let agent = agent.clone();
         tokio::spawn(async move {
