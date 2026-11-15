@@ -100,6 +100,9 @@ agent only). It opens on demand and exits when closed.
 | `speak_timing` (agent → studio) | `{utt_id, text, state: start \| end \| cancel, ms}`: a `voice_test` line's first audio and end, in ms since it was asked |
 | `voice_tune` (studio → agent) | clamped (engine f5/kokoro, speed 0.5–1.6, nfe 4–32); relayed to the voice, kept as the current voice, and sent to the overlay as `voice_set {engine, voice, speed, nfe}`, which it saves in `character.toml` (so it's sent again on every connect) |
 | `command` `voice_test` (studio → agent) | as the overlay's: the line is spoken as a `test-` utterance |
+| `studio_agent` (agent → studio) | `{llm: {model, vision_model, embed_model, temperature, num_ctx, keep_alive}, tools: {select, families, margin, min_sim, sticky_turns, quick_replies}, logging: {content}, models[], family_names[], last_pick}`: on connect (Ollama's `/api/tags` read then) and after every `config_set` |
+| `config_set` (studio → agent) | `{section, key, value}` for a fixed list (`agent-rs/src/studio_config.rs`: models, sampling, keep-alive, tool selection, quick replies, log content); range-checked, written into `%APPDATA%\ChibiAgent\config.toml` with toml_edit (comments kept), applied live where it can be; answered with `config_state {section, key, ok, value, live, error}` |
+| `text_input` (studio → agent) | a test turn, as typed in her panel (confirmation gate unchanged); its `bubble`s and `turn_tools {picked}` go to the studio too |
 | anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
 ## Turn data flow

@@ -8,6 +8,7 @@ mod data;
 mod glass;
 mod link;
 mod voice;
+mod agent;
 mod settings;
 mod shell;
 mod theme;
@@ -49,7 +50,7 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     // testing / screenshots: --tab <name> opens on that tab, --appearance with the Appearance dialog open
-    let start = shell::Start { tab: arg("--tab"), appearance: args.iter().any(|a| a == "--appearance"), demo_say: args.iter().any(|a| a == "--demo-say") };
+    let start = shell::Start { tab: arg("--tab"), appearance: args.iter().any(|a| a == "--appearance"), demo_say: args.iter().any(|a| a == "--demo-say"), demo_agent: args.iter().any(|a| a == "--demo-agent") };
     shell::log("start: renderer glow");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

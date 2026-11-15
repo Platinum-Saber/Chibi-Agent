@@ -32,7 +32,9 @@ pub struct App {
     link: Link,
     live: Live,
     voice: crate::voice::VoiceTab,
+    agent: crate::agent::AgentTab,
     demo_say: bool,
+    demo_agent: bool,
     status: String,
     renderer: &'static str,
     t0: Instant,
@@ -46,7 +48,6 @@ pub struct App {
     dwm_pacing: bool,
     frames_report_at: u64,
     wheel_sel: usize,
-    chat_line: String,
 }
 
 pub fn log(msg: &str) {
@@ -76,6 +77,7 @@ pub struct Start {
     pub tab: Option<String>,
     pub appearance: bool,
     pub demo_say: bool, // testing: once connected, pick Kokoro and press Say (the buttons' own code)
+    pub demo_agent: bool, // testing: once connected, change two settings and send a test turn (the tab's own code)
 }
 
 impl App {
@@ -96,7 +98,9 @@ impl App {
             link: { let c = cc.egui_ctx.clone(); link::start(move || c.request_repaint()) },
             live: Live { why: "connecting…".into(), ..Live::default() },
             voice: crate::voice::VoiceTab::new(),
+            agent: crate::agent::AgentTab::default(),
             demo_say: false,
+            demo_agent: false,
             status: "Raphael Studio · step 2: watching Raphael (tabs still static)".into(),
             renderer,
             t0,
@@ -110,7 +114,6 @@ impl App {
             dwm_pacing: !std::env::args().any(|a| a == "--gl-vsync"),
             frames_report_at: 10,
             wheel_sel: 2,
-            chat_line: String::new(),
         };
         app.rebuild_backdrop(&cc.egui_ctx);
         if let Some(t) = start.tab.and_then(|n| Tab::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(&n))) {
@@ -120,6 +123,7 @@ impl App {
         }
         app.show_appearance = start.appearance;
         app.demo_say = start.demo_say;
+        app.demo_agent = start.demo_agent;
         app
     }
 
@@ -204,6 +208,10 @@ impl App {
             "Reference clips" | "Kokoro voices" => self.status = "Pick a voice in the list on the right (it follows the engine)".into(),
             "Stop" if self.tab == Tab::Voice => self.status = "Stop: not wired yet (the studio may only set the voice and say test lines)".into(),
             "Apply" | "Save" | "Apply voice" if self.tab == Tab::Voice => self.apply_voice(),
+            "Apply" if self.tab == Tab::Agent => self.status = "Agent settings apply as you change them (and go into your config.toml)".into(),
+            "Send test turn" => self.send_test_turn(),
+            "Refresh from Ollama" => self.status = "The model list is read when the studio connects: reopen the studio to refresh it".into(),
+            "Restart agent" => self.status = "Restart: not wired yet (use the tray's Restart for now)".into(),
             "Use config.toml's voice" => {
                 self.voice.reset();
                 self.status = "Voice: config.toml's own (Apply to use it)".into();
@@ -245,6 +253,44 @@ impl App {
             let label = self.voice.current.as_ref().map(|t| t.label()).unwrap_or_default();
             self.send(m);
             self.status = format!("Voice applied: {label} (saved in character.toml by the overlay)");
+        }
+    }
+
+    /// The Agent tab's ribbon shows the settings in use.
+    fn sync_agent_ribbon(&mut self) {
+        let Some(s) = self.agent.got.clone() else { return };
+        let Some(i) = Tab::ALL.iter().position(|&t| t == Tab::Agent) else { return };
+        for g in self.pages[i].ribbon.iter_mut() {
+            for it in g.items.iter_mut() {
+                match it {
+                    Item::Fields { rows, .. } => {
+                        for (l, v) in rows.iter_mut() {
+                            match l.as_str() {
+                                "Chat" => *v = s.model.clone(),
+                                "Vision" => *v = s.vision_model.clone(),
+                                "Embed" => *v = s.embed_model.clone(),
+                                "Temperature" => *v = format!("{:.2}", s.temperature),
+                                "Context" => *v = s.num_ctx.to_string(),
+                                "Keep alive" => *v = s.keep_alive.clone(),
+                                "Families" => *v = s.families.to_string(),
+                                "Margin" => *v = format!("{:.3}", s.margin),
+                                "Min sim" => *v = format!("{:.2}", s.min_sim),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Item::Checks(v) => {
+                        for (l, b) in v.iter_mut() {
+                            match l.as_str() {
+                                "Per-turn selection" => *b = s.select,
+                                "Quick replies" => *b = s.quick_replies,
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -482,6 +528,7 @@ impl eframe::App for App {
             self.live.apply(&ev);
             if let link::Event::Message(m) = &ev {
                 self.voice.on_message(m);
+                self.agent.on_message(m);
             }
         }
         if self.demo_say && self.live.up && self.live.has("voice") && self.voice.config.is_some() {
@@ -489,7 +536,17 @@ impl eframe::App for App {
             self.set_engine(true);
             self.say_line_now();
         }
+        if self.demo_agent && self.live.up && self.agent.got.is_some() {
+            self.demo_agent = false;
+            if let Some(e) = self.agent.edit.as_mut() {
+                e.temperature = 0.55;
+                e.keep_alive = "10m".into();
+            }
+            self.agent.line = "What's on tomorrow?".into();
+            self.send_test_turn();
+        }
         self.sync_voice_ribbon();
+        self.sync_agent_ribbon();
         let g = self.glass(ctx);
         // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
         if let Some(g) = &g {
@@ -814,7 +871,151 @@ impl App {
                  if last.is_some() { "to first audio".into() } else { "say a line to measure".into() }),
             ];
         }
+        if self.tab == Tab::Agent {
+            if let Some(s) = self.agent.got.clone() {
+                let size = s.model.split(':').nth(1).map(|t| t.to_uppercase()).unwrap_or_else(|| s.model.clone());
+                let last = self.agent.turns.iter().rev().find(|t| t.first_ms.is_some());
+                return vec![
+                    ("MODEL".into(), size, s.model.clone()),
+                    ("TEMPERATURE".into(), format!("{:.2}", s.temperature), "lower: steadier tool choice".into()),
+                    ("KEEP ALIVE".into(), s.keep_alive.clone(), "then Ollama unloads her".into()),
+                    match last {
+                        Some(t) => ("LAST TURN".into(), format!("{:.2} s", t.first_ms.unwrap_or(0) as f64 / 1000.0), "to first words".into()),
+                        None => ("TOOLS SENT".into(), if s.select { format!("{}", s.families) } else { "all".into() }, if s.select { format!("families a turn (of {})", self.agent.family_names.len()) } else { "selection off".into() }),
+                    },
+                ];
+            }
+        }
         self.page().metrics.iter().map(|(k, v, d)| (k.to_string(), v.to_string(), d.to_string())).collect()
+    }
+
+    /// The Agent tab's right side: tool families (the last pick lit) and the settings (Properties).
+    /// Each change is sent as soon as it's made (a slider when it's let go).
+    fn right_agent(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let a = &mut self.agent;
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, "Tool families");
+                ui.separator();
+                if a.family_names.is_empty() {
+                    caption(ui, "Waiting for Raphael…", MUTED, 11.0);
+                }
+                let last = a.turns.iter().rev().find_map(|t| t.picked.clone()).unwrap_or_else(|| a.last_pick.clone());
+                egui::ScrollArea::vertical().id_salt("families").max_height(250.0).show(ui, |ui| {
+                    for name in &a.family_names {
+                        let score = last.split(", ").find(|p| p.split(' ').next() == Some(name.as_str())).and_then(|p| p.split(' ').nth(1)).map(String::from);
+                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+                        let p = ui.painter();
+                        if score.is_some() {
+                            p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                        }
+                        paint_icon(p, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0)), if score.is_some() { Icon::Dot } else { Icon::Box });
+                        p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.5), INK);
+                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, score.unwrap_or_default(), FontId::proportional(10.0), MUTED);
+                    }
+                });
+                if last.starts_with("all") {
+                    caption(ui, &format!("Last turn: {last}"), MUTED, 10.5);
+                }
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                let Some(e) = a.edit.as_mut() else {
+                    caption(ui, "Waiting for Raphael's settings…", MUTED, 11.0);
+                    return;
+                };
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                        add(ui);
+                    });
+                };
+                kicker(ui, "MODEL");
+                let models = a.models.clone();
+                row(ui, "Chat model", &mut |ui| {
+                    egui::ComboBox::from_id_salt("chat-model").width(ui.available_width()).selected_text(e.model.clone()).show_ui(ui, |ui| {
+                        for m in &models {
+                            ui.selectable_value(&mut e.model, m.clone(), m);
+                        }
+                    });
+                });
+                row(ui, "Temperature", &mut |ui| {
+                    ui.add(egui::Slider::new(&mut e.temperature, 0.0..=1.5).step_by(0.05));
+                });
+                row(ui, "Context", &mut |ui| {
+                    egui::ComboBox::from_id_salt("num-ctx").width(ui.available_width()).selected_text(format!("{} tokens", e.num_ctx)).show_ui(ui, |ui| {
+                        for n in [4096u32, 8192, 16384, 32768] {
+                            ui.selectable_value(&mut e.num_ctx, n, format!("{n} tokens"));
+                        }
+                    });
+                });
+                row(ui, "Keep alive", &mut |ui| {
+                    egui::ComboBox::from_id_salt("keep-alive").width(ui.available_width()).selected_text(e.keep_alive.clone()).show_ui(ui, |ui| {
+                        for k in ["30s", "60s", "120s", "5m", "10m", "30m", "-1"] {
+                            ui.selectable_value(&mut e.keep_alive, k.to_string(), if k == "-1" { "forever (-1)" } else { k });
+                        }
+                    });
+                });
+                row(ui, "Vision", &mut |ui| caption(ui, &format!("{} (config.toml; restart)", e.vision_model), MUTED, 10.5));
+                ui.add_space(4.0);
+                kicker(ui, "TOOL SELECTION");
+                row(ui, "Per turn", &mut |ui| {
+                    ui.checkbox(&mut e.select, "send only the likely families");
+                });
+                row(ui, "Families", &mut |ui| {
+                    ui.add_enabled(e.select, egui::Slider::new(&mut e.families, 1..=14));
+                });
+                row(ui, "Margin", &mut |ui| {
+                    ui.add_enabled(e.select, egui::Slider::new(&mut e.margin, 0.0..=0.2).step_by(0.005));
+                });
+                row(ui, "Min sim", &mut |ui| {
+                    ui.add_enabled(e.select, egui::Slider::new(&mut e.min_sim, 0.0..=1.0).step_by(0.01));
+                });
+                row(ui, "Sticky turns", &mut |ui| {
+                    ui.add_enabled(e.select, egui::Slider::new(&mut e.sticky_turns, 0..=6));
+                });
+                row(ui, "Quick replies", &mut |ui| {
+                    ui.checkbox(&mut e.quick_replies, "a simple tool answers itself");
+                });
+                row(ui, "Log content", &mut |ui| {
+                    ui.checkbox(&mut e.log_content, "full text in agent.log (debug)");
+                });
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new("Each change goes into your %APPDATA%\\ChibiAgent\\config.toml (the shipped one stays) and applies from her next request.").size(10.5).color(MUTED)).wrap());
+                if !a.note.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(a.note.as_str()).size(10.5).color(GOOD)).wrap());
+                }
+            });
+        });
+        // send what changed, once no slider is being dragged
+        if ctx.dragged_id().is_none() && self.live.up {
+            let changes = self.agent.changes();
+            if !changes.is_empty() {
+                if let (Some(g), Some(e)) = (self.agent.got.as_mut(), self.agent.edit.as_ref()) {
+                    *g = e.clone(); // shown as sent; the agent's studio_agent reply confirms it
+                }
+                for m in changes {
+                    self.send(m);
+                }
+            }
+        }
+    }
+
+    fn send_test_turn(&mut self) {
+        if !self.live.up {
+            self.status = format!("Can't send it: {}", self.live.why);
+            return;
+        }
+        if let Some(m) = self.agent.send_turn() {
+            self.send(m);
+            self.status = "Sent to Raphael: her reply streams in here and on her panel".into();
+        }
     }
 
     /// The Voice tab's right side: its voices (Scene) and the voice being edited (Properties).
@@ -932,6 +1133,9 @@ impl App {
     fn right(&mut self, ctx: &egui::Context, g: Option<Glass>) {
         if self.tab == Tab::Voice {
             return self.right_voice(ctx, g);
+        }
+        if self.tab == Tab::Agent {
+            return self.right_agent(ctx, g);
         }
         let tab = self.tab;
         let mut clicked: Option<String> = None;
@@ -1222,14 +1426,43 @@ impl App {
                 }
             }
             Tab::Agent => {
-                let field = Rect::from_min_size(vp.min + vec2(40.0, 70.0), vec2(vp.width() - 180.0, 32.0));
+                // the test turns, newest at the bottom, with the input under them
+                let field = Rect::from_min_size(pos2(vp.left() + 40.0, vp.bottom() - 74.0), vec2(vp.width() - 180.0, 32.0));
                 let button = Rect::from_min_size(pos2(field.right() + 10.0, field.top()), vec2(90.0, 32.0));
-                ui.put(field, egui::TextEdit::singleline(&mut self.chat_line).hint_text("Type a test line for her…").font(FontId::proportional(14.0)));
-                let send = ui.put(button, egui::Button::new(egui::RichText::new("▶ Send").strong()).fill(PLAY.gamma_multiply(0.6)));
-                if send.clicked() {
-                    self.status = format!("Send: not wired yet (plan B step {})", step_of(tab));
+                let enter = ui.put(field, egui::TextEdit::singleline(&mut self.agent.line).hint_text("Type a test line for her… (it's a real turn: tools ask on her HUD)").font(FontId::proportional(14.0)));
+                let send = ui.put(button, egui::Button::new(egui::RichText::new("▶ Send").strong()).fill(PLAY.gamma_multiply(if self.live.up { 0.7 } else { 0.25 })));
+                if send.clicked() || (enter.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                    self.send_test_turn();
                 }
-                p.text(pos2(vp.left() + 40.0, vp.top() + 130.0), Align2::LEFT_TOP, "Replies, tool families picked and timings appear here once the agent is wired (step 4).", FontId::proportional(11.0), MUTED);
+                let p = ui.painter_at(vp);
+                let area = Rect::from_min_max(pos2(vp.left() + 40.0, vp.top() + 56.0), pos2(vp.right() - 40.0, field.top() - 12.0));
+                if self.agent.turns.is_empty() {
+                    p.text(area.min, Align2::LEFT_TOP, "Type a line and Send: her reply streams in here, with the tool families picked and the times (measured here: sent → first words → done).", FontId::proportional(11.0), MUTED);
+                }
+                // lay the turns out from the bottom up
+                let mut y = area.bottom();
+                let secs = |ms: Option<u128>| ms.map(|m| format!("{:.2} s", m as f64 / 1000.0)).unwrap_or_else(|| "…".into());
+                for t in self.agent.turns.iter().rev() {
+                    let reply = if t.reply.is_empty() { "…".to_string() } else { t.reply.clone() };
+                    let rg = p.layout(reply, FontId::proportional(13.0), INK, area.width() * 0.72);
+                    let meta = format!("tools: {} · first words {} · done {}", t.picked.clone().unwrap_or_else(|| "—".into()), secs(t.first_ms), secs(t.done_ms));
+                    let block = rg.size().y + 52.0;
+                    if y - block < area.top() {
+                        break;
+                    }
+                    y -= 16.0;
+                    p.text(pos2(area.left(), y), Align2::LEFT_TOP, meta, FontId::proportional(10.0), FAINT);
+                    y -= rg.size().y + 4.0;
+                    let rb = Rect::from_min_size(pos2(area.left() - 8.0, y - 4.0), vec2(rg.size().x + 16.0, rg.size().y + 8.0));
+                    p.rect(rb, CornerRadius::same(8), theme::pane(), Stroke::new(1.0_f32, theme::rim()), StrokeKind::Inside);
+                    p.galley(pos2(area.left(), y), rg, INK);
+                    y -= 30.0;
+                    let ag = p.layout(t.asked.clone(), FontId::proportional(13.0), INK, area.width() * 0.6);
+                    let ab = Rect::from_min_size(pos2(area.right() - ag.size().x - 8.0, y - 4.0), vec2(ag.size().x + 16.0, ag.size().y + 8.0));
+                    p.rect(ab, CornerRadius::same(8), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                    p.galley(pos2(area.right() - ag.size().x, y), ag, INK);
+                    y -= 10.0;
+                }
             }
         }
         let bar = Rect::from_min_max(pos2(vp.left(), vp.bottom() - 26.0), vp.max);

@@ -317,7 +317,7 @@ pub fn page(tab: Tab) -> Page {
             desc: "Her model, sampling and tools",
             pill: "%APPDATA%\\ChibiAgent\\config.toml",
             vp_title: "Test turn",
-            vp_sub: "Sent as Saber · tools confirm as usual · not saved to memory",
+            vp_sub: "A real turn, as typing in her panel: tools still confirm on her HUD, and it goes into her history",
             hint: "Enter sends · confirmations show on her HUD",
             hint_r: "Live: temperature, keep-alive, tools · model: next turn",
             metrics: [("MODEL", "4B", "qwen3.5-text · Ollama"), ("TEMPERATURE", "0.4", "steadier tool choice"), ("KEEP ALIVE", "120 s", "then unloaded"), ("TOOLS SENT", "3", "families a turn (of 14)")],
