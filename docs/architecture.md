@@ -103,6 +103,9 @@ agent only). It opens on demand and exits when closed.
 | `studio_agent` (agent → studio) | `{llm: {model, vision_model, embed_model, temperature, num_ctx, keep_alive}, tools: {select, families, margin, min_sim, sticky_turns, quick_replies}, logging: {content}, models[], family_names[], last_pick}`: on connect (Ollama's `/api/tags` read then) and after every `config_set` |
 | `config_set` (studio → agent) | `{section, key, value}` for a fixed list (`agent-rs/src/studio_config.rs`: models, sampling, keep-alive, tool selection, quick replies, log content); range-checked, written into `%APPDATA%\ChibiAgent\config.toml` with toml_edit (comments kept), applied live where it can be; answered with `config_state {section, key, ok, value, live, error}` |
 | `text_input` (studio → agent) | a test turn, as typed in her panel (confirmation gate unchanged); its `bubble`s and `turn_tools {picked}` go to the studio too |
+| `studio_character` (agent → studio) | `{outfits: {name: {chibi, serious: {kind: sprites \| godot \| live2d \| vector, path, map}}}, start, bodies}`: [overlay.outfits] with absolute paths, on connect (then the agent asks the overlay for `character_get` and forwards its last `outfit_state`) |
+| `outfit` / `form` / `body` (studio → agent) | relayed to the overlay as its own; `outfit` with `keep: true` is also saved in character.toml; answered with `outfit_state {outfit, outfits[], ok, error, body, form, kinds{name: 2d \| 3d}}`, forwarded to the studio |
+| `character_get` / `character_patch` (studio → agent) | relayed to the overlay; a patch may touch only `behaviour` and `outfits.<name>`, is merged, checked with character.parse, applied live and saved; answered with `character_state {character, outfit, body, ok, error}`, forwarded to the studio |
 | anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
 ## Turn data flow
