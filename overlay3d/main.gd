@@ -37,8 +37,19 @@ const LINK_TIMEOUT_S := 15.0
 const SMOOTH := 30.0  # 1/s: how fast her shown position closes on the predicted one (~8 px behind at 260 px/s)
 const SNAP_PX := 60.0  # further than this (a drag, a throw, a monitor hop): jump there at once
 const STATS_S := 10.0  # how often the link's timing goes to the log
+## The 3D view covers only a box around her (and her props), not the whole window: the renderer's
+## window spans her monitor, and drawing all of it at render_scale 2 with MSAA held ~350 MB more
+## RAM and VRAM (2026-11-15, 2560x1437: 742 MB private against 384 MB at scale 1). The box grows at
+## once and shrinks late, in CROP_STEP px steps, so its buffers aren't remade every frame.
+const CROP_PAD := 0.3  # of her height, around her bones' hull: hair, coat and hands reach past the bones
+const CROP_STEP := 64.0
 
-@onready var camera: Camera3D = $Camera
+@onready var camera: Camera3D = $Camera  # over the whole window: window px <-> metres (hull, gaze); draws nothing
+var _box: SubViewportContainer  # where the 3D view is shown, in window px
+var _sub: SubViewport
+var _eye: Camera3D  # the camera that draws: the part of `camera`'s view inside _box
+var _prop_meshes: Array = []  # beanbag and futon meshes: they reach past her bones
+var _bones_rect := Rect2()  # her bones in window px, from _update_hull (for _crop)
 
 var body: Body
 var props: Props
@@ -117,6 +128,10 @@ func _ready() -> void:
 	add_child(props)
 	props.attach(body)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	for prop in [props.beanbag, props.futon]:
+		if prop != null:
+			_prop_meshes.append_array(prop.find_children("*", "MeshInstance3D", true, false))
+	_crop_setup()
 	_quality()
 
 	if args.has("renderer"):
@@ -139,7 +154,7 @@ func _ready() -> void:
 ## Supersampling renders the 3D view larger and filters it down: her eyes, lashes and mouth
 ## get more pixels before they're shrunk, so they read clearer at the same size.
 func _quality() -> void:
-	var vp := get_viewport()
+	var vp := _sub
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = clampf(float(args.get("render-scale", "1.0")), 0.5, 2.0)
 	var msaa := {"0": Viewport.MSAA_DISABLED, "2": Viewport.MSAA_2X, "4": Viewport.MSAA_4X, "8": Viewport.MSAA_8X}
@@ -173,6 +188,7 @@ func _process(delta: float) -> void:
 	props.update(delta, body.clip_name(), _headset)
 	var t1 := Time.get_ticks_usec()
 	_update_hull()
+	_crop()
 	if args.has("seconds"):
 		_elapsed += delta
 		_frames += 1
@@ -312,6 +328,62 @@ func _send(msg: Dictionary) -> void:
 		_link.put_data((JSON.stringify(msg) + "\n").to_utf8_buffer())
 
 
+# --- the 3D view's box --------------------------------------------------------------------
+func _crop_setup() -> void:
+	var win := get_viewport()
+	_sub = SubViewport.new()
+	_sub.transparent_bg = true
+	_sub.world_3d = win.find_world_3d()  # the same scene, lights and props
+	_sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_eye = Camera3D.new()
+	_eye.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_eye.near = camera.near
+	_eye.far = camera.far
+	_eye.cull_mask = camera.cull_mask
+	_sub.add_child(_eye)
+	_eye.current = true
+	_box = SubViewportContainer.new()
+	_box.stretch = true
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# the 3D view comes out premultiplied: mixed again, her soft edges (hair, lashes) went dark
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_box.material = mat
+	_box.add_child(_sub)
+	var layer := CanvasLayer.new()
+	layer.add_child(_box)
+	add_child(layer)
+	win.disable_3d = true  # the window itself draws only _box
+
+
+func _crop() -> void:
+	_box.visible = model.visible
+	if not model.visible:
+		return
+	var view := get_viewport().get_visible_rect().size
+	var ppm := view.y / camera.size
+	var r := _bones_rect
+	for m in _prop_meshes:
+		if m.is_visible_in_tree():
+			var b: AABB = m.global_transform * m.get_aabb()
+			for k in 8:
+				r = r.expand(camera.unproject_position(b.get_endpoint(k)))
+	r = r.grow(CROP_PAD * ppm * height_m)
+	var want := (r.size / CROP_STEP).ceil() * CROP_STEP
+	var size := _box.size
+	# grow at once; shrink only when two steps too big (her arms swing, a take changes)
+	if want.x > size.x or want.x < size.x - 2.0 * CROP_STEP:
+		size.x = want.x
+	if want.y > size.y or want.y < size.y - 2.0 * CROP_STEP:
+		size.y = want.y
+	var pos := (r.get_center() - size / 2.0).round()
+	_box.position = pos
+	if _box.size != size:
+		_box.size = size
+	_eye.size = size.y / ppm
+	_eye.position = Vector3((pos.x + size.x / 2.0) / ppm, (view.y - pos.y - size.y / 2.0) / ppm, camera.position.z)
+
+
 # --- shared -------------------------------------------------------------------------------
 ## Orthographic camera over the whole window (window px <-> metres, y up from the bottom),
 ## her feet at `feet` px and `h_px` tall.
@@ -330,8 +402,11 @@ func _update_hull() -> void:
 		# hull's corners get the ring: the same outline from ~20 padded points instead of every
 		# bone's (~150 × 8). Measured 0.42 ms a frame before (spikes/perf/bench_godot_cpu.ps1).
 		var pts := PackedVector2Array()
+		_bones_rect = Rect2(camera.unproject_position(model.global_position), Vector2.ZERO)
 		for p in body.outline_points():
-			pts.append(camera.unproject_position(p))
+			var q := camera.unproject_position(p)
+			pts.append(q)
+			_bones_rect = _bones_rect.expand(q)
 		var padded := PackedVector2Array()
 		for s in Geometry2D.convex_hull(pts):
 			for k in HULL_RING:

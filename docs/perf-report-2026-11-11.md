@@ -339,3 +339,27 @@ From Saber's `voice.log` and `agent.log`:
 
 - **Trade:** −459 MB while she's unloaded and Saber doesn't talk; the first push-to-talk after an unload waits for the load (~2-5 s more). Later ones don't. Saber decides.
 - **Verdict: reverted** (Saber, 2026-11-15): the slower first transcript isn't worth the memory. The CPU copy loads at the unload again; smoke step 6b stays as a check that push-to-talk works after an unload.
+
+## Plan step 6: the 3D renderer draws only a box around her (2026-11-15)
+- **Found:** live, the Godot renderer held 804 MB private and 262 ms/s idle. Its window covers her whole monitor (2560×1438, by design: it sits under the overlay window), and the whole window was rendered at `render_scale = 2.0` with MSAA 2×, nearly all of it transparent.
+- **Offscreen checks** (`--offscreen --max-fps=30`, Idle):
+
+| window, quality | private |
+|---|---|
+| 520×1000, scale 1, no MSAA | 325 MB |
+| 520×1000, scale 2, MSAA 2 | 390 MB |
+| 2560×1437, scale 1, no MSAA | 384 MB |
+| 2560×1437, scale 2, MSAA 2 (live settings) | 742 MB |
+
+- **Change** (`overlay3d/main.gd`): the 3D scene renders into a SubViewport at render_scale/MSAA that covers only her bones' extent (every bone, spring tips too) plus the beanbag/futon meshes, padded by 0.3 of her height, in 64 px steps (grows at once, shrinks two steps late). The window's own viewport draws only that box (`disable_3d`), blended premultiplied. The full-window camera stays for the hull and gaze maths.
+- **Result, same settings (2560×1437, scale 2, MSAA 2):**
+
+| clip | before | after |
+|---|---|---|
+| Idle | 742 MB | 442-455 MB |
+| Sit (beanbag) | 738 MB | 498 MB |
+| Sleep (futon) | 743 MB | 532 MB |
+
+- CPU unchanged within noise (190-225 ms/s at 30 fps; process 8.1-10.9 ms a frame against 8.6-9.9); the CPU is in the frame's scripts and springs, not the fill.
+- **Look:** screenshots with alpha match. Her extents and pixel counts are identical for the three Sleep takes (forced with `--take`), and Sit; soft edges match (edge RGB 44.6/48.8/58.5 against 43.8/48.5/58.9) once the box blends premultiplied (mixed again they went dark: 27/30/36).
+- **Not yet:** live on the deployed app.
