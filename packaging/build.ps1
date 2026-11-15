@@ -22,7 +22,7 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage, $Work | Out-Null
 
 # 1. The app: tracked files only (git ls-files), minus what a user doesn't run
-$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude|native|overlay3d/native|agent-rs)(/|\.py$)|' +
+$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude|native|overlay3d/native|agent-rs|cat-rs|design)(/|\.py$)|' +
         '(^|/)tests/|^(CLAUDE|DEVIATION)\.md$|^chibi\.py$|^packaging/(build|deploy)\.ps1$|(^|/)\.git'
 Push-Location $Root
 try {
@@ -84,6 +84,14 @@ if (Test-Path $cargo) {
         }
         if ($LASTEXITCODE -ne 0) { throw "building raphael-voice failed" }
         Copy-Item target\release\raphael-voice.exe "$Stage\bin\raphael-voice.exe"
+    } finally { Pop-Location }
+    # The desktop cat (cat-rs/): bin\raphael-cat.exe, started by the agent with [processes] cat = true;
+    # its sprite sheet ships as assets\cat\cat.png (and is built into the exe as a fallback).
+    Push-Location (Join-Path $Root "cat-rs")
+    try {
+        & $cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "building raphael-cat failed" }
+        Copy-Item target\release\raphael-cat.exe "$Stage\bin\raphael-cat.exe"
     } finally { Pop-Location }
 } else {
     Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"

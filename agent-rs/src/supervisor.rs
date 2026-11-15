@@ -47,6 +47,8 @@ struct Child {
     env: Vec<(String, String)>,
     cwd: Option<PathBuf>,
     flags: u32,
+    /// exit code 0 means "leave me down" (the cat's "Hide cat" menu item), not a crash to restart
+    stays_down_on_exit_0: bool,
 }
 
 pub struct Supervisor {
@@ -75,7 +77,7 @@ impl Supervisor {
                     env.push(("OLLAMA_MODELS".into(), md));
                 }
                 plan.push(Child { name: "ollama".into(), argv: vec![expand_vars(cfg_str(cfg, "ollama", "exe", "ollama")), "serve".into()],
-                                  env, cwd: None, flags: NO_WINDOW | BREAKAWAY });
+                                  env, cwd: None, flags: NO_WINDOW | BREAKAWAY, stays_down_on_exit_0: false });
             }
         }
         for name in ["overlay", "voice"] {
@@ -89,7 +91,7 @@ impl Supervisor {
                 let exe = root.join("bin").join("raphael-voice.exe");
                 if exe.exists() {
                     plan.push(Child { name: name.into(), argv: vec![exe.display().to_string(), "--root".into(), root.display().to_string()],
-                                      env: vec![], cwd: Some(root.join("voice")), flags: NO_WINDOW });
+                                      env: vec![], cwd: Some(root.join("voice")), flags: NO_WINDOW, stays_down_on_exit_0: false });
                     continue;
                 }
                 warn!("supervisor", "voice: [processes] voice = \"rust\" but {} is missing; starting the Python voice", exe.display());
@@ -101,7 +103,17 @@ impl Supervisor {
                 continue;
             }
             plan.push(Child { name: name.into(), argv: vec![py.display().to_string(), "-m".into(), format!("chibi_{name}")],
-                              env: vec![], cwd: Some(pkg), flags: NO_WINDOW });
+                              env: vec![], cwd: Some(pkg), flags: NO_WINDOW, stays_down_on_exit_0: false });
+        }
+        // the desktop cat (cat-rs/, bin\raphael-cat.exe): on unless [processes] cat = false
+        if cat_on(cfg) {
+            let exe = root.join("bin").join("raphael-cat.exe");
+            if exe.exists() {
+                plan.push(Child { name: "cat".into(), argv: vec![exe.display().to_string()], env: vec![], cwd: None,
+                                  flags: NO_WINDOW, stays_down_on_exit_0: true });
+            } else {
+                info!("supervisor", "cat: {} isn't built; no cat", exe.display());
+            }
         }
         for c in plan {
             let (stopping, procs) = (sup.stopping.clone(), sup.procs.clone());
@@ -120,6 +132,14 @@ impl Supervisor {
                     .creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
             }
         }
+    }
+}
+
+/// `[processes] cat`: true (the default) or false / "off".
+fn cat_on(cfg: &Value) -> bool {
+    match cfg.get("processes").and_then(|p| p.get("cat")) {
+        None => true,
+        Some(v) => v.as_bool().unwrap_or(true) && v.as_str() != Some("off"),
     }
 }
 
@@ -155,11 +175,29 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
         if stopping.load(Ordering::SeqCst) {
             return;
         }
+        if c.stays_down_on_exit_0 && code == Some(0) {
+            info!("supervisor", "{} closed itself (exit 0); not restarting it", c.name);
+            return;
+        }
         if started.elapsed() > Duration::from_secs(60) {
             delay = 1.0;
         }
         warn!("supervisor", "{} exited with {code:?}; restarting in {delay:.0}s", c.name);
         tokio::time::sleep(Duration::from_secs_f64(delay)).await;
         delay = (delay * 2.0).min(30.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cat_on;
+    use serde_json::json;
+
+    #[test]
+    fn cat_setting() {
+        assert!(cat_on(&json!({})));
+        assert!(cat_on(&json!({"processes": {"cat": true}})));
+        assert!(!cat_on(&json!({"processes": {"cat": false}})));
+        assert!(!cat_on(&json!({"processes": {"cat": "off"}})));
     }
 }

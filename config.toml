@@ -5,6 +5,7 @@
 overlay = true
 voice = true       # true / "python": voice/chibi_voice; "rust": bin\raphael-voice.exe (voice-rs/, built with CTranslate2); false: none
 agent = "rust"     # bin\raphael-agent.exe (agent-rs/); "python" runs agent/chibi_agent. Without the exe: Python
+cat = true         # the desktop cat: bin\raphael-cat.exe (cat-rs/), bottom-left of the primary monitor; double-click opens Raphael Studio. false: no cat
 
 [ollama]
 url = "http://127.0.0.1:11434"
