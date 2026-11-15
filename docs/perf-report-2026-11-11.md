@@ -305,3 +305,9 @@ From Saber's `voice.log` and `agent.log`:
 - **Tool choice:** identical on both (media, weather, open_app every run); replies read the same.
 - **Where the difference comes from:** when the picked tool set changes between turns, Ollama re-evaluates the whole prompt (~390 ms) while llama-server keeps the ~1,600 shared tokens. Call 2 is already cached on both.
 - **Verdict: no-go.** The bar was the second call ≥0.3 s faster; it is 20-35 ms faster. The whole turn gains ~0.2 s, which is below the bar and would cost a second server to supervise. The call-1 miss on Ollama is the part worth chasing inside Ollama (a prompt whose start doesn't change with the picked tools).
+
+### Follow-up: does a stable prompt start make Ollama reuse call 1? (2026-11-15)
+- **What the prompt looks like:** Qwen 3.5's template puts the tool schemas first, then the system prompt, so a change in the picked tools changes the prompt from its first tokens.
+- **Test:** `BENCH_ALL_TOOLS=1` sends every tool on every turn, so ~4,200 tokens are byte-identical across turns and only the last user message differs.
+- **Result:** Ollama still evaluates the whole prompt on every call 1 (392-425 ms, 9 of 9 calls); call 2 stays cached (~110 ms). For this hybrid model (linear-attention layers carry a running state), Ollama only resumes when the new prompt extends the previous one completely. llama-server keeps state checkpoints and resumed ~1,600 tokens in.
+- **Verdict:** reordering the prompt gains nothing on Ollama. Getting call 1 cached there would need an append-only conversation (fixed tools, context lines and tool messages kept in history, replies stored exactly as generated), which conflicts with tool picking, offer stripping and history trimming. Not pursued; the ~0.2-0.3 s stays the price of Ollama.

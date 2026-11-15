@@ -5,6 +5,7 @@
 //! `ollama`: /api/chat as llm.rs sends it. A URL: llama-server's /v1/chat/completions with its prompt cache
 //! on (`cache_prompt`), the same sampling (Ollama's model parameters with the agent's temperature).
 //! Prints one JSON line per call: time to first token, total, prompt tokens, prompt time, cached tokens.
+//! `BENCH_ALL_TOOLS=1` sends every tool on every turn (a fixed prompt start), to test prefix reuse.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -165,7 +166,8 @@ pub async fn run(cfg: &Value, target: &str, runs: usize) -> anyhow::Result<()> {
     for run in 0..=runs { // run 0 warms the server (model load, first kernels) and is not reported
         for (i, (text, result)) in TURNS.iter().enumerate() {
             let vec = llm.embed(&[text.to_string()], true).await?.into_iter().next();
-            let names = picker.pick(vec.as_deref(), None, &HashSet::new());
+            let names = if std::env::var_os("BENCH_ALL_TOOLS").is_some() { None } // experiment: a fixed tool set
+                        else { picker.pick(vec.as_deref(), None, &HashSet::new()) };
             let mut messages = vec![json!({"role": "system", "content": crate::orch::system_prompt(names.as_deref())})];
             messages.extend(history());
             messages.push(json!({"role": "system", "content": format!("It is now Sunday 15 November 2026, 21:20. Saber's user folder is C:\\Users\\User.")}));
