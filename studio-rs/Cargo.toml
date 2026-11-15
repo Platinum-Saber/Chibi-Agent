@@ -1,0 +1,28 @@
+[package]
+name = "raphael-studio"
+version = "0.1.0"
+edition = "2021"
+description = "Raphael Studio: outfits, voice, animations, the pose wheel and the agent's model, in one window (plan B)"
+publish = false
+
+[[bin]]
+name = "raphael-studio"
+path = "src/main.rs"
+
+[dependencies]
+# glow only: measured lighter than wgpu in step 1 (see main.rs)
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+jpeg-decoder = "0.3"
+png = "0.17"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

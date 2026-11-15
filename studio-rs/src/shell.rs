@@ -1,0 +1,881 @@
+//! The studio window: the Splat to Model layout (Figma boards 01-06) on egui. Ribbon with tabs and
+//! captioned groups; Project / Pipeline / Live processes on the left; document views, the viewport and
+//! the stat cards in the middle; Scene and Properties on the right; a status bar. Plan B step 1: the
+//! shell with static data; later steps wire each tab to the agent, overlay, voice and Godot.
+
+use std::time::Instant;
+
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, Sense, Shape, Stroke,
+    StrokeKind, TextureHandle, TextureOptions,
+};
+
+use crate::backdrop;
+use crate::data::{self, Icon, Item, Page, Prop, Tab};
+use crate::glass::{self, Glass};
+use crate::settings::Settings;
+use crate::theme::{self, ACCENT, CONTEXT, FAINT, GOOD, INK, MUTED, PLAY};
+
+pub struct App {
+    tab: Tab,
+    last_tab: Tab,
+    step: usize,
+    pages: Vec<Page>,
+    settings: Settings,
+    sharp: Option<TextureHandle>,
+    frost: Option<TextureHandle>,
+    soft: Option<TextureHandle>,
+    img_aspect: f32,
+    backdrop_note: String,
+    show_appearance: bool,
+    status: String,
+    renderer: &'static str,
+    t0: Instant,
+    first_frame: Option<u128>,
+    frames: u64,
+    wheel_sel: usize,
+    say_line: String,
+    chat_line: String,
+}
+
+pub fn log(msg: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ChibiAgent").join("logs")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("studio.log")) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let _ = writeln!(f, "{t} {msg}");
+    }
+}
+
+/// Which plan B step wires a tab's actions (for the "not wired yet" status line).
+fn step_of(tab: Tab) -> u8 {
+    match tab {
+        Tab::Home => 2,
+        Tab::Character => 5,
+        Tab::Voice => 3,
+        Tab::Animations => 7,
+        Tab::Wheel => 8,
+        Tab::Agent => 4,
+    }
+}
+
+/// How the window opens (testing and screenshots).
+pub struct Start {
+    pub tab: Option<String>,
+    pub appearance: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, t0: Instant, renderer: &'static str, start: Start) -> App {
+        theme::apply(&cc.egui_ctx);
+        let mut app = App {
+            tab: Tab::Character,
+            last_tab: Tab::Character,
+            step: 0,
+            pages: Tab::ALL.iter().map(|&t| data::page(t)).collect(),
+            settings: Settings::load(),
+            sharp: None,
+            frost: None,
+            soft: None,
+            img_aspect: 16.0 / 9.0,
+            backdrop_note: String::new(),
+            show_appearance: false,
+            status: "Raphael Studio · step 1: the shell (static values)".into(),
+            renderer,
+            t0,
+            first_frame: None,
+            frames: 0,
+            wheel_sel: 2,
+            say_line: "Yes, Sir. The analysis is complete.".into(),
+            chat_line: String::new(),
+        };
+        app.rebuild_backdrop(&cc.egui_ctx);
+        if let Some(t) = start.tab.and_then(|n| Tab::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(&n))) {
+            app.tab = t;
+            app.last_tab = t;
+            app.step = data::STEPS.iter().position(|s| s.1 == t).unwrap_or(0);
+        }
+        app.show_appearance = start.appearance;
+        app
+    }
+
+    fn page(&mut self) -> &mut Page {
+        let i = Tab::ALL.iter().position(|&t| t == self.tab).unwrap_or(0);
+        &mut self.pages[i]
+    }
+
+    /// Decode the wallpaper (sharp layer), get the frost layer (cached), and the softened layer when
+    /// Background blur is on. The CPU copies are dropped once uploaded.
+    fn rebuild_backdrop(&mut self, ctx: &egui::Context) {
+        let t = Instant::now();
+        let b = backdrop::build(self.settings.backdrop.as_deref());
+        let up = |name: &str, img: &backdrop::Image| ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba), TextureOptions::LINEAR);
+        self.img_aspect = b.sharp.w as f32 / b.sharp.h.max(1) as f32;
+        self.sharp = Some(up("backdrop-sharp", &b.sharp));
+        self.frost = Some(up("backdrop-frost", &b.frost));
+        self.soft = (self.settings.blur > 0).then(|| up("backdrop-soft", &backdrop::soften(&b.sharp, self.settings.blur)));
+        self.backdrop_note = format!(
+            "{} · {}x{} decoded in {} ms, frost {} in {} ms",
+            b.source, b.sharp.w, b.sharp.h, b.ms_sharp, if b.frost_cached { "cached" } else { "built" }, b.ms_frost
+        );
+        log(&format!("backdrop: {} (all layers {} ms)", self.backdrop_note, t.elapsed().as_millis()));
+    }
+
+    fn glass(&self, ctx: &egui::Context) -> Option<Glass> {
+        Some(Glass {
+            sharp: self.sharp.as_ref()?.id(),
+            frost: self.frost.as_ref()?.id(),
+            soft: self.soft.as_ref().map(|t| t.id()),
+            img_aspect: self.img_aspect,
+            screen: ctx.content_rect(),
+            dim: self.settings.dim,
+            refraction: self.settings.refraction,
+            tint: glass::TINTS[self.settings.tint.min(glass::TINTS.len() - 1)].1,
+            opaque: self.settings.opaque,
+        })
+    }
+
+    fn save_settings(&mut self) {
+        if let Err(e) = self.settings.save() {
+            self.status = format!("Couldn't save the studio settings: {e}");
+        }
+    }
+
+    fn pick_backdrop(&mut self, ctx: &egui::Context) {
+        if let Some(p) = open_image_dialog() {
+            self.settings.backdrop = Some(p);
+            self.save_and_rebuild(ctx);
+        }
+    }
+
+    fn save_and_rebuild(&mut self, ctx: &egui::Context) {
+        self.save_settings();
+        self.rebuild_backdrop(ctx);
+    }
+
+    fn action(&mut self, ctx: &egui::Context, label: &str) {
+        match label {
+            "Appearance" | "Appearance…" => self.show_appearance = true,
+            "Backdrop…" => self.pick_backdrop(ctx),
+            "Windows wallpaper" => {
+                self.settings.backdrop = None;
+                self.save_and_rebuild(ctx);
+                self.status = "Backdrop: Windows' wallpaper".into();
+            }
+            _ => self.status = format!("{label}: not wired yet (plan B step {})", step_of(self.tab)),
+        }
+    }
+}
+
+// --- the Win32 file picker (no extra crate) ----------------------------------------------------
+fn open_image_dialog() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let filter: Vec<u16> = "Images (*.jpg, *.jpeg, *.png)\0*.jpg;*.jpeg;*.png\0\0".encode_utf16().collect();
+    let title: Vec<u16> = "Studio backdrop\0".encode_utf16().collect();
+    let mut file = vec![0u16; 1024];
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.nMaxFile = file.len() as u32;
+    ofn.lpstrTitle = title.as_ptr();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+        return None;
+    }
+    let n = file.iter().position(|&c| c == 0).unwrap_or(0);
+    Some(String::from_utf16_lossy(&file[..n]).into())
+}
+
+// --- small painted widgets ----------------------------------------------------------------------
+fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon) {
+    match icon {
+        Icon::Play => {
+            p.circle_filled(r.center(), r.width() / 2.0, PLAY);
+            let (c, s) = (r.center(), r.width() * 0.22);
+            p.add(Shape::convex_polygon(vec![pos2(c.x - s * 0.8, c.y - s), pos2(c.x + s, c.y), pos2(c.x - s * 0.8, c.y + s)], Color32::WHITE, Stroke::NONE));
+        }
+        _ => {
+            p.rect(r, CornerRadius::same(5), Color32::from_rgba_unmultiplied(0x7d, 0xb4, 0xff, 30), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+            let inner = r.shrink(r.width() * 0.28);
+            match icon {
+                Icon::Dot => {
+                    p.circle_filled(r.center(), r.width() * 0.2, ACCENT);
+                }
+                Icon::Add => {
+                    let c = r.center();
+                    let s = r.width() * 0.25;
+                    p.line_segment([pos2(c.x - s, c.y), pos2(c.x + s, c.y)], Stroke::new(2.0_f32, ACCENT));
+                    p.line_segment([pos2(c.x, c.y - s), pos2(c.x, c.y + s)], Stroke::new(2.0_f32, ACCENT));
+                }
+                _ => {
+                    p.rect_filled(inner, CornerRadius::same(2), ACCENT.gamma_multiply(0.85));
+                }
+            }
+        }
+    }
+}
+
+fn big_button(ui: &mut egui::Ui, label: &str, icon: Icon, on: bool, width: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 66.0), Sense::click());
+    let p = ui.painter();
+    if on {
+        p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+    }
+    paint_icon(p, Rect::from_center_size(pos2(rect.center().x, rect.top() + 17.0), vec2(22.0, 22.0)), icon);
+    let mut job = egui::text::LayoutJob::simple(label.to_string(), FontId::proportional(11.0), INK, width - 4.0);
+    job.halign = Align::Center;
+    let g = p.layout_job(job);
+    p.galley(pos2(rect.center().x, rect.top() + 32.0), g, INK);
+    resp
+}
+
+fn small_command(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let font = FontId::proportional(11.0);
+    let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), INK).size().x + 24.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 20.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(3), theme::hover());
+    }
+    p.rect_filled(Rect::from_min_size(pos2(rect.left() + 3.0, rect.center().y - 6.0), vec2(12.0, 12.0)), CornerRadius::same(3), ACCENT.gamma_multiply(0.5));
+    p.text(pos2(rect.left() + 20.0, rect.center().y), Align2::LEFT_CENTER, label, font, INK);
+    resp
+}
+
+fn caption(ui: &mut egui::Ui, text: &str, color: Color32, size: f32) {
+    ui.label(egui::RichText::new(text).color(color).size(size));
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).font(theme::semibold(12.5)).color(INK));
+}
+
+fn kicker(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(9.5).color(FAINT).strong());
+}
+
+fn pill(ui: &mut egui::Ui, text: &str) {
+    let font = FontId::proportional(10.0);
+    let w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), GOOD).size().x + 20.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(10), theme::good_fill());
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, GOOD);
+}
+
+// --- the stand-in figure (the 3D/2D preview arrives in plan B steps 5-6) ------------------------
+fn figure(p: &egui::Painter, cx: f32, feet: f32, h: f32, alpha: f32) {
+    let c = |r: u8, g: u8, b: u8| Color32::from_rgba_unmultiplied(r, g, b, (255.0 * alpha) as u8);
+    let r = |x: f32, y: f32, w: f32, hh: f32| Rect::from_min_size(pos2(cx + x * h, feet + y * h), vec2(w * h, hh * h));
+    p.add(Shape::ellipse_filled(pos2(cx, feet), vec2(h * 0.28, h * 0.04), Color32::from_black_alpha((90.0 * alpha) as u8)));
+    p.rect_filled(r(-0.11, -0.80, 0.22, 0.62), CornerRadius::same(10), c(0xc9, 0xd1, 0xe3));
+    p.rect_filled(r(-0.07, -0.24, 0.05, 0.22), CornerRadius::same(2), c(0x1d, 0x24, 0x33));
+    p.rect_filled(r(0.02, -0.24, 0.05, 0.22), CornerRadius::same(2), c(0x1d, 0x24, 0x33));
+    p.rect_filled(r(-0.17, -0.66, 0.34, 0.46), CornerRadius::same(10), c(0x28, 0x34, 0x4d));
+    p.rect_filled(r(-0.22, -0.62, 0.06, 0.30), CornerRadius::same(6), c(0x28, 0x34, 0x4d));
+    p.rect_filled(r(0.16, -0.62, 0.06, 0.30), CornerRadius::same(6), c(0x28, 0x34, 0x4d));
+    p.rect_filled(r(-0.15, -0.68, 0.30, 0.06), CornerRadius::same(6), c(0x2f, 0xb7, 0xa8));
+    p.rect_filled(r(-0.025, -0.60, 0.05, 0.36), CornerRadius::same(2), c(0xd9, 0xb4, 0x5a));
+    p.add(Shape::ellipse_filled(pos2(cx, feet - h * 0.79), vec2(h * 0.10, h * 0.11), c(0xf1, 0xd9, 0xc8)));
+    p.rect_filled(r(-0.12, -0.93, 0.24, 0.09), CornerRadius::same(8), c(0xdf, 0xe5, 0xf1));
+    p.circle_filled(pos2(cx - h * 0.04, feet - h * 0.78), h * 0.015, c(0xc2, 0x28, 0x3b));
+    p.circle_filled(pos2(cx + h * 0.04, feet - h * 0.78), h * 0.015, c(0xc2, 0x28, 0x3b));
+}
+
+fn gizmo(p: &egui::Painter, o: Pos2) {
+    for (d, col, l) in [(vec2(-14.0, -30.0), Color32::from_rgb(0x3d, 0x7f, 0xe0), "Z"), (vec2(14.0, -14.0), Color32::from_rgb(0x7a, 0xa4, 0x3a), "Y"), (vec2(20.0, 12.0), Color32::from_rgb(0xd8, 0x4a, 0x4a), "X")] {
+        p.line_segment([o, o + d], Stroke::new(1.5_f32, col.gamma_multiply(0.7)));
+        p.circle_filled(o + d, 10.0, col);
+        p.text(o + d, Align2::CENTER_CENTER, l, theme::semibold(11.0), Color32::WHITE);
+    }
+}
+
+/// An annulus segment as thin convex quads (egui fills convex polygons only).
+fn ring_segment(p: &egui::Painter, c: Pos2, r_in: f32, r_out: f32, a0: f32, a1: f32, fill: Color32, edge: Stroke) {
+    let n = 10;
+    let at = |r: f32, a: f32| pos2(c.x + r * a.cos(), c.y + r * a.sin());
+    for i in 0..n {
+        let (s, e) = (a0 + (a1 - a0) * i as f32 / n as f32, a0 + (a1 - a0) * (i + 1) as f32 / n as f32);
+        p.add(Shape::convex_polygon(vec![at(r_in, s), at(r_out, s), at(r_out, e), at(r_in, e)], fill, Stroke::NONE));
+    }
+    let mut outline: Vec<Pos2> = (0..=n).map(|i| at(r_out, a0 + (a1 - a0) * i as f32 / n as f32)).collect();
+    outline.extend((0..=n).rev().map(|i| at(r_in, a0 + (a1 - a0) * i as f32 / n as f32)));
+    outline.push(outline[0]);
+    p.add(Shape::line(outline, edge));
+}
+
+/// A glass pane around `add`: its glass is painted under the contents (a placeholder shape is
+/// reserved first, then filled once the pane's size is known).
+fn pane<R>(g: Option<Glass>, ui: &mut egui::Ui, radius: u8, margin: Margin, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let idx = ui.painter().add(Shape::Noop);
+    let r = egui::Frame::new().inner_margin(margin).show(ui, add);
+    let rect = r.response.rect;
+    let shapes = match g {
+        Some(g) => g.pane(rect, radius, 0.55),
+        None => vec![Shape::rect_filled(rect, CornerRadius::same(radius), theme::pane())],
+    };
+    ui.painter().set(idx, Shape::Vec(shapes));
+    r.inner
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
+        [0.10, 0.14, 0.19, 1.0]
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frames += 1;
+        let g = self.glass(ctx);
+        // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
+        if let Some(g) = &g {
+            g.backdrop(&ctx.layer_painter(egui::LayerId::background()));
+        }
+        // the ribbon and status bar are panels: reserve their glass under them, fill it after
+        let bg = ctx.layer_painter(egui::LayerId::background());
+        let (ribbon_glass, status_glass) = (bg.add(Shape::Noop), bg.add(Shape::Noop));
+        let ribbon_rect = self.ribbon(ctx);
+        let status_rect = self.status_bar(ctx);
+        if let Some(g) = &g {
+            bg.set(ribbon_glass, Shape::Vec(g.pane(ribbon_rect, 0, 0.45)));
+            bg.set(status_glass, Shape::Vec(g.pane(status_rect, 0, 0.7)));
+        }
+        self.left(ctx, g);
+        self.right(ctx, g);
+        self.centre(ctx, g);
+        self.appearance(ctx);
+        if self.tab != self.last_tab {
+            self.last_tab = self.tab;
+            self.status = self.page().status.to_string();
+        }
+        if self.first_frame.is_none() {
+            let ms = self.t0.elapsed().as_millis();
+            self.first_frame = Some(ms);
+            log(&format!("first frame built {ms} ms after start (renderer {})", self.renderer));
+        }
+    }
+}
+
+impl App {
+    fn ribbon(&mut self, ctx: &egui::Context) -> Rect {
+        let frame = egui::Frame::new().inner_margin(Margin { left: 8, right: 8, top: 4, bottom: 4 });
+        let shown = egui::TopBottomPanel::top("ribbon").exact_height(134.0).frame(frame).show(ctx, |ui| {
+            // tabs
+            ui.horizontal(|ui| {
+                ui.set_height(26.0);
+                for t in Tab::ALL {
+                    let font = if t == self.tab { theme::semibold(12.0) } else { FontId::proportional(12.0) };
+                    let w = ui.painter().layout_no_wrap(t.name().into(), font.clone(), INK).size().x + 26.0;
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
+                    let p = ui.painter();
+                    if t == self.tab {
+                        p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                    }
+                    p.text(rect.center(), Align2::CENTER_CENTER, t.name(), font, if t == self.tab { ACCENT } else { INK });
+                    if resp.clicked() {
+                        self.tab = t;
+                        self.step = data::STEPS.iter().position(|s| s.1 == t).unwrap_or(self.step);
+                    }
+                }
+                if let Some(ctx_name) = self.tab.context() {
+                    let font = FontId::proportional(12.0);
+                    let w = ui.painter().layout_no_wrap(ctx_name.into(), font.clone(), CONTEXT).size().x + 30.0;
+                    ui.add_space(6.0);
+                    let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+                    ui.painter().rect_filled(rect, CornerRadius::same(4), theme::context_fill());
+                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, ctx_name, font, CONTEXT);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    caption(ui, "Raphael  /  Studio · Saber's desktop", MUTED, 11.0);
+                });
+            });
+            let y = ui.cursor().top();
+            ui.painter().line_segment([pos2(ui.max_rect().left() - 8.0, y), pos2(ui.max_rect().right() + 8.0, y)], Stroke::new(1.0_f32, theme::line()));
+            ui.add_space(4.0);
+            // groups
+            let mut clicked: Option<String> = None;
+            let tab = self.tab;
+            let page = self.page();
+            ui.horizontal_top(|ui| {
+                for g in page.ribbon.iter_mut() {
+                    let r = ui
+                        .vertical(|ui| {
+                            let items = ui
+                                .horizontal_top(|ui| {
+                                    ui.set_min_height(70.0);
+                                    for it in g.items.iter_mut() {
+                                        match it {
+                                            Item::Big { label, icon, on, width } => {
+                                                if big_button(ui, label, *icon, *on, *width).clicked() {
+                                                    clicked = Some(label.clone());
+                                                }
+                                            }
+                                            Item::Smalls(v) => {
+                                                ui.vertical(|ui| {
+                                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                                    for l in v.iter() {
+                                                        if small_command(ui, l).clicked() {
+                                                            clicked = Some(l.clone());
+                                                        }
+                                                    }
+                                                });
+                                            }
+                                            Item::Checks(v) => {
+                                                ui.vertical(|ui| {
+                                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                                    for (l, b) in v.iter_mut() {
+                                                        ui.checkbox(b, egui::RichText::new(l.as_str()).size(11.0));
+                                                    }
+                                                });
+                                            }
+                                            Item::Fields { label_w, field_w, rows } => {
+                                                ui.vertical(|ui| {
+                                                    ui.spacing_mut().item_spacing.y = 3.0;
+                                                    for (l, v) in rows.iter_mut() {
+                                                        ui.horizontal(|ui| {
+                                                            ui.add_sized([*label_w, 18.0], egui::Label::new(egui::RichText::new(l.as_str()).size(11.0).color(FAINT)));
+                                                            ui.add(egui::TextEdit::singleline(v).desired_width(*field_w).font(FontId::proportional(11.0)));
+                                                        });
+                                                    }
+                                                });
+                                            }
+                                        }
+                                    }
+                                })
+                                .response
+                                .rect;
+                            ui.allocate_ui_with_layout(vec2(items.width(), 14.0), Layout::top_down(Align::Center), |ui| {
+                                caption(ui, &g.caption, FAINT, 10.0);
+                            });
+                        })
+                        .response
+                        .rect;
+                    let x = r.right() + 5.0;
+                    ui.painter().line_segment([pos2(x, r.top() + 2.0), pos2(x, r.bottom() - 2.0)], Stroke::new(1.0_f32, theme::line()));
+                    ui.add_space(10.0);
+                }
+            });
+            let _ = tab;
+            if let Some(l) = clicked {
+                self.action(ctx, &l);
+            }
+        });
+        shown.response.rect
+    }
+
+    fn status_bar(&mut self, ctx: &egui::Context) -> Rect {
+        let frame = egui::Frame::new().inner_margin(Margin { left: 12, right: 12, top: 3, bottom: 3 });
+        let shown = egui::TopBottomPanel::bottom("status").exact_height(24.0).frame(frame).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                caption(ui, &self.status, INK, 11.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let ff = self.first_frame.map(|m| format!("first frame {m} ms")).unwrap_or_default();
+                    caption(ui, &format!("{} · {ff}", self.renderer), MUTED, 11.0);
+                    ui.add_space(14.0);
+                    caption(ui, "○ Not connected to Raphael (plan B step 2)", theme::WARN, 11.0);
+                });
+            });
+        });
+        shown.response.rect
+    }
+
+    /// Appearance (as Splat to Model's): tint, background image, dim, background blur, refraction,
+    /// reduced motion, opaque panes. Saved in studio-settings.txt.
+    fn appearance(&mut self, ctx: &egui::Context) {
+        if !self.show_appearance {
+            return;
+        }
+        let mut open = true;
+        let (mut pick, mut use_default, mut rebuild_soft, mut changed) = (false, false, false, false);
+        let s = &mut self.settings;
+        egui::Window::new(egui::RichText::new("Appearance").font(theme::semibold(16.0)))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(700.0)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(700.0);
+                ui.spacing_mut().slider_width = 300.0;
+                caption(ui, "Glass and background settings are stored on this computer. Refraction is a stylised displacement effect, not physical ray tracing.", MUTED, 11.5);
+                ui.add_space(6.0);
+                egui::Grid::new("appearance").num_columns(2).spacing([24.0, 10.0]).min_col_width(300.0).show(ui, |ui| {
+                    caption(ui, "Theme", INK, 12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_enabled_ui(false, |ui| egui::ComboBox::from_id_salt("theme").selected_text("Dark").width(110.0).show_ui(ui, |_| {}));
+                    });
+                    ui.end_row();
+                    caption(ui, "Tint", INK, 12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("tint").selected_text(glass::TINTS[s.tint].0).width(110.0).show_ui(ui, |ui| {
+                            for (i, (n, _)) in glass::TINTS.iter().enumerate() {
+                                changed |= ui.selectable_value(&mut s.tint, i, *n).changed();
+                            }
+                        });
+                    });
+                    ui.end_row();
+                    ui.vertical(|ui| {
+                        caption(ui, "Background image", INK, 12.0);
+                        let name = s.backdrop.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Windows wallpaper".into());
+                        caption(ui, &name, MUTED, 10.5);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        use_default = ui.add_enabled(s.backdrop.is_some(), egui::Button::new("Use default")).clicked();
+                        pick = ui.button("Choose image…").clicked();
+                    });
+                    ui.end_row();
+                    caption(ui, "Dim background", INK, 12.0);
+                    changed |= ui.add(egui::Slider::new(&mut s.dim, 0.0..=0.9).show_value(false)).changed();
+                    ui.end_row();
+                    caption(ui, "Background blur", INK, 12.0);
+                    let r = ui.add(egui::Slider::new(&mut s.blur, 0..=20).show_value(false));
+                    rebuild_soft |= r.drag_stopped() || (r.changed() && !r.dragged());
+                    ui.end_row();
+                    caption(ui, "Refraction strength", INK, 12.0);
+                    changed |= ui.add(egui::Slider::new(&mut s.refraction, 0.0..=1.0).show_value(false)).changed();
+                    ui.end_row();
+                    changed |= ui.checkbox(&mut s.reduce_motion, "Reduce motion").changed();
+                    ui.end_row();
+                    changed |= ui.checkbox(&mut s.opaque, "Opaque panels for readability").changed();
+                    ui.end_row();
+                });
+            });
+        self.show_appearance = open;
+        if pick {
+            self.pick_backdrop(ctx);
+        } else if use_default {
+            self.settings.backdrop = None;
+            self.save_and_rebuild(ctx);
+        } else if rebuild_soft {
+            self.save_and_rebuild(ctx);
+        } else if changed {
+            self.save_settings();
+        }
+    }
+
+    fn left(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        egui::SidePanel::left("project").exact_width(244.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, "Project");
+                kicker(ui, "RAPHAEL");
+                caption(ui, "v0.1.1 · deployed build · 5 processes", MUTED, 11.0);
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                kicker(ui, "PIPELINE");
+                for (i, (label, tab, meta)) in data::STEPS.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+                    let p = ui.painter();
+                    let active = i == self.step && self.tab == *tab;
+                    if active {
+                        p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                    }
+                    p.text(pos2(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, format!("0{}", i + 1), FontId::proportional(10.0), FAINT);
+                    paint_icon(p, Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(14.0, 14.0)), if active { Icon::Dot } else { Icon::Box });
+                    p.text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, *label, if active { theme::semibold(12.0) } else { FontId::proportional(12.0) }, INK);
+                    p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, *meta, FontId::proportional(10.0), MUTED);
+                    if resp.clicked() {
+                        self.step = i;
+                        self.tab = *tab;
+                    }
+                }
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                kicker(ui, "LIVE PROCESSES");
+                for (name, what) in [("raphael-agent", "hub"), ("overlay", "Qt · 2D / 3D host"), ("raphael-voice", "F5 · Kokoro · Whisper"), ("Godot renderer", "3D body"), ("raphael-cat", "desktop cat")] {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
+                        ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.2_f32, FAINT));
+                        caption(ui, name, INK, 11.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| caption(ui, what, MUTED, 10.0));
+                    });
+                }
+                caption(ui, "States arrive with the hub link (step 2).", FAINT, 10.0);
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                kicker(ui, "LATER");
+                caption(ui, "Keyed clip editor · planned for a later phase", MUTED, 11.0);
+            });
+        });
+    }
+
+    fn right(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        let tab = self.tab;
+        let mut clicked: Option<String> = None;
+        let note = self.backdrop_note.clone();
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let page = self.page();
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, page.scene_title);
+                ui.separator();
+                egui::ScrollArea::vertical().id_salt("scene-rows").max_height(260.0).show(ui, |ui| {
+                    for (i, r) in page.scene.iter_mut().enumerate() {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+                        let p = ui.painter();
+                        if i == page.selected {
+                            p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                        } else if resp.hovered() {
+                            p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                        }
+                        let bx = Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0));
+                        match r.check {
+                            Some(on) => {
+                                p.rect(bx, CornerRadius::same(3), if on { ACCENT } else { theme::field() }, Stroke::new(1.0_f32, theme::FIELD_LINE), StrokeKind::Inside);
+                                if on {
+                                    p.text(bx.center(), Align2::CENTER_CENTER, "✓", theme::semibold(10.0), Color32::from_rgb(0x0c, 0x16, 0x20));
+                                }
+                            }
+                            None => paint_icon(p, bx, Icon::Box),
+                        }
+                        p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, &r.label, if i == page.selected { theme::semibold(11.5) } else { FontId::proportional(11.5) }, INK);
+                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, &r.meta, FontId::proportional(10.0), MUTED);
+                        if resp.clicked() {
+                            if r.check.is_some() && resp.interact_pointer_pos().map(|q| q.x < rect.left() + 22.0).unwrap_or(false) {
+                                r.check = r.check.map(|b| !b);
+                            }
+                            page.selected = i;
+                        }
+                    }
+                });
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                kicker(ui, page.prop_head);
+                // label | value rows (a 90 px label column), with sections, notes and buttons full width
+                let full = ui.available_width();
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        add(ui);
+                    });
+                };
+                for (i, pr) in page.props.iter_mut().enumerate() {
+                    match pr {
+                        Prop::Section(t) => {
+                            ui.add_space(6.0);
+                            kicker(ui, t);
+                        }
+                        Prop::Text(l, v) => {
+                            let text = if tab == Tab::Home && l == "Image" { note.clone() } else { v.clone() };
+                            row(ui, l, &mut |ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(text.as_str()).size(11.0)).wrap());
+                            });
+                        }
+                        Prop::Link(l, v) => row(ui, l, &mut |ui| caption(ui, v, ACCENT, 11.0)),
+                        Prop::Choice(l, sel, opts) => row(ui, l, &mut |ui| {
+                            egui::ComboBox::from_id_salt((tab.name(), i)).width(ui.available_width()).selected_text(opts.get(*sel).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+                                for (k, o) in opts.iter().enumerate() {
+                                    ui.selectable_value(sel, k, o);
+                                }
+                            });
+                        }),
+                        Prop::Slider(l, v, lo, hi, suffix) => row(ui, l, &mut |ui| {
+                            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                            ui.add(egui::Slider::new(v, *lo..=*hi).suffix(*suffix));
+                        }),
+                        Prop::Check(l, b) => row(ui, l, &mut |ui| {
+                            ui.checkbox(b, "");
+                        }),
+                        Prop::Note(t) => {
+                            ui.add_space(4.0);
+                            ui.add(egui::Label::new(egui::RichText::new(t.as_str()).size(10.5).color(MUTED)).wrap());
+                        }
+                        Prop::Button(t) => {
+                            ui.add_space(4.0);
+                            if ui.add_sized([full, 26.0], egui::Button::new(egui::RichText::new(t.as_str()).color(ACCENT).strong()).stroke(Stroke::new(1.0_f32, theme::checked_line()))).clicked() {
+                                clicked = Some(t.clone());
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        if let Some(c) = clicked {
+            self.action(ctx, &c);
+        }
+    }
+
+    fn centre(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 6, bottom: 6 })).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let tab = self.tab;
+            // document views
+            {
+                let page = self.page();
+                pane(g, ui, 8, Margin::symmetric(8, 3), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        for (i, v) in page.views.iter().enumerate() {
+                            let r = ui.selectable_label(page.view == i, egui::RichText::new(*v).size(11.5));
+                            if r.clicked() {
+                                page.view = i;
+                            }
+                        }
+                        ui.add_space(8.0);
+                        caption(ui, page.desc, MUTED, 11.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| pill(ui, page.pill));
+                    });
+                });
+            }
+            // viewport and stat cards
+            let avail = ui.available_rect_before_wrap();
+            let vp = Rect::from_min_max(avail.min, pos2(avail.max.x, avail.max.y - 60.0));
+            let cards = Rect::from_min_max(pos2(avail.min.x, vp.max.y + 6.0), avail.max);
+            let resp = ui.allocate_rect(vp, Sense::click());
+            self.viewport(ui, vp, &resp, tab);
+            ui.allocate_rect(cards, Sense::hover());
+            let page = self.page();
+            let p = ui.painter();
+            match g {
+                Some(g) => p.extend(g.pane(cards, 8, 0.55)),
+                None => {
+                    p.rect(cards, CornerRadius::same(8), theme::pane(), Stroke::new(1.0_f32, theme::rim()), StrokeKind::Inside);
+                }
+            }
+            let w = cards.width() / 4.0;
+            for (i, (k, v, d)) in page.metrics.iter().enumerate() {
+                let x = cards.left() + i as f32 * w + 12.0;
+                if i > 0 {
+                    p.line_segment([pos2(x - 12.0, cards.top() + 10.0), pos2(x - 12.0, cards.bottom() - 10.0)], Stroke::new(1.0_f32, theme::line()));
+                }
+                p.text(pos2(x, cards.top() + 8.0), Align2::LEFT_TOP, *k, FontId::proportional(9.5), FAINT);
+                let r = p.text(pos2(x, cards.top() + 21.0), Align2::LEFT_TOP, *v, theme::semibold(18.0), INK);
+                p.text(pos2(r.right() + 8.0, r.center().y + 2.0), Align2::LEFT_CENTER, *d, FontId::proportional(10.0), MUTED);
+            }
+        });
+    }
+
+    fn viewport(&mut self, ui: &mut egui::Ui, vp: Rect, resp: &egui::Response, tab: Tab) {
+        let p = ui.painter_at(vp);
+        p.rect(vp, CornerRadius::same(6), theme::viewport(), Stroke::new(1.0_f32, theme::rim()), StrokeKind::Inside);
+        let grid = Color32::from_rgba_unmultiplied(0x2a, 0x3b, 0x4d, 90);
+        let mut x = vp.left();
+        while x < vp.right() {
+            p.line_segment([pos2(x, vp.top()), pos2(x, vp.bottom())], Stroke::new(1.0_f32, grid));
+            x += 44.0;
+        }
+        let mut y = vp.top();
+        while y < vp.bottom() {
+            p.line_segment([pos2(vp.left(), y), pos2(vp.right(), y)], Stroke::new(1.0_f32, grid));
+            y += 44.0;
+        }
+        let (title, sub, hint, hint_r) = {
+            let pg = self.page();
+            (pg.vp_title, pg.vp_sub, pg.hint, pg.hint_r)
+        };
+        p.text(vp.min + vec2(12.0, 12.0), Align2::LEFT_TOP, title, theme::semibold(12.5), INK);
+        p.text(vp.min + vec2(12.0, 30.0), Align2::LEFT_TOP, sub, FontId::proportional(10.5), MUTED);
+        let c = vp.center();
+        match tab {
+            Tab::Home => {
+                let lines = [
+                    format!("Backdrop: {}", self.backdrop_note),
+                    format!("Renderer: {} · first frame {} ms · {} frames drawn", self.renderer, self.first_frame.unwrap_or(0), self.frames),
+                    "Plan B, step 1: the shell. The tabs show the Figma boards with static values;".to_string(),
+                    "step 2 connects the studio to Raphael's agent, then each tab is wired in turn.".to_string(),
+                ];
+                for (i, l) in lines.iter().enumerate() {
+                    p.text(pos2(vp.left() + 40.0, vp.top() + 90.0 + i as f32 * 22.0), Align2::LEFT_TOP, l, FontId::proportional(12.0), if i < 2 { INK } else { MUTED });
+                }
+            }
+            Tab::Character => {
+                let h = vp.height() * 0.62;
+                let feet = vp.top() + vp.height() * 0.78;
+                p.add(Shape::ellipse_stroke(pos2(c.x, feet), vec2(h * 0.55, h * 0.11), Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.35))));
+                figure(&p, c.x, feet, h, 1.0);
+                gizmo(&p, pos2(vp.right() - 60.0, vp.top() + 70.0));
+            }
+            Tab::Animations => {
+                let h = vp.height() * 0.5;
+                figure(&p, c.x, vp.top() + vp.height() * 0.62, h, 1.0);
+                let tl = Rect::from_min_max(pos2(vp.left() + 12.0, vp.bottom() - 190.0), pos2(vp.right() - 12.0, vp.bottom() - 32.0));
+                p.rect(tl, CornerRadius::same(8), theme::pane(), Stroke::new(1.0_f32, theme::rim()), StrokeKind::Inside);
+                for (i, (n, w)) in [("Idle-breathing.fbx", 0.62), ("Talking-normal.fbx", 0.74), ("happy hand gesture.fbx", 0.66), ("acknowledging.fbx", 0.5), ("lengthy head nod.fbx", 0.55)].iter().enumerate() {
+                    let y = tl.top() + 22.0 + i as f32 * 25.0;
+                    let sel = i == 2;
+                    p.text(pos2(tl.left() + 12.0, y + 9.0), Align2::LEFT_CENTER, *n, if sel { theme::semibold(10.5) } else { FontId::proportional(10.5) }, if sel { INK } else { MUTED });
+                    let bar = Rect::from_min_size(pos2(tl.left() + 160.0, y), vec2((tl.width() - 180.0) * w, 18.0));
+                    p.rect(bar, CornerRadius::same(4), if sel { ACCENT.gamma_multiply(0.45) } else { theme::FIELD_LINE.gamma_multiply(0.45) }, if sel { Stroke::new(1.0_f32, ACCENT) } else { Stroke::NONE }, StrokeKind::Inside);
+                }
+                let ph = tl.left() + 160.0 + (tl.width() - 180.0) * 0.4;
+                p.line_segment([pos2(ph, tl.top() + 14.0), pos2(ph, tl.bottom() - 8.0)], Stroke::new(2.0_f32, CONTEXT));
+                gizmo(&p, pos2(vp.right() - 60.0, vp.top() + 70.0));
+            }
+            Tab::Wheel => {
+                let (r_out, r_in) = (vp.height().min(vp.width()) * 0.36, vp.height().min(vp.width()) * 0.18);
+                let wc = pos2(c.x - vp.width() * 0.12, c.y + 10.0);
+                let labels = ["Wave", "Cheer", "Think", "Look around", "Stretch", "Dance", "Sit", "Sleep"];
+                if resp.clicked() {
+                    if let Some(q) = resp.interact_pointer_pos() {
+                        let d = q - wc;
+                        let r = d.length();
+                        if r > r_in && r < r_out {
+                            let a = (d.y.atan2(d.x).to_degrees() + 90.0 + 22.5).rem_euclid(360.0);
+                            self.wheel_sel = (a / 45.0) as usize % 8;
+                            self.status = format!("Wheel slot {} ({}) selected", self.wheel_sel + 1, labels[self.wheel_sel]);
+                        }
+                    }
+                }
+                for i in 0..8 {
+                    let mid = (-90.0 + i as f32 * 45.0).to_radians();
+                    let (gap, half) = (1.6f32.to_radians(), 22.5f32.to_radians());
+                    let sel = i == self.wheel_sel;
+                    ring_segment(&p, wc, r_in, r_out, mid - half + gap, mid + half - gap,
+                        if sel { Color32::from_rgba_unmultiplied(0x2f, 0xb7, 0xa8, 150) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 30) },
+                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
+                    let rm = (r_in + r_out) / 2.0;
+                    let lp = pos2(wc.x + rm * mid.cos(), wc.y + rm * mid.sin());
+                    p.circle_filled(lp - vec2(0.0, 14.0), 6.0, Color32::from_white_alpha(220));
+                    p.rect_filled(Rect::from_center_size(lp - vec2(0.0, 2.0), vec2(14.0, 16.0)), CornerRadius::same(6), Color32::from_white_alpha(220));
+                    p.text(lp + vec2(0.0, 16.0), Align2::CENTER_CENTER, labels[i], if sel { theme::semibold(11.0) } else { FontId::proportional(11.0) }, INK);
+                    p.text(pos2(wc.x + (r_out + 14.0) * mid.cos(), wc.y + (r_out + 14.0) * mid.sin()), Align2::CENTER_CENTER, format!("{}", i + 1), FontId::proportional(11.0), FAINT);
+                }
+                p.text(wc, Align2::CENTER_CENTER, labels[self.wheel_sel], theme::semibold(16.0), Color32::WHITE);
+                p.text(wc + vec2(0.0, 20.0), Align2::CENTER_CENTER, format!("slot {}", self.wheel_sel + 1), FontId::proportional(10.0), MUTED);
+                figure(&p, vp.right() - vp.width() * 0.2, vp.top() + vp.height() * 0.85, vp.height() * 0.5, 0.9);
+            }
+            Tab::Voice | Tab::Agent => {
+                // a text line to send, drawn as a real widget over the viewport
+                let field = Rect::from_min_size(vp.min + vec2(40.0, 70.0), vec2(vp.width() - 180.0, 32.0));
+                let button = Rect::from_min_size(pos2(field.right() + 10.0, field.top()), vec2(90.0, 32.0));
+                let (text, label) = if tab == Tab::Voice { (&mut self.say_line, "Say") } else { (&mut self.chat_line, "Send") };
+                ui.put(field, egui::TextEdit::singleline(text).hint_text(if tab == Tab::Voice { "A line for her to say" } else { "Type a test line for her…" }).font(FontId::proportional(14.0)));
+                let send = ui.put(button, egui::Button::new(egui::RichText::new(format!("▶ {label}")).strong()).fill(PLAY.gamma_multiply(0.6)));
+                if send.clicked() {
+                    self.status = format!("{label}: not wired yet (plan B step {})", step_of(tab));
+                }
+                if tab == Tab::Voice {
+                    let base = vp.top() + 220.0;
+                    let n = ((vp.width() - 80.0) / 8.2) as usize;
+                    for i in 0..n {
+                        let a = ((i as f32 * 0.37).sin() * (i as f32 * 0.11 + 1.0).sin()).abs() * 90.0 + 6.0;
+                        let col = if i < n * 6 / 10 { ACCENT } else { theme::FIELD_LINE };
+                        p.rect_filled(Rect::from_min_size(pos2(vp.left() + 40.0 + i as f32 * 8.2, base - a / 2.0), vec2(4.5, a)), CornerRadius::same(2), col);
+                    }
+                    p.text(pos2(vp.left() + 40.0, base + 80.0), Align2::LEFT_TOP, "Test history appears here once the voice is wired (step 3).", FontId::proportional(11.0), MUTED);
+                } else {
+                    p.text(pos2(vp.left() + 40.0, vp.top() + 130.0), Align2::LEFT_TOP, "Replies, tool families picked and timings appear here once the agent is wired (step 4).", FontId::proportional(11.0), MUTED);
+                }
+            }
+        }
+        let bar = Rect::from_min_max(pos2(vp.left(), vp.bottom() - 26.0), vp.max);
+        p.rect_filled(bar, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_rgba_unmultiplied(0x0c, 0x16, 0x20, 150));
+        p.text(pos2(bar.left() + 12.0, bar.center().y), Align2::LEFT_CENTER, hint, FontId::proportional(10.0), MUTED);
+        p.text(pos2(bar.right() - 12.0, bar.center().y), Align2::RIGHT_CENTER, hint_r, FontId::proportional(10.0), MUTED);
+    }
+}
