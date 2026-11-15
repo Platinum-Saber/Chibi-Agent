@@ -1,11 +1,11 @@
 # The desktop cat's sprite sheet
 
-`cat.png`: an RGBA PNG of 20 × 20 frames. It is our own art, drawn after Saber's reference sheet
+`cat.png`: an RGBA PNG of 22 × 22 frames. The pose is traced pixel for pixel from the white cat of Saber's reference sheet
 of 12 sitting pixel cats (2026-11-15), and it goes into git. `raphael-cat.exe` loads it from
 `assets\cat\cat.png` beside the app, falling back to the copy built into the exe.
 
 Layout: 12 coat blocks from top to bottom. Each block is 7 rows (animations) of up to 4 frames,
-so the sheet is 80 × 1680. The coat order is `COATS` in `cat-rs/src/sheet.rs`:
+so the sheet is 88 × 1848. The coat order is `COATS` in `cat-rs/src/sheet.rs`:
 
 | # | Coat | Pattern |
 |---|---|---|
@@ -33,7 +33,7 @@ so the sheet is 80 × 1680. The coat order is `COATS` in `cat-rs/src/sheet.rs`:
 | 6 | sleep | head low, head up (eyes shut) |
 
 - **Timing:** each animation's timing is in `cat-rs/src/anim.rs`, not in the sheet.
-- **Shadow:** a black drop shadow at ~31 % alpha, one pixel down-right.
+- **Shadow:** black at ~31 % alpha, one pixel to the right of the outline (as in the reference).
 - **Choosing a cat:** the app scores each coat's sitting frame against the desktop behind it
   (`cat-rs/src/coat.rs`). So a hand-edited coat is scored as it now looks.
 

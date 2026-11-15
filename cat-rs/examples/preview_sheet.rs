@@ -1,5 +1,6 @@
 //! Draws every coat (rows) and every frame (columns: all animations in order) scaled up on a flat
-//! background, to check art edits: `cargo run --example preview_sheet -- out.png [RRGGBB]`.
+//! background, to check art edits: `cargo run --example preview_sheet -- out.png [RRGGBB] [sit]`.
+//! With `sit`: only the sitting frame, 3 coats a row (like the reference sheet).
 //! Not shipped.
 use cat::sheet::{Sheet, EMBEDDED, SIZE};
 
@@ -8,12 +9,17 @@ fn main() {
     let out = args.next().expect("out path");
     let bg = args.next().and_then(|s| u32::from_str_radix(&s, 16).ok()).unwrap_or(0xa3a878);
     let s = Sheet::decode(EMBEDDED).unwrap();
-    let k = 5;
-    let gap = 4 * k;
-    let frames: Vec<Vec<_>> = s.coats.iter().map(|c| c.iter().flatten().copied().collect()).collect();
+    let sit = args.next().as_deref() == Some("sit");
+    let k = if sit { 10 } else { 5 };
+    let gap = if sit { 8 * k } else { 4 * k };
+    let frames: Vec<Vec<_>> = if sit {
+        s.coats.chunks(3).map(|cs| cs.iter().map(|c| c[0][0]).collect()).collect()
+    } else {
+        s.coats.iter().map(|c| c.iter().flatten().copied().collect()).collect()
+    };
     let cols = frames[0].len();
     let cell = SIZE * k + gap;
-    let (w, h) = (cols * cell + gap, s.coats.len() * cell + gap);
+    let (w, h) = (cols * cell + gap, frames.len() * cell + gap);
     let mut px = vec![0u8; w * h * 4];
     for i in 0..w * h {
         px[i * 4..i * 4 + 4].copy_from_slice(&[(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]);

@@ -1,7 +1,7 @@
-//! The sprite sheet: an RGBA PNG of 20 x 20 frames. Coat blocks top to bottom (`COATS` order), each
+//! The sprite sheet: an RGBA PNG of 22 x 22 frames. Coat blocks top to bottom (`COATS` order), each
 //! `ANIMS` rows (animations) of up to 4 frames (assets/cat/README.md).
 
-pub const SIZE: usize = 20;
+pub const SIZE: usize = 22;
 pub const ANIMS: usize = 7;
 /// The coats, in sheet order (the names are for logs and --coat).
 pub const COATS: [&str; 12] = [

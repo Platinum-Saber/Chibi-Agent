@@ -1,40 +1,46 @@
-//! Writes `assets/cat/cat.png`, the cat's sprite sheet: 12 coats x 7 animations, 20 x 20 frames, RGBA.
-//! `cargo run --example make_sheet` (from cat-rs/). Style and coats follow Saber's reference sheet of
-//! sitting pixel cats (2026-11-15): big round head wider than the body, pink inner ears, one-pixel eyes
-//! and nose, a lighter muzzle, legs split by dark lines, the tail curled at the lower right, an outline in
-//! a dark shade of the coat and a soft drop shadow down-right.
+//! Writes `assets/cat/cat.png`, the cat's sprite sheet: 12 coats x 7 animations, 22 x 22 frames, RGBA.
+//! `cargo run --example make_sheet` (from cat-rs/).
+//!
+//! The pose is Saber's reference cat (the white cat of the reference sheet, 2026-11-15) traced pixel
+//! for pixel: a 17 x 10 head with two-pixel ear tips, grey-then-pink inner ears, white cheek tufts
+//! past the outline at eye level, 1 x 2 eyes with a faint blush beside them and a one-pixel nose, a chin
+//! dip, front legs split by dark lines, pink toe beans, the tail wrapped round the right haunch, and a
+//! one-pixel shadow to the right of the outline.
 //!
 //! After a run the PNG can be hand-edited (any RGBA editor); running this again overwrites the edits.
 //! Layout: coat blocks top to bottom (order: `cat::sheet::COATS`), each 7 rows (animations) of up to
 //! 4 frames; see assets/cat/README.md.
 //!
-//! Shape pixels: . transparent  o outline  b body  s body shade  e eyes  n nose/inner ears
-//! h highlight (muzzle, paws). Each coat colours them by region (patterns), then the frame is shifted
-//! (head down) and the shadow added, so patterns move with her.
+//! Shape pixels: . transparent  o outline  b fur  s fur shade  e eyes  n nose/inner ears
+//! k blush/toe beans  h highlight (a raised paw). Each coat colours them by region (patterns), then the
+//! frame is shifted (head down) and the shadow added, so patterns move with her.
 
-const W: usize = 20;
+const W: usize = 22;
 
+#[rustfmt::skip]
 const BASE: [&str; W] = [
-    "..o..........o......",
-    ".ono........ono.....",
-    ".onno......onno.....",
-    ".obnoooooooonbo.....",
-    "obbbbbbbbbbbbbbo....",
-    "obbbbbbbbbbbbbbo....",
-    "obbbebbbbbbebbbo....",
-    "obbbbbbhnhbbbbbo....",
-    ".obbbbbbbbbbbbo.....",
-    "..oobbbbbbbbboo.....",
-    "..obbbbbbbbbbbo.....",
-    "..obbbbbbbbbbbo.....",
-    "..obbbbbbbbbbso.....",
-    "..obbbbbbbbbbso.oo..",
-    "..obbbbbbbbbbsooso..",
-    "..obbbobbobbbsoso...",
-    "..obbbobbobbbssso...",
-    "..ohhbohhobbbssso...",
-    "...ooooooooooooo....",
-    "....................",
+    "...oo......oo.........",
+    "..osso....osso........",
+    "..onbsoooosbnso.......",
+    ".osnnbbbbbbnnbo.......",
+    ".osnbbbbbbbbnbbo......",
+    ".osbbbbbbbbbbbbo......",
+    "osbbbbbbbbbbbbbbo.....",
+    "sbbbbbbbbbbbbbbbo.....",
+    "osbbbebbbbebbbbbs.....",
+    "sbbbkebnbbekbbbo......",
+    ".osbbbbbbbbbbbbb......",
+    "..obbbbbbbbbbbo.......",
+    "...oobbbbbbooo........",
+    "..obbbbbbbbbbbo.......",
+    "..obbbbbbbbbbbbo......",
+    "..obbbbobbbbbobso.....",
+    "..obbbbobbbbbobbo.....",
+    "...obbbobbbbobbbso....",
+    "...obbbobbbbobbsso....",
+    "....okbobkbobbsso.....",
+    ".....oooooo.oooo......",
+    "......................",
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -57,7 +63,7 @@ fn coats() -> Vec<Coat> {
     use Pattern::*;
     let c = |o, b, s, e, n, h, pat, p1, p2| Coat { o, b, s, e, n, h, pat, p1, p2 };
     vec![
-        c(0x4a3c40, 0xfbfaf7, 0xe0dce6, 0x58aee6, 0xf2a6b6, 0xffffff, Solid, 0, 0),           // white
+        c(0x484848, 0xfdfdfd, 0xdddcdc, 0x5096c4, 0xd6989e, 0xffffff, Solid, 0, 0),           // white
         c(0x3c3a42, 0x9a9ea7, 0x80848e, 0x3d8f74, 0xd8a0ad, 0xadb1b9, Solid, 0, 0),           // grey
         c(0x7a4618, 0xf4b860, 0xe39c42, 0x5e8f2e, 0xf0a49c, 0xfad08a, Tabby, 0xd8862f, 0),    // ginger
         c(0x6a2e16, 0xe8935e, 0xd27a48, 0x4a3226, 0xf2a29a, 0xf4b48a, Tabby, 0xc4663a, 0),    // orange
@@ -84,12 +90,12 @@ fn shade(c: u32) -> u32 {
     mix(c, 0x000000, 0.15)
 }
 
-// regions, in the unshifted pose
-fn muzzle(x: usize, y: usize) -> bool { (7..=8).contains(&y) && (4..=11).contains(&x) }
-fn blaze(x: usize, y: usize) -> bool { y == 6 && (6..=9).contains(&x) }
-fn chest(x: usize, y: usize) -> bool { (9..=14).contains(&y) && (4..=9).contains(&x) }
-fn front(x: usize, y: usize) -> bool { (15..=17).contains(&y) && (3..=8).contains(&x) }
-fn tail(x: usize, y: usize) -> bool { x >= 13 && y >= 11 }
+// regions, in the unshifted pose (eyes at x 5 and 10, rows 8-9; nose x 7, row 9)
+fn muzzle(x: usize, y: usize) -> bool { (9..=11).contains(&y) && (4..=11).contains(&x) }
+fn blaze(x: usize, y: usize) -> bool { (6..=8).contains(&y) && (6..=9).contains(&x) }
+fn chest(x: usize, y: usize) -> bool { (12..=16).contains(&y) && (4..=11).contains(&x) }
+fn front(x: usize, y: usize) -> bool { (17..=19).contains(&y) && (4..=11).contains(&x) }
+fn tail(x: usize, y: usize) -> bool { x >= 13 && y >= 15 }
 
 /// The colour of shape pixel `ch` at (x, y) for `c`; None = transparent.
 fn colour(c: &Coat, ch: char, x: usize, y: usize) -> Option<u32> {
@@ -99,46 +105,47 @@ fn colour(c: &Coat, ch: char, x: usize, y: usize) -> Option<u32> {
         'o' => Some(c.o),
         'e' => Some(c.e),
         'n' => {
-            if c.pat == Pattern::Points && y <= 3 { Some(mix(c.p1, c.n, 0.35)) } else { Some(c.n) }
+            if c.pat == Pattern::Points && y <= 4 { Some(mix(c.p1, c.n, 0.35)) } else { Some(c.n) }
         }
+        'k' => Some(mix(c.n, c.b, 0.55)),
         'b' | 's' | 'h' => {
             let own = match ch { 'b' => c.b, 's' => c.s, _ => c.h };
             match c.pat {
                 Pattern::Solid => Some(own),
                 Pattern::Tabby => {
                     let stripe = (y == 4 && [5, 7, 8, 10].contains(&x))
-                        || (y == 5 && [7, 8].contains(&x))
-                        || ((y == 5 || y == 7) && (x <= 2 || x >= 13))
-                        || ([11, 13, 15].contains(&y) && (10..=12).contains(&x))
+                        || (y == 5 && [6, 9].contains(&x))
+                        || ((y == 8 || y == 10) && (x <= 1 || x >= 15))
+                        || ((y == 14 || y == 16) && (12..=13).contains(&x))
                         || (tail(x, y) && (x + y) % 2 == 0)
-                        || (y == 16 && x == 4);
+                        || (y == 18 && x == 5);
                     if stripe && ch != 'h' { fur(c.p1) } else { Some(own) }
                 }
                 Pattern::Bicolour => {
                     let white = muzzle(x, y) || chest(x, y) || front(x, y) || ch == 'h';
-                    let dark = !white && (y <= 5 || (y <= 8 && (x <= 3 || x >= 12)) || (y >= 10 && x >= 10));
+                    let dark = !white && (y <= 7 || (y <= 10 && (x <= 2 || x >= 14)) || (y >= 13 && x >= 12));
                     if dark { fur(c.p1) } else { Some(own) }
                 }
                 Pattern::Tuxedo => {
-                    let white = muzzle(x, y) || blaze(x, y) || chest(x, y) || (y == 17 && (3..=8).contains(&x)) || ch == 'h';
+                    let white = muzzle(x, y) || blaze(x, y) || chest(x, y) || (y == 19 && (4..=11).contains(&x)) || ch == 'h';
                     if white { Some(own) } else { fur(c.p1) }
                 }
                 Pattern::Calico => {
                     if ch == 'h' {
                         Some(own)
                     } else if tail(x, y) {
-                        if x >= 16 || y <= 12 { fur(c.p1) } else { fur(c.p2) }
-                    } else if y <= 5 && x <= 6 {
+                        if x >= 15 && y <= 17 { fur(c.p1) } else { fur(c.p2) }
+                    } else if y <= 7 && x <= 7 {
                         fur(c.p1)
-                    } else if (y <= 6 && x >= 9) || ((12..=16).contains(&y) && (10..=12).contains(&x)) {
+                    } else if (y <= 8 && x >= 9) || ((14..=17).contains(&y) && (11..=12).contains(&x)) {
                         fur(c.p2)
                     } else {
                         Some(own)
                     }
                 }
                 Pattern::Points => {
-                    let core = y <= 3 || ((6..=8).contains(&y) && (5..=10).contains(&x)) || tail(x, y);
-                    let ring = (y == 5 && (5..=10).contains(&x)) || ((6..=8).contains(&y) && (x == 4 || x == 11)) || y == 4;
+                    let core = y <= 4 || ((7..=10).contains(&y) && (3..=12).contains(&x)) || tail(x, y);
+                    let ring = (y == 6 && (3..=12).contains(&x)) || ((7..=10).contains(&y) && (x == 2 || x == 13));
                     if core { fur(c.p1) } else if ring { fur(mix(c.p1, c.b, 0.5)) } else { Some(own) }
                 }
             }
@@ -163,11 +170,17 @@ fn set(mut f: Shape, r: usize, x: usize, c: char) -> Shape {
     f[r].replace_range(x..x + 1, &c.to_string());
     f
 }
+/// Eyes shut: the eyes' upper row becomes fur, the lower a dark line.
 fn closed(f: Shape) -> Shape {
-    f.into_iter().map(|r| r.replace('e', "o")).collect()
+    let rows: Vec<usize> = (0..f.len()).filter(|&r| f[r].contains('e')).collect();
+    let top = rows.first().copied();
+    f.into_iter()
+        .enumerate()
+        .map(|(r, line)| if Some(r) == top && rows.len() > 1 { line.replace('e', "b") } else { line.replace('e', "o") })
+        .collect()
 }
 
-/// A frame: its shape, and whether the head (rows 0-8) sits one pixel lower (a breath, asleep).
+/// A frame: its shape, and whether the head (rows 0-11) sits one pixel lower (a breath, asleep).
 struct Spec {
     shape: Shape,
     down: bool,
@@ -193,16 +206,17 @@ fn render(c: &Coat, s: &Spec) -> Vec<u32> {
         for x in 0..W {
             px[x] = 0;
         }
-        for y in 1..=9 {
+        for y in 1..=12 {
             for x in 0..W {
                 px[y * W + x] = src[(y - 1) * W + x];
             }
         }
     }
+    // the reference's shadow: one pixel to the right of the drawn pixels
     let solid = px.clone();
-    for y in 1..W {
+    for y in 0..W {
         for x in 1..W {
-            if solid[y * W + x] == 0 && solid[(y - 1) * W + x - 1] != 0 {
+            if solid[y * W + x] == 0 && solid[y * W + x - 1] != 0 {
                 px[y * W + x] = SHADOW;
             }
         }
@@ -212,41 +226,36 @@ fn render(c: &Coat, s: &Spec) -> Vec<u32> {
 
 fn main() {
     let tail_up = with(base(), &[
-        (11, "..obbbbbbbbbbbo.oo.."),
-        (12, "..obbbbbbbbbbsooso.."),
-        (13, "..obbbbbbbbbbsoso..."),
-        (14, "..obbbbbbbbbbsoso..."),
+        (13, "..obbbbbbbbbbbo.oo...."),
+        (14, "..obbbbbbbbbbbboso...."),
+        (15, "..obbbbobbbbbobsso...."),
     ]);
     let tail_out = with(base(), &[
-        (13, "..obbbbbbbbbbso....."),
-        (14, "..obbbbbbbbbbso....."),
-        (15, "..obbbobbobbbso....."),
-        (16, "..obbbobbobbbssoooo."),
-        (17, "..ohhbohhobbbsssssso"),
-        (18, "...oooooooooooooooo."),
+        (17, "...obbbobbbbobbbsoooo."),
+        (18, "...obbbobbbbobbssssso."),
+        (19, "....okbobkbobbsssssso."),
+        (20, ".....oooooo.ooooooooo."),
     ]);
-    let ear = with(base(), &[(0, "..o................."), (1, ".ono........oo......")]);
-    let yawn = closed(with(base(), &[(8, ".obbbbbonobbbbo.....")]));
-    // groom: the left paw up at her mouth, so its leg line and paw are gone from the floor
+    let ear = with(base(), &[(0, "...oo................."), (1, "..osso....oooo........")]);
+    let yawn = closed(with(base(), &[(10, ".osbbbokobbbbbbb......")]));
+    // groom: the left paw up at her mouth
     let mut paw = closed(with(base(), &[
-        (8, ".obbbohhobbbbbo....."),
-        (9, "..oobohhobbbboo....."),
-        (10, "..obbohhobbbbbo....."),
+        (10, ".osbbohhobbbbbbb......"),
+        (11, "..obbohhobbbbbo......."),
+        (12, "...ooohhobbooo........"),
     ]));
-    for r in 15..=17 {
-        paw = set(paw, r, 6, 'b');
+    for r in 15..=18 {
+        paw = set(paw, r, 7, 'b');
     }
-    for x in 3..=5 {
-        paw = set(paw, 17, x, 'b');
-    }
-    let lick = set(paw.clone(), 8, 7, 'n');
+    paw = set(paw, 19, 5, 'b');
+    let lick = set(paw.clone(), 10, 7, 'n');
     let rows: Vec<Vec<Spec>> = vec![
-        vec![up(base()), down(base())],                // 0 sit: breathe
-        vec![up(base()), up(closed(base()))],          // 1 blink
-        vec![up(base()), up(tail_up), up(tail_out)],   // 2 tail flick
-        vec![up(base()), up(ear)],                     // 3 ear twitch
-        vec![up(closed(base())), up(yawn)],            // 4 yawn
-        vec![up(paw), up(lick)],                       // 5 groom
+        vec![up(base()), down(base())],                 // 0 sit: breathe
+        vec![up(base()), up(closed(base()))],           // 1 blink
+        vec![up(base()), up(tail_up), up(tail_out)],    // 2 tail flick
+        vec![up(base()), up(ear)],                      // 3 ear twitch
+        vec![up(closed(base())), up(yawn)],             // 4 yawn
+        vec![up(paw), up(lick)],                        // 5 groom
         vec![down(closed(base())), up(closed(base()))], // 6 sleep (head low, breathing)
     ];
     let coats = coats();

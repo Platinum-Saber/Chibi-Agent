@@ -80,6 +80,13 @@ struct App {
     sample_px: Vec<u32>,
     captureblt: bool, // --captureblt: BitBlt with CAPTUREBLT (no difference measured; off)
     sample_due: u64,
+    hidden: bool, // a fullscreen app covers her monitor
+}
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
 thread_local! {
@@ -126,8 +133,58 @@ impl App {
         }
     }
 
-    /// The 1 Hz tick: is the cursor near her?
+    /// Is a fullscreen app in front, on her monitor? (Not the desktop or the taskbar.)
+    fn fullscreen_in_front(&self) -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() || fg == self.hwnd {
+                return false;
+            }
+            if matches!(class_of(fg).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                return false;
+            }
+            let (mf, mc) = (MonitorFromWindow(fg, MONITOR_DEFAULTTONULL), MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTOPRIMARY));
+            if mf.is_null() || mf != mc {
+                return false;
+            }
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(fg, &mut r);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(mc, &mut mi);
+            let m = mi.rcMonitor;
+            place::covers((r.left, r.top, r.right, r.bottom), (m.left, m.top, m.right, m.bottom))
+        }
+    }
+
+    /// Hide while a fullscreen app is in front; back (and on top) when it isn't. True while hidden.
+    fn fullscreen_check(&mut self) -> bool {
+        let fs = self.fullscreen_in_front();
+        unsafe {
+            if fs && !self.hidden {
+                self.hidden = true;
+                ShowWindow(self.hwnd, SW_HIDE);
+                KillTimer(self.hwnd, TIMER_ANIM);
+                log("hidden: a fullscreen app is in front");
+            } else if !fs && self.hidden {
+                self.hidden = false;
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                self.sample_due = 0;
+                log("back: no fullscreen app in front");
+            }
+            if !self.hidden && self.drag.is_none() {
+                // the taskbar and other topmost windows can end up over her
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+        }
+        self.hidden
+    }
+
+    /// The 1 Hz tick: fullscreen, the cursor near her, the backdrop.
     fn world(&mut self) {
+        if self.fullscreen_check() {
+            return;
+        }
         let mut p = POINT { x: 0, y: 0 };
         unsafe { GetCursorPos(&mut p) };
         let half = render::side(self.scale) as i32 / 2;
@@ -475,7 +532,7 @@ fn main() {
                 at_home: true, drag: None, dragged: false, pixels: Vec::new(),
                 brain: Brain::new(0, seed), t0, debug, presents: 0, report_at: 10_000,
                 picker: Picker::new(pinned.unwrap_or(0), seed.rotate_left(17)), fade: None, excluded: false, sample_px: Vec::new(),
-                captureblt: std::env::args().any(|a| a == "--captureblt"), sample_due: SAMPLE_EVERY_MS,
+                captureblt: std::env::args().any(|a| a == "--captureblt"), sample_due: SAMPLE_EVERY_MS, hidden: false,
             })
         });
         let excluded = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
