@@ -115,8 +115,14 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
+/// Run `f` on the app state. Windows can call back into the window procedure while `f` runs (a modal
+/// loop such as the menu's dispatches timers and WinEvents); such a nested call is skipped (None)
+/// rather than borrowing twice, which panicked and aborted the cat (2026-11-15, first live run).
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.borrow_mut().as_mut().map(f))
+    APP.with(|a| match a.try_borrow_mut() {
+        Ok(mut g) => g.as_mut().map(f),
+        Err(_) => None,
+    })
 }
 
 /// The primary monitor's work area and DPI.
@@ -390,27 +396,33 @@ impl App {
         }
     }
 
-    fn menu(&mut self) {
-        unsafe {
-            let m = CreatePopupMenu();
-            AppendMenuW(m, MF_STRING, MENU_STUDIO, wide("Open Raphael Studio").as_ptr());
-            AppendMenuW(m, MF_STRING | if self.at_home { MF_GRAYED } else { 0 }, MENU_HOME, wide("Go home").as_ptr());
-            AppendMenuW(m, MF_SEPARATOR, 0, null_mut());
-            AppendMenuW(m, MF_STRING, MENU_HIDE, wide("Hide cat (until Raphael restarts)").as_ptr());
-            let mut p = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut p);
-            SetForegroundWindow(self.hwnd); // or the menu won't close when clicking elsewhere
-            let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, self.hwnd, null_mut());
-            DestroyMenu(m);
-            match cmd as usize {
-                MENU_STUDIO => open_studio(),
-                MENU_HOME => self.place(true),
-                MENU_HIDE => {
-                    log("hidden from its menu: exiting (code 0)");
-                    PostQuitMessage(0);
-                }
-                _ => {}
+}
+
+/// Right-click menu. Runs with the app state NOT borrowed: TrackPopupMenu is a modal loop that keeps
+/// dispatching the cat's timers and WinEvents, which need the state.
+fn menu(hwnd: HWND) {
+    let Some(at_home) = with_app(|a| a.at_home) else { return };
+    unsafe {
+        let m = CreatePopupMenu();
+        AppendMenuW(m, MF_STRING, MENU_STUDIO, wide("Open Raphael Studio").as_ptr());
+        AppendMenuW(m, MF_STRING | if at_home { MF_GRAYED } else { 0 }, MENU_HOME, wide("Go home").as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, null_mut());
+        AppendMenuW(m, MF_STRING, MENU_HIDE, wide("Hide cat (until Raphael restarts)").as_ptr());
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        SetForegroundWindow(hwnd); // or the menu won't close when clicking elsewhere
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, hwnd, null_mut());
+        DestroyMenu(m);
+        match cmd as usize {
+            MENU_STUDIO => open_studio(),
+            MENU_HOME => {
+                with_app(|a| a.place(true));
             }
+            MENU_HIDE => {
+                log("hidden from its menu: exiting (code 0)");
+                PostQuitMessage(0);
+            }
+            _ => {}
         }
     }
 }
@@ -509,7 +521,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_RBUTTONUP => {
-            with_app(|a| a.menu());
+            menu(hwnd);
             0
         }
         WM_DPICHANGED | WM_DISPLAYCHANGE => {
@@ -553,7 +565,9 @@ fn main() {
             return;
         }
         // one cat at a time
-        let _mutex = CreateMutexW(null_mut(), 0, wide("Local\\RaphaelCat").as_ptr());
+        // --test-instance: a second cat beside the running one (testing a build while Raphael runs)
+        let lock = if std::env::args().any(|a| a == "--test-instance") { "Local\\RaphaelCatTest" } else { "Local\\RaphaelCat" };
+        let _mutex = CreateMutexW(null_mut(), 0, wide(lock).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
