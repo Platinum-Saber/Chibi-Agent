@@ -545,6 +545,14 @@ pub async fn run(root: PathBuf) -> anyhow::Result<()> {
                 if wanted_back(&app) {
                     let _ = ensure_loading(&app).await;
                 }
+                if app.stt.try_lock().map(|s| s.lazy_cpu).unwrap_or(false) { // locked: a load is already running
+                    let s = app.stt.clone(); // the CPU copy loads while Saber speaks
+                    tokio::spawn(async move {
+                        if let Err(e) = blocking(move || s.lock().unwrap().ensure()).await {
+                            log("voice", &format!("stt load failed: {e:#}"));
+                        }
+                    });
+                }
             }
             "ptt" => {
                 if app.recorder.recording() {

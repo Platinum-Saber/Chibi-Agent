@@ -156,6 +156,22 @@ async def main():
     e6 = await wait_for(lambda m: isinstance(m, p.SpeakState) and m.utt_id == "u6" and m.state == "end", 60)
     check(e6, "speaks after unload and load")
 
+    # 6b. after an unload of Whisper, push-to-talk still gives a transcript (the Rust voice loads the CPU
+    # copy then, not at the unload); the memory held before and after says what the CPU copy costs
+    await ws.send(p.encode(p.Load(t="unload", what="stt")))
+    await asyncio.sleep(4)
+    M["private_stt_unloaded"] = tree_mb(proc.pid)
+    t = time.time() * 1000
+    await ws.send(p.encode(p.Ptt(down=True)))
+    await asyncio.sleep(1.0)
+    await ws.send(p.encode(p.Ptt(down=False)))
+    tr = await wait_for(lambda m: isinstance(m, p.Transcript) and m.ts > t, 30)
+    M["stt_after_unload_ms"] = round(time.time() * 1000 - t - 1000) if tr else None
+    M["private_stt_cpu"] = tree_mb(proc.pid)
+    check(tr is not None, f"a transcript after Whisper's unload ({M['stt_after_unload_ms']} ms after release)")
+    await ws.send(p.encode(p.Load(t="load", what="stt")))
+    await asyncio.sleep(5)
+
     M["private_end"] = tree_mb(proc.pid)
     print(json.dumps(M))
 

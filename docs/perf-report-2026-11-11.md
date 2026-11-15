@@ -324,3 +324,17 @@ From Saber's `voice.log` and `agent.log`:
 - **Wording:** before, "Answer. Calculator is open." (the model used the wrong marker); now "Confirmed. Opened Calculator.", and "Confirmed." plays from its cached clip. Her first line ("Understood.", ~0.9 s) is unchanged: call 1 is the same.
 - **Checks:** `cargo test --release` 92 passed (new `quick_lines_only_for_plain_successes`), `smoke.py` ALL PASS. `cases_live.py` not re-run: tool choice (call 1) is untouched.
 - **Kept.**
+
+## Plan step 3 item: Whisper's CPU copy only when Saber talks (2026-11-15)
+- **Before:** an unload of Whisper (gaming mode, `unload{stt|all}`) freed the CUDA copy and loaded the CPU copy (int8) at once, held until the next load.
+- **Change:** the unload frees the model; push-to-talk starts loading the CPU copy while Saber speaks, and a transcript waits for it (`Stt::ensure`).
+- **CPU copy alone** (`raphael-voice.exe stt-ct2 --cpu`, test set, 2 runs): 397-398 MB private, loads in 2.0-2.3 s, ~3.0-3.3 s per test clip.
+- **Voice smoke, same steps** (`voice-rs/tests/voice_smoke.py`, step 6b: unload stt, 1 s push-to-talk):
+
+| | deployed voice (CPU copy at the unload) | new voice (CPU copy on push-to-talk) |
+|---|---|---|
+| voice process private after the unload | 1,889 MB | 1,430 MB |
+| after the first push-to-talk | 1,889 MB | 1,808 MB |
+| first transcript after the unload, from release | 37 ms | 5,200 ms (the CPU load took 5.5 s next to F5) |
+
+- **Trade:** −459 MB while she's unloaded and Saber doesn't talk; the first push-to-talk after an unload waits for the load (~2-5 s more). Later ones don't. Saber decides.
