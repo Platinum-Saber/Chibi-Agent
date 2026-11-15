@@ -29,7 +29,7 @@ from .core_fx import CoreFX
 from .env import Ground, MediaWatcher
 from .outfits import Wardrobe
 from .sounds import Sfx, reaction_for
-from .wheel import POSES, PoseWheel
+from .wheel import PoseWheel, poses_from
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +55,7 @@ PERFORM = {
     "sit": (Mood.MOMENT, Moment.SIT, 20_000),
     "sleep": (Mood.SLEEPING, None, None),  # until a poke, a drag or the agent wakes her
 }
+WHEEL_HOLD_S = 8.0  # a clip/take wheel slot without its own hold_s plays this long
 GRAB_LOW = 0.5  # grabbed below this fraction of her height (her waist): the "held_low" clip, if the rig has one
 FLAT_IMPACT_S = 1.6  # after a flat fall: lying on the floor this long ("hard_landing"), then "hard_landing_up"
 # How she lands (Saber, 2026-10-26): dropped more than HIGH_DROP of the screen's height -> the hard
@@ -151,6 +152,7 @@ class Stage:
         self._rotate_from: tuple[float, float] | None = None  # cursor x, yaw when the middle drag began
         self.long_pressed = False
         self.wheel = PoseWheel()  # right-click on her: pick a pose
+        self._wheel_clip: tuple[str, str, int] | None = None  # a clip/take slot playing: (motion, 2D mood, brain.since)
         self._wheel_hover: int | None = None
         self.sfx = Sfx(None)  # UI sounds; main.py loads Kryo's files
         self._react_key = (self.brain.mood, self.brain.since)  # a new mood (or the same one again): maybe a reaction
@@ -188,6 +190,13 @@ class Stage:
 
     def clip(self, form: str) -> Clip:
         rig = self.rigs[form]
+        wc = self._wheel_clip
+        if wc is not None:
+            if self.brain.performing and self.brain.since == wc[2]:
+                if self.body == "3d":
+                    return Clip(wc[0])  # the clips.gd slot (clip:) or its [WheelN] cfg section (take:)
+                return rig.moods.get(wc[1] or "happy") or rig.clip(self.brain.mood, self.brain.moment)
+            self._wheel_clip = None  # something else happened: the slot's play is over
         if self.brain.mood == Mood.DANCING and (self.brain.performing or self.music_style == music.EXCITED)                 and "dancing_excited" in rig.moods:
             return rig.moods["dancing_excited"]  # EDM and the like, or picked on the wheel: the real dance
         if self.brain.mood == Mood.HELD and self.grab_low and "held_low" in rig.moods:
@@ -588,8 +597,8 @@ class Stage:
                 else:
                     into[k] = v
 
-        if not isinstance(patch, dict) or set(patch) - {"behaviour", "outfits"}:
-            self.send_character_state("only behaviour and outfits.<name> can be changed")
+        if not isinstance(patch, dict) or set(patch) - {"behaviour", "outfits", "wheel"}:
+            self.send_character_state("only behaviour, outfits.<name> and wheel can be changed")
             return
         d = tomllib.loads(dumps(self.character))
         merge(d, patch)
@@ -701,7 +710,7 @@ class Stage:
         if hit == "wheel":
             i = self.wheel.segment_at(x, y)
             if i is not None:
-                self.perform(POSES[i].key)
+                self.perform_slot(i)
             elif math.hypot(x - self.wheel.centre[0], y - self.wheel.centre[1]) < self.wheel.inner:
                 self.close_wheel()  # the hole: never mind
             return
@@ -753,6 +762,7 @@ class Stage:
         x, y = self.feet
         m = self.ground.monitor_at(x, y - 1)
         h, hw = self.size[self.form]
+        self.wheel.slots = poses_from(self.character.wheel_slots)
         self.wheel.show((x, y), h, hw, self.scale, (m.left, m.top, m.right, m.bottom))
         self.ov.rects["wheel"] = self.wheel.rect
         self._wheel_hover = None  # opening is silent (Kryo); closing and picking make sounds
@@ -769,6 +779,32 @@ class Stage:
             self.close_wheel()
         else:
             self.open_wheel()
+
+    def perform_slot(self, i: int) -> bool:
+        """Play wheel slot i (character.toml [wheel] slots, else the built-in eight)."""
+        slots = self.character.wheel_slots
+        if not 0 <= i < len(slots):
+            return False
+        s = slots[i]
+        kind, _, arg = s.plays.partition(":")
+        if kind == "perform":
+            if arg in PERFORM:
+                return self.perform(arg)
+            log.warning("pose wheel: no pose %r (slot %d)", arg, i + 1)
+            self.close_wheel()
+            return False
+        # clip:<slot> plays that clips.gd slot; take:<file> plays the studio's [Wheel<n>] section of
+        # clip_sources.cfg (which holds that one file). In 2D: the slot's fallback mood.
+        self.close_wheel(picked=True)
+        motion = arg if kind == "clip" else f"Wheel{i + 1}"
+        now_s = time.monotonic()
+        ms = int((s.hold_s or WHEEL_HOLD_S) * 1000)
+        if not self.brain.perform(Mood.MOMENT, int(now_s * 1000), ms, Moment.CURIOUS):
+            return False
+        self._wheel_clip = (motion, s.fallback_2d, self.brain.since)
+        self.last_touch = now_s
+        log.info("pose wheel: slot %d %s (%s)", i + 1, s.label, s.plays)
+        return True
 
     def perform(self, key: str) -> bool:
         """Play a pose Kryo picked on the wheel; False while she can't (held, falling, dizzy)."""

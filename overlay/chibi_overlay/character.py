@@ -80,6 +80,24 @@ class OutfitTweaks:
     walk_px_s: int | None = None  # walking speed in DIPs/s; None: the rig map's (or the stage default)
 
 
+@dataclass(frozen=True)
+class WheelSlot:
+    """One of the pose wheel's 8 slots (Raphael Studio's Wheel tab; character.toml [wheel] slots)."""
+    label: str
+    plays: str                    # perform:<stage.PERFORM key> | clip:<clips.gd slot> | take:<file under anims/mixamo>
+    hold_s: float | None = None   # clip/take: how long she plays it (None: stage.WHEEL_HOLD_S)
+    fallback_2d: str = ""         # clip/take on the 2D art: a rig-map mood to play instead ("" = happy)
+    icon: str = ""                # a PNG (the studio renders one); "" = the perform key's built-in icon
+
+
+WHEEL_SLOTS = 8
+# today's wheel, clockwise from the top (wheel.POSES)
+DEFAULT_WHEEL = tuple(WheelSlot(label, f"perform:{key}") for key, label in (
+    ("wave", "Wave"), ("cheer", "Cheer"), ("think", "Think"), ("look_around", "Look around"),
+    ("stretch", "Stretch"), ("dance", "Dance"), ("sit", "Sit"), ("sleep", "Sleep")))
+_PLAYS = re.compile(r"^(perform|clip|take):\S.*$")
+
+
 @dataclass
 class Character:
     outfit: str | None = None
@@ -87,6 +105,11 @@ class Character:
     outfits: dict[str, OutfitTweaks] = field(default_factory=dict)
     sequences: dict[str, dict] = field(default_factory=dict)  # name -> {frames, loop, effect}
     voice: VoiceSettings | None = None  # None: config.toml's [voice] as is
+    wheel: tuple[WheelSlot, ...] | None = None  # None: DEFAULT_WHEEL
+
+    @property
+    def wheel_slots(self) -> tuple[WheelSlot, ...]:
+        return self.wheel or DEFAULT_WHEEL
 
     def tweaks(self, outfit: str) -> OutfitTweaks:
         return self.outfits.setdefault(outfit, OutfitTweaks())
@@ -170,7 +193,27 @@ def parse(d: dict) -> Character:
                     seqs[name][k] = t[k]
     outfit = RENAMED.get(d.get("outfit"), d.get("outfit"))
     return Character(outfit if isinstance(outfit, str) and outfit else None,
-                     _behaviour(d.get("behaviour") or {}), outfits, seqs, _voice(d.get("voice")))
+                     _behaviour(d.get("behaviour") or {}), outfits, seqs, _voice(d.get("voice")),
+                     _wheel(d.get("wheel")))
+
+
+def _wheel(d) -> tuple[WheelSlot, ...] | None:
+    """[wheel] slots: exactly 8 {label, plays, hold_s?, fallback_2d?, icon?}; anything else -> the default."""
+    if not isinstance(d, dict) or "slots" not in d:
+        return None
+    slots = d["slots"]
+    if not isinstance(slots, list) or len(slots) != WHEEL_SLOTS:
+        raise ValueError(f"[wheel] slots must be {WHEEL_SLOTS} slots")
+    out = []
+    for s in slots:
+        if not isinstance(s, dict) or not isinstance(s.get("label"), str) or not _PLAYS.match(str(s.get("plays", ""))):
+            raise ValueError(f"bad wheel slot {s!r}: needs label and plays = perform:/clip:/take:")
+        hold = s.get("hold_s")
+        if hold is not None and (isinstance(hold, bool) or not isinstance(hold, (int, float)) or not 0.5 <= hold <= 600):
+            raise ValueError(f"bad wheel slot hold_s {hold!r} (0.5-600 s)")
+        out.append(WheelSlot(s["label"].strip()[:24] or "?", s["plays"], float(hold) if hold is not None else None,
+                             str(s.get("fallback_2d", "")), str(s.get("icon", ""))))
+    return tuple(out)
 
 
 def _voice(d) -> VoiceSettings | None:
@@ -189,10 +232,19 @@ def _voice(d) -> VoiceSettings | None:
     return v
 
 
+def load_safe(d: dict) -> Character:
+    """parse(), but a bad [wheel] falls back to the default wheel instead of failing everything."""
+    try:
+        return parse(d)
+    except ValueError as e:
+        log.warning("character.toml: %s; the default wheel", e)
+        return parse({k: v for k, v in d.items() if k != "wheel"})
+
+
 def load(path: Path) -> Character:
     """Kryo's saved customization, or the defaults when there is none (or it can't be read)."""
     try:
-        return parse(tomllib.loads(path.read_text(encoding="utf-8")))
+        return load_safe(tomllib.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return Character()
     except (OSError, ValueError) as e:  # tomllib.TOMLDecodeError is a ValueError
@@ -245,6 +297,10 @@ def dumps(ch: Character) -> str:
                 out += [f"{_key(k)} = {_value(v)}" for k, v in clips.items()]
     if ch.voice is not None:
         out += ["", "[voice]"] + [f"{k} = {_value(v)}" for k, v in asdict(ch.voice).items()]
+    if ch.wheel is not None:
+        out += ["", "[wheel]", "slots = ["]
+        out += [f"  {_value({k: v for k, v in asdict(s).items() if v not in (None, '')})}," for s in ch.wheel]
+        out.append("]")
     for name, s in ch.sequences.items():
         out += ["", f"[sequences.{_key(name)}]", f"frames = {_value(s.get('frames', []))}",
                 f"loop = {_value(bool(s.get('loop', False)))}"]

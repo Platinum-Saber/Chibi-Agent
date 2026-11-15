@@ -25,8 +25,9 @@ IDLE_CLOSE_S = 8.0  # closes this long after the cursor left it
 
 @dataclass(frozen=True)
 class Pose:
-    key: str     # Stage.perform key
+    key: str     # Stage.perform key (the built-in poses), or a slot's plays (perform:/clip:/take:)
     label: str
+    icon: str = ""  # a PNG path; "" = ICONS/<perform key>.png
 
 
 # clockwise from the top
@@ -42,8 +43,22 @@ POSES = (
 )
 
 
+def poses_from(slots) -> tuple[Pose, ...]:
+    """character.WheelSlot list -> what the wheel shows (perform slots keep their built-in icons)."""
+    return tuple(Pose(s.plays, s.label, s.icon) for s in slots)
+
+
+def icon_path(pose: Pose) -> Path | None:
+    if pose.icon and Path(pose.icon).is_file():
+        return Path(pose.icon)
+    key = pose.key.split(":", 1)[1] if pose.key.startswith("perform:") else pose.key
+    p = ICONS / f"{key}.png"
+    return p if p.is_file() else None
+
+
 class PoseWheel:
     def __init__(self) -> None:
+        self.slots: tuple[Pose, ...] = POSES  # Stage sets the character's before it opens
         self.open = False
         self.centre = (0.0, 0.0)  # desktop px
         self.outer = self.inner = 0.0  # px
@@ -80,8 +95,8 @@ class PoseWheel:
         d = math.hypot(dx, dy)
         if not (self.inner <= d <= self.outer):
             return None
-        angle = (math.degrees(math.atan2(dx, -dy)) + 360.0 + 180.0 / len(POSES)) % 360.0
-        return int(angle // (360.0 / len(POSES)))
+        angle = (math.degrees(math.atan2(dx, -dy)) + 360.0 + 180.0 / len(self.slots)) % 360.0
+        return int(angle // (360.0 / len(self.slots)))
 
     def track(self, cursor: tuple[float, float]) -> None:
         """Hover follows the cursor; it closes itself a while after the cursor has left it."""
@@ -101,10 +116,14 @@ class PoseWheel:
 _icons: dict[str, object] = {}
 
 
-def _icon(key: str):
+def _icon(pose: Pose):
     from PySide6.QtGui import QImage
+    path = icon_path(pose)
+    if path is None:
+        return None
+    key = f"{path}|{path.stat().st_mtime_ns}"  # a re-rendered studio icon loads again
     if key not in _icons:
-        img = QImage(str(ICONS / f"{key}.png"))
+        img = QImage(str(path))
         _icons[key] = None if img.isNull() else img
     return _icons[key]
 
@@ -121,7 +140,7 @@ def paint_wheel(widget, origin: tuple[int, int], dpr: float, wheel: PoseWheel) -
         return
     cx, cy = (wheel.centre[0] - origin[0]) / dpr, (wheel.centre[1] - origin[1]) / dpr
     ro, ri = wheel.outer / dpr, wheel.inner / dpr
-    n = len(POSES)
+    n = len(wheel.slots)
     span = 360.0 / n
     p = QPainter(widget)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -149,7 +168,7 @@ def paint_wheel(widget, origin: tuple[int, int], dpr: float, wheel: PoseWheel) -
     p.setBrush(QBrush(shadow))
     p.drawEllipse(QPointF(cx, cy + 6), ro + 14, ro + 14)
 
-    for i, pose in enumerate(POSES):
+    for i, pose in enumerate(wheel.slots):
         lit = i == wheel.hover
         path = segment(i, 4.0 if lit else 0.0)
         # frosted glass: a white-blue wash with the panels' teal tint; lit: teal, brighter
@@ -171,7 +190,7 @@ def paint_wheel(widget, origin: tuple[int, int], dpr: float, wheel: PoseWheel) -
         rm = (ro + ri) / 2 + (2.0 if lit else 0.0)
         ix, iy = cx + rm * math.sin(mid), cy - rm * math.cos(mid)
         size = (ro - ri) * (0.86 if lit else 0.78)
-        img = _icon(pose.key)
+        img = _icon(pose)
         box = QRectF(ix - size / 2, iy - size / 2, size, size)
         if img is not None:
             w, h = img.width(), img.height()
@@ -186,7 +205,7 @@ def paint_wheel(widget, origin: tuple[int, int], dpr: float, wheel: PoseWheel) -
             p.drawText(box, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, pose.label)
 
     # the hovered pose's name under the ring (like an emote wheel); "Poses" when none
-    name = POSES[wheel.hover].label if wheel.hover is not None else "Poses"
+    name = wheel.slots[wheel.hover].label if wheel.hover is not None else "Poses"
     font = QFont(panel_font(15.0))
     font.setBold(True)
     p.setFont(font)

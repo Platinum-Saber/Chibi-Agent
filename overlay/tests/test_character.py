@@ -119,3 +119,29 @@ def test_settings_saved_under_old_outfit_names_carry_over():
     assert ch.outfits["chibi"].height_dip == 300 and ch.outfits["rimuru"].walk_px_s == 200
     assert ch.outfits["raphael"].height_dip == 520  # the new name wins
     assert "casual_coat" not in ch.outfits
+
+
+def test_wheel_slots_round_trip_and_defaults():
+    from chibi_overlay import character as c
+    assert c.Character().wheel_slots == c.DEFAULT_WHEEL and len(c.DEFAULT_WHEEL) == 8
+    slots = [{"label": f"S{i}", "plays": "perform:wave"} for i in range(7)]
+    slots.append({"label": "Bow", "plays": "take:emotes/Bow.fbx", "hold_s": 4, "fallback_2d": "happy", "icon": "C:/x/slot8.png"})
+    ch = c.parse({"wheel": {"slots": slots}})
+    assert ch.wheel[7] == c.WheelSlot("Bow", "take:emotes/Bow.fbx", 4.0, "happy", "C:/x/slot8.png")
+    import tomllib
+    again = c.parse(tomllib.loads(c.dumps(ch)))
+    assert again.wheel == ch.wheel
+    assert "[wheel]" not in c.dumps(c.Character())  # the default isn't written out
+
+
+def test_bad_wheel_falls_back_on_load_but_is_refused_by_parse(tmp_path):
+    import pytest
+    from chibi_overlay import character as c
+    with pytest.raises(ValueError):
+        c.parse({"wheel": {"slots": [{"label": "x", "plays": "perform:wave"}]}})  # not 8
+    with pytest.raises(ValueError):
+        c.parse({"wheel": {"slots": [{"label": "x", "plays": "dance!"}] * 8}})
+    p = tmp_path / c.FILE_NAME
+    p.write_text('[behaviour]\neffects = false\n[wheel]\nslots = [{ label = "x", plays = "nope" }]\n', encoding="utf-8")
+    ch = c.load(p)
+    assert ch.wheel is None and ch.behaviour.effects is False

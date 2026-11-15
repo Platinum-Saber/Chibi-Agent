@@ -296,7 +296,7 @@ pub fn studio_to_overlay(m: &Value) -> Option<Value> {
         "clips_reload" => Some(msg("clips_reload", json!({}))),
         "character_patch" => {
             let p = m.get("patch")?.as_object()?;
-            (p.keys().all(|k| k == "behaviour" || k == "outfits")).then(|| msg("character_patch", json!({"patch": p})))
+            (p.keys().all(|k| k == "behaviour" || k == "outfits" || k == "wheel")).then(|| msg("character_patch", json!({"patch": p})))
         }
         _ => None,
     }
@@ -1456,6 +1456,7 @@ mod studio_character_tests {
         assert_eq!(studio_to_overlay(&json!({"t": "form", "form": "serious"})).unwrap()["sticky"], true);
         assert!(studio_to_overlay(&json!({"t": "body", "body": "4d"})).is_none());
         assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"voice": {}}})).is_none());
+        assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"wheel": {"slots": []}}})).is_some());
         assert_eq!(studio_to_overlay(&json!({"t": "clips_reload", "x": 1})).unwrap()["t"], "clips_reload");
         assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"behaviour": {"effects": false}}})).is_some());
         assert!(studio_to_overlay(&json!({"t": "quit"})).is_none());

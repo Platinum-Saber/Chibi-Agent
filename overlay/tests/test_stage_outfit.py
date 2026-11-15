@@ -378,3 +378,24 @@ def test_studio_clips_reload_reaches_every_renderer(st, monkeypatch):
     monkeypatch.setattr(godot3d.Bridge, "_open", {"x": a, "y": b, "z": down})
     st.on_message(ClipsReload())
     assert a.sent == b.sent == [{"t": "clips_reload"}] and down.sent == []
+
+
+def test_wheel_slot_plays_a_clip_in_3d_and_the_fallback_in_2d(st, monkeypatch):
+    from chibi_overlay import character
+    slots = list(character.DEFAULT_WHEEL[:7]) + [character.WheelSlot("Bow", "take:emotes/Bow.fbx", 3.0, "happy")]
+    st.character.wheel = tuple(slots)
+    assert st.perform_slot(7)
+    rig = st.rigs["chibi"]
+    assert st.clip("chibi") == rig.moods["happy"]  # the 2D art: the slot's fallback mood
+    monkeypatch.setattr(type(st), "body", property(lambda self: "3d"))
+    assert st.clip("chibi").motion == "Wheel8"  # the 3D body: the studio's [Wheel8] cfg section
+    st.brain.since += 1  # anything else happening ends it
+    assert st.clip("chibi").motion != "Wheel8" and st._wheel_clip is None
+
+
+def test_wheel_perform_slot_and_the_wheel_shows_the_characters_slots(st):
+    from chibi_overlay import character
+    st.character.wheel = tuple([character.WheelSlot("Hi", "perform:wave")] * 8)
+    st.open_wheel()
+    assert [p.label for p in st.wheel.slots] == ["Hi"] * 8
+    assert st.perform_slot(0) and st.brain.performing
