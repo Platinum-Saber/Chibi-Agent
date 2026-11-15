@@ -13,11 +13,12 @@ pub struct Settings {
     pub tint: usize,               // glass::TINTS
     pub opaque: bool,              // opaque panes for readability (no glass)
     pub reduce_motion: bool,
+    pub msaa: u32,                 // the 3D preview MSAA: 0, 2, 4 or 8
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { backdrop: None, dim: 0.30, blur: 0, refraction: 0.6, tint: 0, opaque: false, reduce_motion: false }
+        Settings { backdrop: None, dim: 0.30, blur: 0, refraction: 0.6, tint: 0, opaque: false, reduce_motion: false, msaa: 4 }
     }
 }
 
@@ -39,6 +40,7 @@ impl Settings {
                 "tint" => s.tint = v.parse().unwrap_or(s.tint).min(crate::glass::TINTS.len() - 1),
                 "opaque" => s.opaque = v == "true",
                 "reduce_motion" => s.reduce_motion = v == "true",
+                "msaa" => s.msaa = v.parse().ok().filter(|m| [0, 2, 4, 8].contains(m)).unwrap_or(s.msaa),
                 _ => {}
             }
         }
@@ -47,14 +49,15 @@ impl Settings {
 
     pub fn text(&self) -> String {
         format!(
-            "backdrop={}\ndim={:.2}\nblur={}\nrefraction={:.2}\ntint={}\nopaque={}\nreduce_motion={}\n",
+            "backdrop={}\ndim={:.2}\nblur={}\nrefraction={:.2}\ntint={}\nopaque={}\nreduce_motion={}\nmsaa={}\n",
             self.backdrop.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
             self.dim,
             self.blur,
             self.refraction,
             self.tint,
             self.opaque,
-            self.reduce_motion
+            self.reduce_motion,
+            self.msaa
         )
     }
 
@@ -75,7 +78,7 @@ mod tests {
 
     #[test]
     fn round_trip_and_clamps() {
-        let s = Settings { backdrop: Some("C:\\x\\wall.jpg".into()), dim: 0.35, blur: 4, refraction: 0.8, tint: 2, opaque: true, reduce_motion: true };
+        let s = Settings { backdrop: Some("C:\\x\\wall.jpg".into()), dim: 0.35, blur: 4, refraction: 0.8, tint: 2, opaque: true, reduce_motion: true, msaa: 8 };
         assert_eq!(Settings::parse(&s.text()), s);
         let d = Settings::parse("blur=999\ndim=5\nrefraction=-1\ntint=9\nbackdrop=\njunk");
         assert_eq!((d.blur, d.dim, d.refraction, d.tint, d.backdrop), (30, 0.9, 0.0, 2, None));

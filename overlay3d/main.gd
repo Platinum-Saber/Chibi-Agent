@@ -10,7 +10,8 @@ extends Node3D
 ## stay in the overlay.
 ## With `--studio-preview=RRGGBB` the same link comes from Raphael Studio (studio-rs/src/preview3d.rs),
 ## which embeds this window as a child of its viewport: an opaque background of that colour, not on
-## top, and a `view` message for the Wireframe toggle.
+## top, a `view` message (wireframe, MSAA, grid, frame), and its own viewport (studio_view.gd): a
+## perspective camera the mouse orbits, pans and zooms, a floor grid and an axis gizmo.
 ##
 ## Preview (no `--renderer`): a 520x1000 window bottom-right for checks and screenshots. It
 ## never takes focus (no_focus: the overlay's fullscreen watcher must not mistake it for a
@@ -31,6 +32,7 @@ extends Node3D
 
 const Body = preload("res://raphael.gd")
 const Props = preload("res://props.gd")
+const StudioView = preload("res://studio_view.gd")
 const DEFAULT_MODEL := "res://models/raphael_teen.vrm"
 const PREVIEW_PX := 850.0  # her height in the preview window
 const MARGIN := 30.0  # px of hull around her outline points (bones sit inside the mesh)
@@ -49,6 +51,7 @@ const CROP_STEP := 64.0
 
 @onready var camera: Camera3D = $Camera  # over the whole window: window px <-> metres (hull, gaze); draws nothing
 var _box: SubViewportContainer  # where the 3D view is shown, in window px
+var _studio: Node  # Raphael Studio's viewport (studio_view.gd), with --studio-preview only
 var _sub: SubViewport
 var _eye: Camera3D  # the camera that draws: the part of `camera`'s view inside _box
 var _prop_meshes: Array = []  # beanbag and futon meshes: they reach past her bones
@@ -144,6 +147,10 @@ func _ready() -> void:
 		w.transparent = false
 		get_viewport().transparent_bg = false
 		RenderingServer.set_default_clear_color(Color.html(args["studio-preview"]))
+		_studio = StudioView.new()
+		_studio.name = "StudioView"
+		add_child(_studio)
+		_studio.setup(_eye, _box, height_m)
 
 	if args.has("renderer"):
 		_link = StreamPeerTCP.new()
@@ -198,8 +205,11 @@ func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	props.update(delta, body.clip_name(), _headset)
 	var t1 := Time.get_ticks_usec()
-	_update_hull()
-	_crop()
+	if _studio:
+		_studio.update()  # its own camera; no hull (the studio doesn't hit-test her)
+	else:
+		_update_hull()
+		_crop()
 	if args.has("seconds"):
 		_elapsed += delta
 		_frames += 1
@@ -297,6 +307,14 @@ func _on_message(msg: Dictionary) -> void:
 			_set_fps(int(msg.get("fps", 60)))
 		"view":  # Raphael Studio's view toggles
 			_sub.debug_draw = Viewport.DEBUG_DRAW_WIREFRAME if msg.get("wireframe", false) else Viewport.DEBUG_DRAW_DISABLED
+			if msg.has("msaa"):
+				var m := {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
+				_sub.msaa_3d = m.get(int(msg["msaa"]), Viewport.MSAA_DISABLED)
+				print("RAPHAEL3D studio msaa %s" % int(msg["msaa"]))
+			if _studio and msg.has("grid"):
+				_studio.set_grid(bool(msg["grid"]))
+			if _studio and msg.get("frame", false):
+				_studio.frame_her()
 		"quit":
 			get_tree().quit()
 
@@ -317,7 +335,10 @@ func _apply(f: Dictionary, delta: float) -> void:
 		_shown = target
 	else:
 		_shown = _shown.lerp(target, 1.0 - exp(-delta * SMOOTH))
-	_place(_shown, float(f.get("h", PREVIEW_PX)), view)
+	if _studio:
+		model.position = Vector3(0, _base_y, 0)  # feet on the studio's floor grid
+	else:
+		_place(_shown, float(f.get("h", PREVIEW_PX)), view)
 	# walking she turns toward where she goes; at rest she faces where Kryo turned her (middle-drag)
 	var goal: float = (-TURN if f.get("facing_left", false) else TURN) if f.get("walking", false) else f.get("yaw", 0.0)
 	_yaw = rad_to_deg(lerp_angle(deg_to_rad(_yaw), deg_to_rad(goal), 1.0 - exp(-delta * 12.0)))
@@ -334,6 +355,12 @@ func _apply(f: Dictionary, delta: float) -> void:
 	body.look_toward(Vector2(gaze[0], gaze[1]) - head if gaze is Array else Vector2.ZERO)
 	if Engine.get_process_frames() % 600 == 0:
 		print("RAPHAEL3D view=%s feet=%s h=%s clip=%s model_at=%s" % [view, feet, f.get("h"), body.clip_name(), model.position])
+
+
+## Raphael Studio: its window is a child of the studio's viewport, so the mouse lands here.
+func _input(event: InputEvent) -> void:
+	if _studio:
+		_studio.handle(event)
 
 
 func _send(msg: Dictionary) -> void:

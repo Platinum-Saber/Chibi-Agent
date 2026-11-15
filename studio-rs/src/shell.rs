@@ -41,6 +41,9 @@ pub struct App {
     p3d_failed: Option<((std::path::PathBuf, std::path::PathBuf), String)>, // don't retry a key that failed
     p3d_yaw: f32,
     p3d_wire: bool,
+    p3d_msaa: u32, // what Godot draws with now
+    p3d_grid: bool,
+    p3d_frame: bool, // "Frame her" was pressed: tell Godot with the next view message
     p3d_rect: Option<Rect>, // where the Godot window goes this frame (points), set by the viewport
     overlay3d: Option<std::path::PathBuf>,
     studio_hwnd: isize,
@@ -126,6 +129,9 @@ impl App {
             p3d_failed: None,
             p3d_yaw: 0.0,
             p3d_wire: false,
+            p3d_msaa: 0,
+            p3d_grid: true,
+            p3d_frame: false,
             p3d_rect: None,
             overlay3d: None,
             studio_hwnd: 0,
@@ -256,6 +262,7 @@ impl App {
                     self.char_send(serde_json::json!({"t": "outfit", "outfit": sel, "keep": true}));
                 }
             }
+            "Frame her" if self.tab == Tab::Character => self.p3d_frame = true,
             "Apply" if self.tab == Tab::Character => self.status = "Character changes apply as you make them (and go into her character.toml)".into(),
             "Send test turn" => self.send_test_turn(),
             "Refresh from Ollama" => self.status = "The model list is read when the studio connects: reopen the studio to refresh it".into(),
@@ -342,6 +349,21 @@ impl App {
             }
         }
         self.char_ribbon_sword = ribbon_sword;
+    }
+
+    /// The Character ribbon's Floor grid box (the 3D preview's grid).
+    fn char_floor_grid(&self) -> bool {
+        let Some(i) = Tab::ALL.iter().position(|&t| t == Tab::Character) else { return true };
+        for g in &self.pages[i].ribbon {
+            for it in &g.items {
+                if let Item::Checks(v) = it {
+                    if let Some((_, b)) = v.iter().find(|(l, _)| l == "Floor grid") {
+                        return *b;
+                    }
+                }
+            }
+        }
+        true
     }
 
     fn sync_agent_ribbon(&mut self) {
@@ -1140,6 +1162,7 @@ impl App {
         self.character.sync_edit();
         let up = self.live.up;
         let mut yaw = self.p3d_yaw;
+        let mut msaa = self.settings.msaa;
         egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let c = &mut self.character;
@@ -1235,6 +1258,13 @@ impl App {
                     row(ui, "Turn", &mut |ui| {
                         ui.add(egui::Slider::new(&mut yaw, 0.0..=359.0).suffix("°"));
                     });
+                    row(ui, "Antialias", &mut |ui| {
+                        for (m, l) in [(0, "Off"), (2, "2×"), (4, "4×"), (8, "8×")] {
+                            if ui.add(egui::Button::selectable(msaa == m, l)).clicked() {
+                                msaa = m;
+                            }
+                        }
+                    });
                 }
                 let has = c.character.is_some();
                 if let Some(e) = c.edit.as_mut() {
@@ -1263,6 +1293,10 @@ impl App {
             });
         });
         self.p3d_yaw = yaw;
+        if msaa != self.settings.msaa {
+            self.settings.msaa = msaa;
+            self.save_settings();
+        }
         if ctx.dragged_id().is_none() && up {
             send.extend(self.character.changes());
         }
@@ -1325,12 +1359,7 @@ impl App {
     /// A 3D outfit in the Character viewport: the second Godot's window covers its middle (placed by
     /// drive_preview3d); here only what's around it, and dragging turns her.
     fn character_view_3d(&mut self, p: &egui::Painter, vp: Rect, resp: &egui::Response) {
-        if resp.dragged() {
-            self.p3d_yaw = (self.p3d_yaw + resp.drag_delta().x * 0.5).rem_euclid(360.0);
-        }
-        if resp.double_clicked() {
-            self.p3d_yaw = 0.0;
-        }
+        let _ = resp;
         let inner = Rect::from_min_max(pos2(vp.left() + 1.0, vp.top() + 50.0), pos2(vp.right() - 1.0, vp.bottom() - 46.0));
         self.p3d_rect = Some(inner);
         let state = match (&self.p3d, &self.p3d_failed) {
@@ -1346,7 +1375,7 @@ impl App {
             p.text(pos2(inner.center().x, inner.top() + 20.0), Align2::CENTER_TOP, state, FontId::proportional(12.0), MUTED);
         }
         let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
-        let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° (drag to turn, double-click to face front)", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
+        let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° · drag or middle-drag orbit · right-drag pan · wheel zoom · double-click frames her", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
         p.text(pos2(vp.left() + 12.0, vp.bottom() - 30.0), Align2::LEFT_BOTTOM, caption, FontId::proportional(10.5), MUTED);
     }
 
@@ -1369,7 +1398,7 @@ impl App {
         }
         if self.p3d.is_none() && self.p3d_failed.as_ref().map(|f| f.0 != key).unwrap_or(true) {
             let c = theme::viewport();
-            match crate::preview3d::Preview3d::start(std::path::Path::new(&self.character.godot_exe), &key.0, &key.1.to_string_lossy(), [c.r().saturating_sub(2), c.g().saturating_sub(3), c.b().saturating_sub(4)]) {
+            match crate::preview3d::Preview3d::start(std::path::Path::new(&self.character.godot_exe), &key.0, &key.1.to_string_lossy(), [c.r().saturating_sub(2), c.g().saturating_sub(3), c.b().saturating_sub(4)], self.settings.msaa) {
                 Ok(g) => {
                     log(&format!("3D preview: Godot started (pid {}) for {}", g.pid(), key.1.display()));
                     self.p3d = Some(g);
@@ -1380,7 +1409,9 @@ impl App {
                 }
             }
             self.p3d_wire = false;
+            self.p3d_msaa = self.settings.msaa;
         }
+        let grid = self.char_floor_grid();
         let Some(g) = self.p3d.as_mut() else { return };
         if self.studio_hwnd == 0 {
             // not on the first frame: the window isn't visible yet
@@ -1421,9 +1452,13 @@ impl App {
                 let fps = if ctx.input(|i| i.viewport().focused.unwrap_or(true)) { PREVIEW_FPS } else { PREVIEW_FPS_AWAY };
                 g.send(&crate::preview3d::frame(pw as f32, ph as f32, 0.86, &motion, &expression, self.p3d_yaw, fps));
                 let wire = Tab::ALL.iter().position(|&t| t == Tab::Character).map(|i| self.pages[i].view == 2).unwrap_or(false);
-                if wire != self.p3d_wire {
+
+                if wire != self.p3d_wire || self.settings.msaa != self.p3d_msaa || grid != self.p3d_grid || self.p3d_frame {
+                    let frame = std::mem::take(&mut self.p3d_frame);
                     self.p3d_wire = wire;
-                    g.send(&serde_json::json!({"t": "view", "wireframe": wire}));
+                    self.p3d_msaa = self.settings.msaa;
+                    self.p3d_grid = grid;
+                    g.send(&serde_json::json!({"t": "view", "wireframe": wire, "msaa": self.p3d_msaa, "grid": grid, "frame": frame}));
                 }
             }
             None => g.hide(),

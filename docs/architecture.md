@@ -108,7 +108,7 @@ agent only). It opens on demand and exits when closed.
 | `character_get` / `character_patch` (studio → agent) | relayed to the overlay; a patch may touch only `behaviour` and `outfits.<name>`, is merged, checked with character.parse, applied live and saved; answered with `character_state {character, outfit, body, ok, error}`, forwarded to the studio |
 | anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
-The 3D preview doesn't go through the hub: while the Character tab shows a 3D outfit, the studio starts its own Godot (`[overlay] godot_exe`, sent in `studio_character`) on `overlay3d` with `--studio-preview=RRGGBB`, speaks the overlay's renderer link to it (`studio-rs/src/preview3d.rs`), and embeds its window as a disabled child of the viewport (clicks fall through to the studio). Godot log: `%LOCALAPPDATA%\ChibiAgent\logs\godot-studio.log`.
+The 3D preview doesn't go through the hub: while the Character tab shows a 3D outfit, the studio starts its own Godot (`[overlay] godot_exe`, sent in `studio_character`) on `overlay3d` with `--studio-preview=RRGGBB`, speaks the overlay's renderer link to it (`studio-rs/src/preview3d.rs`), and embeds its window as a child of the viewport, where `overlay3d/studio_view.gd` gives it its own viewport: a perspective camera (left/middle-drag orbit, right-drag pan, wheel zoom, double-click frames her), a floor grid and an axis gizmo, with the studio's MSAA (default 4x). Godot log: `%LOCALAPPDATA%\ChibiAgent\logs\godot-studio.log`.
 
 ## Turn data flow
 

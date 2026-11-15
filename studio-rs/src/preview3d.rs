@@ -1,9 +1,8 @@
 //! The 3D preview (plan B step 6, candidate (a)): a second Godot instance of `overlay3d`, started only
 //! while a 3D outfit is shown in the Character tab. It's the overlay's renderer protocol (main.gd:
-//! one JSON line a frame in, hello and hull out) with `--studio-preview=RRGGBB`, render scale 1 and no
-//! MSAA; its window is made a disabled child of the studio's window over the viewport rect, so it
-//! draws there while clicks and drags fall through to the studio (WindowFromPoint skips disabled
-//! windows). It sits in a kill-on-close job and quits by itself when the link drops, so it never
+//! one JSON line a frame in, hello and hull out) with `--studio-preview=RRGGBB`, render scale 1 and
+//! the studio's MSAA; its window is made a child of the studio's window over the viewport rect, where
+//! it has its own viewport (overlay3d/studio_view.gd): the mouse orbits, pans and zooms its camera. It sits in a kill-on-close job and quits by itself when the link drops, so it never
 //! outlives the studio.
 
 use std::io::{BufRead, BufReader, Write};
@@ -79,7 +78,7 @@ fn log_file() -> Option<std::fs::File> {
 
 impl Preview3d {
     /// Start Godot on `project` (the overlay3d folder) showing `model` (a file in its models/).
-    pub fn start(exe: &Path, project: &Path, model: &str, bg: [u8; 3]) -> Result<Preview3d, String> {
+    pub fn start(exe: &Path, project: &Path, model: &str, bg: [u8; 3], msaa: u32) -> Result<Preview3d, String> {
         if !exe.is_file() {
             return Err(format!("no Godot at {}", exe.display()));
         }
@@ -97,7 +96,7 @@ impl Preview3d {
                 for line in BufReader::new(s.try_clone().unwrap()).lines() {
                     let Ok(line) = line else { break };
                     if hello {
-                        continue; // the hull, each frame: the studio doesn't hit-test her
+                        continue;
                     }
                     let Ok(m) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
                     if m["t"] == "hello" {
@@ -116,7 +115,8 @@ impl Preview3d {
         let mut cmd = Command::new(exe);
         cmd.arg("--path").arg(project).arg("--")
             .arg(format!("--model=res://models/{model}"))
-            .args(["--render-scale=1.0", "--msaa=0"])
+            .arg("--render-scale=1.0")
+            .arg(format!("--msaa={msaa}"))
             .arg(format!("--renderer={port}"))
             .arg(format!("--token={token}"))
             .arg(format!("--studio-preview={:02x}{:02x}{:02x}", bg[0], bg[1], bg[2]))
@@ -176,7 +176,7 @@ impl Preview3d {
         }
     }
 
-    /// Take Godot's news: on hello, make its window a disabled child of `parent`. True if anything changed.
+    /// Take Godot's news: on hello, make its window a child of `parent`. True if anything changed.
     pub fn poll(&mut self, parent: isize) -> bool {
         let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
@@ -189,7 +189,8 @@ impl Preview3d {
                     self.last.clear(); // send the frame again
                     unsafe {
                         let h = hwnd as HWND;
-                        SetWindowLongPtrW(h, GWL_STYLE, (WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS) as isize);
+                        // enabled: its viewport takes the mouse (orbit, pan, zoom)
+                        SetWindowLongPtrW(h, GWL_STYLE, (WS_CHILD | WS_CLIPSIBLINGS) as isize);
                         SetWindowLongPtrW(h, GWL_EXSTYLE, 0);
                         SetParent(h, parent as HWND);
                         // the studio's GL frames would paint over the child without WS_CLIPCHILDREN

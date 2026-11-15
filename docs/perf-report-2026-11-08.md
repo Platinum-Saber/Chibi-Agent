@@ -208,6 +208,8 @@ Script: scratchpad `studio-3d-test.ps1` (throwaway agent, fake overlay).
 | Godot CPU, studio unfocused (5 fps) | 4–6 % of one core |
 | The studio itself | ~110 MB private |
 
+With the orbit viewport (the whole view drawn, a floor grid) and 4x MSAA, the default since Saber asked for better quality: 457 MB private, 206 MB dedicated + 28 MB shared GPU, ready in 4.2 s.
+
 It runs only while the Character tab shows a 3D outfit and ends with the tab, the outfit or the studio
 (a kill-on-close job; it also quits when its link drops). Step 0's baseline (the overlay with Customize
 opened) still needs Saber, so the decision rule isn't applied yet; Saber already OK'd a second Godot.
