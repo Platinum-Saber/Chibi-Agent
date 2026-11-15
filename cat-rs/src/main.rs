@@ -442,10 +442,18 @@ fn studio_exe() -> Option<std::path::PathBuf> {
 }
 
 /// Double-click / menu: bring Raphael Studio (plan B) to the front, or start it. The studio keeps
-/// itself to one instance (mutex Local\RaphaelStudio) and owns the window class "RaphaelStudio".
+/// itself to one instance (mutex Local\RaphaelStudio); its window is titled "Raphael Studio".
 fn open_studio() {
     unsafe {
-        let h = FindWindowW(wide("RaphaelStudio").as_ptr(), null_mut());
+        // the studio (eframe: no custom window class) is the "Raphael Studio" window of raphael-studio.exe;
+        // the class "RaphaelStudio" is the test stub's
+        let mut h = FindWindowW(null_mut(), wide("Raphael Studio").as_ptr());
+        if !h.is_null() && exe_of(h) != "raphael-studio.exe" {
+            h = null_mut();
+        }
+        if h.is_null() {
+            h = FindWindowW(wide("RaphaelStudio").as_ptr(), null_mut());
+        }
         if !h.is_null() {
             if IsIconic(h) != 0 {
                 ShowWindow(h, SW_RESTORE);
