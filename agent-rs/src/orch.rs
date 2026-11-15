@@ -320,6 +320,8 @@ pub struct Agent {
     pub vram: Mutex<crate::vram::Vram>,
     /// the tray's "Restart agent": main starts a fresh agent after shutting this one down
     pub restart: std::sync::atomic::AtomicBool,
+    /// the supervisor's children (name, pid), for Raphael Studio's Live processes pane
+    pub procs: OnceLock<Arc<Mutex<Vec<(String, u32)>>>>,
 }
 
 impl Agent {
@@ -327,7 +329,21 @@ impl Agent {
         Arc::new(Agent { hub, llm, mem, st: Mutex::new(St::default()), gate: Mutex::new(Vec::new()),
                          reactor: Mutex::new(Reactor::default()), picker,
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
-                         vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false) })
+                         vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
+                         procs: OnceLock::new() })
+    }
+
+    /// Raphael Studio's view of her (plan B step 2): who's on the hub, the supervised processes, the
+    /// tray state, whether Ollama answers. Sent when the studio connects and every few seconds after.
+    pub fn studio_status(&self, ollama_up: bool) -> Value {
+        let procs: Vec<Value> = self.procs.get().map(|p| p.lock().unwrap().iter().map(|(n, pid)| json!({"name": n, "pid": pid})).collect()).unwrap_or_default();
+        let (muted, gaming) = {
+            let st = self.st.lock().unwrap();
+            (st.muted, st.gaming)
+        };
+        msg("studio_status", json!({"clients": self.hub.roles(), "procs": procs, "ollama": ollama_up,
+                                    "model": self.llm.model(), "muted": muted, "gaming": gaming,
+                                    "agent": "rust", "agent_pid": std::process::id()}))
     }
 
     pub(crate) fn overlay(&self, t: &str, f: Value) { self.hub.send("overlay", msg(t, f)); }
@@ -383,6 +399,9 @@ impl Agent {
             if let Some(vt) = self.st.lock().unwrap().voice_tune.clone() {
                 self.hub.send("voice", vt);
             }
+        } else if role == "studio" {
+            // the tray state now; the full status (with Ollama checked) follows from main's studio loop
+            self.push_state();
         }
     }
 
@@ -390,6 +409,12 @@ impl Agent {
     pub fn on_message(self: &Arc<Self>, role: &str, m: &Value) -> bool {
         let t = m.get("t").and_then(|v| v.as_str()).unwrap_or("");
         let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Raphael Studio (plan B) only watches for now: each later step adds the messages it may send,
+        // so nothing it says can act through the overlay's or the voice's paths
+        if role == "studio" {
+            info!("server", "ignored `{t}` from the studio: not wired yet");
+            return true;
+        }
         // Each side only says its own messages: the voice can't answer a confirm card or send a
         // tray command, and the overlay can't claim Saber said something.
         if matches!(t, "transcript" | "speak_state") != (role == "voice") {
@@ -520,8 +545,10 @@ impl Agent {
             let st = self.st.lock().unwrap();
             (st.muted, st.gaming, if st.notif_access.is_empty() { "unknown".to_string() } else { st.notif_access.clone() })
         };
-        self.overlay("state", json!({"muted": muted, "gaming": gaming, "autostart": crate::control::autostart(),
-                                     "google_accounts": crate::google::accounts(), "notif_access": access}));
+        let state = json!({"muted": muted, "gaming": gaming, "autostart": crate::control::autostart(),
+                           "google_accounts": crate::google::accounts(), "notif_access": access});
+        self.overlay("state", state.clone());
+        self.hub.send("studio", msg("state", state));
     }
 
     pub fn notif_access(&self) -> String {

@@ -32,6 +32,12 @@ fn no_browsers(req: &Request, resp: Response) -> Result<Response, ErrorResponse>
     Ok(resp)
 }
 
+/// Who may connect: the overlay, the voice, and Raphael Studio (plan B; it reads her state and, step by
+/// step, gets the messages it may send).
+pub fn is_client_role(role: &str) -> bool {
+    matches!(role, "overlay" | "voice" | "studio")
+}
+
 pub enum Inbound {
     Connected(String),
     Message(String, Value),
@@ -81,7 +87,7 @@ impl Hub {
         let ok = hello.get("t") == Some(&json!("hello"))
             && hello.get("token").and_then(|v| v.as_str()) == Some(self.token.as_str())
             && hello.get("version").and_then(|v| v.as_i64()) == Some(VERSION)
-            && (role == "overlay" || role == "voice");
+            && is_client_role(&role);
         if !ok {
             warn!("server", "rejected a client: bad token or version");
             let _ = tx.close().await;
@@ -130,6 +136,13 @@ impl Hub {
         self.clients.lock().unwrap().contains_key(role)
     }
 
+    /// The roles connected now, sorted.
+    pub fn roles(&self) -> Vec<String> {
+        let mut r: Vec<String> = self.clients.lock().unwrap().keys().cloned().collect();
+        r.sort();
+        r
+    }
+
     pub fn send(&self, role: &str, m: Value) -> bool {
         match self.clients.lock().unwrap().get(role) {
             Some(s) => s.send(m.to_string()).is_ok(),
@@ -139,5 +152,20 @@ impl Hub {
 
     pub fn stop(&self) {
         let _ = std::fs::remove_file(local_dir().join("run.json"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_client_role;
+
+    #[test]
+    fn studio_may_connect_others_may_not() {
+        for r in ["overlay", "voice", "studio"] {
+            assert!(is_client_role(r), "{r}");
+        }
+        for r in ["", "browser", "Studio", "agent"] {
+            assert!(!is_client_role(r), "{r}");
+        }
     }
 }

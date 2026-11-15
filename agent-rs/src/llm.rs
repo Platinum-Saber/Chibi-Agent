@@ -113,6 +113,11 @@ impl Ollama {
         self.text_model.lock().unwrap().clone()
     }
 
+    /// The Ollama server this agent talks to.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// The chat model in use now.
     pub fn model(&self) -> String {
         match *self.vision_until.lock().unwrap() {

@@ -122,6 +122,11 @@ impl Supervisor {
         sup
     }
 
+    /// The running children (name, pid), kept up to date as they start and stop.
+    pub fn processes(&self) -> Arc<Mutex<Vec<(String, u32)>>> {
+        self.procs.clone()
+    }
+
     /// The children were sent `quit` over the hub: kill what's left after `grace`.
     pub async fn stop(&self, grace: Duration) {
         self.stopping.store(true, Ordering::SeqCst);

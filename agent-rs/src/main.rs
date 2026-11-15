@@ -53,6 +53,12 @@ fn root_dir() -> PathBuf {
     exe.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or_default()
 }
 
+/// Raphael Studio's status (Agent::studio_status) with Ollama checked first.
+async fn send_studio_status(agent: &std::sync::Arc<orch::Agent>) {
+    let up = supervisor::ollama_up(agent.llm.url()).await;
+    agent.hub.send("studio", agent.studio_status(up));
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     util::log_init();
@@ -134,6 +140,19 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(mailwatch::watch(agent.clone(), cfg.clone()));
     tokio::spawn(mining::run(agent.clone()));
     tokio::spawn(memrelief::run(agent.clone(), cfg.clone()));
+    // Raphael Studio's Live processes pane: a status every 5 s while a studio is connected
+    let _ = agent.procs.set(sup.processes());
+    {
+        let agent = agent.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if agent.hub.has("studio") {
+                    send_studio_status(&agent).await;
+                }
+            }
+        });
+    }
 
     let (ptt_tx, mut ptt_rx) = unbounded_channel::<bool>();
     hotkey::start(util::cfg_str(&cfg, "hotkeys", "push_to_talk", "alt+1"), ptt_tx);
@@ -143,7 +162,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::select! {
             Some(down) = ptt_rx.recv() => agent.ptt(down),
             Some(ev) = inbox.recv() => match ev {
-                Inbound::Connected(role) => agent.connected(&role),
+                Inbound::Connected(role) => {
+                    agent.connected(&role);
+                    // the studio gets its first full status at once; the overlay or voice arriving
+                    // changes what an open studio should show
+                    if agent.hub.has("studio") {
+                        let a = agent.clone();
+                        tokio::spawn(async move { send_studio_status(&a).await });
+                    }
+                }
                 Inbound::Message(role, m) => {
                     if !agent.on_message(&role, &m) {
                         break;
