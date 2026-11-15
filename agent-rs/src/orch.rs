@@ -181,7 +181,12 @@ fn yes_re() -> &'static fancy_regex::Regex {
 }
 fn no_re() -> &'static fancy_regex::Regex { rx(&NO, r"(?i)^\W*(no|nope|cancel|stop|don'?t|abort|never mind)\b") }
 fn claim_re() -> &'static fancy_regex::Regex {
-    rx(&CLAIM, r"(?i)\b(paused|resumed|opened|launched|started|moved|renamed|copied|closed|muted|unmuted|skipped|focused|minimi[sz]ed|maximi[sz]ed|snapped|searched|set the volume|turned (?:it )?(?:up|down))\b")
+    rx(&CLAIM, concat!(r"(?i)\b(paused|resumed|opened|launched|started|moved|renamed|copied|closed|muted|unmuted|skipped|focused|minimi[sz]ed|maximi[sz]ed|snapped|searched|set the volume|turned (?:it )?(?:up|down)",
+        // "Opening Notepad for you, Saber." with no tool: nothing opened (2026-11-15, live)
+        r"|(?:\bnow\s+|\bi am\s+|\bi'm\s+)(?:opening|launching|starting|closing|pausing|resuming|muting|unmuting|skipping|focusing|minimi[sz]ing|maximi[sz]ing|moving|snapping)",
+        r"|(?:^|[.!]\s+)(?:opening|launching|starting|closing|pausing|resuming|muting|unmuting|skipping|focusing|minimi[sz]ing|maximi[sz]ing|moving|snapping)\b[^.!?]*\b(?:for you|now)",
+        r"|\bi(?:'ll| will)\s+(?:now\s+)?(?:open|launch|start|close|pause|resume|mute|unmute|skip|focus|minimi[sz]e|maximi[sz]e|move|snap)\b(?!.*\b(?:tool|confirm))",
+        r")\b"))
 }
 fn urgent_re() -> &'static fancy_regex::Regex {
     rx(&URGENT, r"(?i)\b(burn(?:ing|t)\b|smok(?:e|ing)\b(?! test)|on fire|a fire|fire alarm|flames?|sparks?|sparking|gas leak|smell(?:s|ing)? (?:of )?gas|overheat\w*|electric(?:al)? shock|got shocked|swollen|bulging|chest pain|can'?t breathe|bleeding|fainted|unconscious)\b")
@@ -797,6 +802,7 @@ impl Agent {
             for step in 0..=MAX_TOOL_STEPS {
                 let mut split = Splitter::new();
                 let (mut step_text, mut calls, before) = (String::new(), Vec::<Value>::new(), reply.clone());
+                let mut claims: Vec<String> = Vec::new();
                 // the retry with every tool, after "I can't": she already said why, so its words are
                 // kept back and dropped unless it calls a tool (it repeated the same reply)
                 let hold = std::mem::replace(&mut widened, false);
@@ -820,6 +826,12 @@ impl Agent {
                     self.overlay("bubble", json!({"text": shown, "stream": true, "done": false}));
                     for s in split.feed(&piece) {
                         if is_offer(&s) { continue; }
+                        // a claimed action with no tool yet is held back: if no tool follows, the nudge
+                        // drops it unspoken (she said "I opened Notepad" before its card, 2026-11-15)
+                        if !worked && !nudged && calls.is_empty() && (!claims.is_empty() || hit(claim_re(), &s)) {
+                            claims.push(s);
+                            continue;
+                        }
                         if !talking { self.mood("talking"); talking = true; }
                         self.say(&s, !said);
                         said = true;
@@ -841,6 +853,10 @@ impl Agent {
                 }
                 for s in held.into_iter().chain(split.flush()) {
                     if is_offer(&s) { continue; }
+                    if !worked && !nudged && calls.is_empty() && (!claims.is_empty() || hit(claim_re(), &s)) {
+                        claims.push(s);
+                        continue;
+                    }
                     // a one-sentence reply only arrives here: she still talks (smoke.py caught it)
                     if !talking { self.mood("talking"); talking = true; }
                     self.say(&s, !said);
@@ -850,6 +866,10 @@ impl Agent {
                     if !worked && !nudged && hit(claim_re(), &step_text) {
                         nudged = true;
                         warn!("orchestrator", "claimed an action without a tool: {:?}", step_text.chars().take(80).collect::<String>());
+                        if !claims.is_empty() {
+                            reply = before.clone(); // the held claim was never said: off the bubble too
+                            self.overlay("bubble", json!({"text": reply, "stream": true, "done": false}));
+                        }
                         messages.push(json!({"role": "assistant", "content": step_text}));
                         messages.push(json!({"role": "user", "content": NUDGE}));
                         continue;
@@ -886,7 +906,17 @@ impl Agent {
                         widened = true;
                         continue;
                     }
+                    for s in claims.drain(..) { // not a claim after all (no nudge): say it now
+                        if !talking { self.mood("talking"); talking = true; }
+                        self.say(&s, !said);
+                        said = true;
+                    }
                     break;
+                }
+                for s in claims.drain(..) { // a tool did follow: the words before it are said
+                    if !talking { self.mood("talking"); talking = true; }
+                    self.say(&s, !said);
+                    said = true;
                 }
                 if !worked {
                     worked = true;
@@ -1088,6 +1118,14 @@ mod tests {
         assert!(hit(no_re(), "no thanks"));
         assert_eq!(strip_lead("Warning. Leave the room."), "Leave the room.");
         assert!(hit(claim_re(), "I opened Spotify for you."));
+        for t in ["Answer. Opening Notepad for you, Saber.", "Opening Calculator for you, Saber.", "I'm opening Spotify now.",
+                  "I will open Notepad for you.", "I'll pause the music."] {
+            assert!(hit(claim_re(), t), "{t}");
+        }
+        for t in ["The opening hours are nine to five.", "Starting Windows can take a minute when updates install.",
+                  "I will open Notepad using the correct tool now.", "Shall I open it?", "Closing time is at six."] {
+            assert!(!hit(claim_re(), t), "{t}");
+        }
     }
 
     #[test]
