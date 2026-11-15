@@ -1,7 +1,6 @@
 //! Speech to text for the voice process (voice/chibi_voice/stt.py Stt): Whisper small.en on CTranslate2
 //! (ct2rs, chosen 2026-11-14), int8_float16 on CUDA while loaded and int8 on the CPU when the VRAM manager
-//! unloads it (gaming mode), with faster-whisper's VAD and hotwords. The CPU copy (~395 MB private, ~2 s to
-//! load) is only loaded when Saber talks: push-to-talk starts it, and a transcript waits for it.
+//! unloads it (gaming mode), with faster-whisper's VAD and hotwords.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,8 +14,6 @@ pub struct Stt {
     pub dir: PathBuf,
     pub vad_model: PathBuf,
     pub device: Option<&'static str>,
-    /// unloaded by the VRAM manager: the next push-to-talk loads the CPU copy
-    pub lazy_cpu: bool,
     env: &'static ort::environment::Environment,
     #[cfg(feature = "ct2")]
     model: Option<whisper::ct2::WhisperCt2>,
@@ -24,7 +21,7 @@ pub struct Stt {
 
 impl Stt {
     pub fn new(dir: PathBuf, vad_model: PathBuf, env: &'static ort::environment::Environment) -> Stt {
-        Stt { dir, vad_model, device: None, lazy_cpu: false, env, #[cfg(feature = "ct2")] model: None }
+        Stt { dir, vad_model, device: None, env, #[cfg(feature = "ct2")] model: None }
     }
 
     #[cfg(feature = "ct2")]
@@ -50,7 +47,6 @@ impl Stt {
         m.transcribe(&silence, whisper::HOTWORDS)?;
         self.model = Some(m);
         self.device = Some(device);
-        self.lazy_cpu = false;
         log("stt", &format!("stt small.en on {device} in {:.1}s", t.elapsed().as_secs_f64()));
         Ok(())
     }
@@ -60,25 +56,16 @@ impl Stt {
         anyhow::bail!("raphael-voice.exe was built without the ct2 feature: no speech to text")
     }
 
-    /// Free the GPU copy; the CPU copy loads on the next push-to-talk (`ensure`), not now.
+    /// Free the GPU copy and fall back to the CPU.
     pub fn unload(&mut self) -> anyhow::Result<()> {
         #[cfg(feature = "ct2")]
-        {
+        if self.device == Some("cuda") {
             self.model = None;
         }
-        self.device = None;
-        self.lazy_cpu = true;
-        log("stt", "stt unloaded; the CPU copy loads when Saber talks");
-        Ok(())
-    }
-
-    /// After an unload: load the CPU copy (push-to-talk, or a transcript that arrives first).
-    pub fn ensure(&mut self) -> anyhow::Result<()> {
-        if self.lazy_cpu && self.device.is_none() { self.load("cpu") } else { Ok(()) }
+        self.load("cpu")
     }
 
     pub fn transcribe(&mut self, audio: &[f32]) -> anyhow::Result<String> {
-        self.ensure()?;
         #[cfg(feature = "ct2")]
         {
             let m = self.model.as_mut().ok_or_else(|| anyhow::anyhow!("stt not loaded"))?;

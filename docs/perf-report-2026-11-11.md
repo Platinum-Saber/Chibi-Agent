@@ -338,3 +338,4 @@ From Saber's `voice.log` and `agent.log`:
 | first transcript after the unload, from release | 37 ms | 5,200 ms (the CPU load took 5.5 s next to F5) |
 
 - **Trade:** −459 MB while she's unloaded and Saber doesn't talk; the first push-to-talk after an unload waits for the load (~2-5 s more). Later ones don't. Saber decides.
+- **Verdict: reverted** (Saber, 2026-11-15): the slower first transcript isn't worth the memory. The CPU copy loads at the unload again; smoke step 6b stays as a check that push-to-talk works after an unload.
