@@ -362,4 +362,4 @@ From Saber's `voice.log` and `agent.log`:
 
 - CPU unchanged within noise (190-225 ms/s at 30 fps; process 8.1-10.9 ms a frame against 8.6-9.9); the CPU is in the frame's scripts and springs, not the fill.
 - **Look:** screenshots with alpha match. Her extents and pixel counts are identical for the three Sleep takes (forced with `--take`), and Sit; soft edges match (edge RGB 44.6/48.8/58.5 against 43.8/48.5/58.9) once the box blends premultiplied (mixed again they went dark: 27/30/36).
-- **Not yet:** live on the deployed app.
+- **Live, deployed (2026-11-15):** Godot 550 MB private (804 MB before); Saber checked every pose: nothing clipped. Kept.
