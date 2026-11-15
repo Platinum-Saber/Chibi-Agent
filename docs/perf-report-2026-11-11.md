@@ -288,3 +288,20 @@ From Saber's `voice.log` and `agent.log`:
 - **Memory relief, during the session:** RAM 91-93%. Private memory: chat runner 8.1 GB, F5 worker 3.5 GB, Rust voice 1.3 GB, Godot 0.8 GB.
 - **Turn speed** is unchanged; the models set it.
 - **Transcript time** is higher in this small sample than the test set showed (ct2rs 181-186 ms against faster-whisper's 190-201 ms there). Worth watching over more sessions.
+
+## Plan step 4 spike: llama-server's prompt cache against Ollama (2026-11-15)
+- **Setup:** `raphael-agent.exe --bench-llm`, three tool turns ("Pause the music.", "What's the weather like today?", "Open Spotify.") built as the orchestrator builds them: system prompt for the picked tools, six history messages, the context line, the words, the schemas. A warm-up run, then 3 reported runs; both calls of each turn timed.
+- **Servers:** Ollama 0.40.10 `/api/chat` as `llm.rs` sends it, and Ollama's own `llama-server.exe` on the same GGUF blob (CUDA backend, `-c 8192 -ngl 99 --jinja -np 1`, `cache_prompt`, same sampling). Qwen's template refuses a second system message, so the bench folds the context line into the user message for llama-server.
+- **Correction to an old note:** Ollama does reuse the prompt prefix now. Call 2 evaluates ~1,690 tokens in ~107 ms, and call 1 is cached (~75 ms) when the previous turn's prompt shares its start.
+
+| median, 9 calls | Ollama | llama-server |
+|---|---|---|
+| call 1 (picks the tool), total | 864 ms | 694 ms |
+| call 1, prompt time | 385 ms | 123 ms (~1,600 tokens from cache) |
+| call 2 (phrases the result), first token | 141 ms | 119 ms |
+| call 2, total | 293 ms | 259 ms |
+| whole tool turn (both calls) | 1,236 ms | 1,033 ms |
+
+- **Tool choice:** identical on both (media, weather, open_app every run); replies read the same.
+- **Where the difference comes from:** when the picked tool set changes between turns, Ollama re-evaluates the whole prompt (~390 ms) while llama-server keeps the ~1,600 shared tokens. Call 2 is already cached on both.
+- **Verdict: no-go.** The bar was the second call ≥0.3 s faster; it is 20-35 ms faster. The whole turn gains ~0.2 s, which is below the bar and would cost a second server to supervise. The call-1 miss on Ollama is the part worth chasing inside Ollama (a prompt whose start doesn't change with the picked tools).
