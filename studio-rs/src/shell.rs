@@ -37,6 +37,13 @@ pub struct App {
     anims: crate::anims::AnimTab,
     demo_anims: bool,
     demo_fbx: Option<std::path::PathBuf>,
+    wheel_edit: Option<Vec<crate::wheel::Slot>>,
+    wheel_saved: Option<Vec<crate::wheel::Slot>>,
+    wheel_moods: Vec<String>,
+    wheel_icons: std::collections::HashMap<String, (Option<std::time::SystemTime>, TextureHandle)>,
+    wheel_render: Option<(usize, std::sync::mpsc::Receiver<Result<(String, u128), String>>)>,
+    wheel_note: String,
+    demo_wheel: bool,
     char_tex: Option<(std::path::PathBuf, TextureHandle, u128)>, // the 2D preview: image, texture, ms to load
     demo_character: bool,
     char_ribbon_sword: bool,
@@ -105,6 +112,7 @@ pub struct Start {
     pub view: Option<usize>,       // testing: the opening tab's document view (Character: 2 = Wireframe)
     pub demo_anims: bool,          // testing: add a take to Wave, save and reload (the tab's own code)
     pub demo_fbx: Option<String>,  // testing: add this FBX to the group studio-test (no dialog)
+    pub demo_wheel: bool,          // testing: slot 8 = one take (Happy.fbx), render its icon, apply
 }
 
 impl App {
@@ -130,6 +138,13 @@ impl App {
             anims: crate::anims::AnimTab::default(),
             demo_anims: false,
             demo_fbx: None,
+            wheel_edit: None,
+            wheel_saved: None,
+            wheel_moods: Vec::new(),
+            wheel_icons: Default::default(),
+            wheel_render: None,
+            wheel_note: String::new(),
+            demo_wheel: false,
             char_tex: None,
             demo_character: false,
             char_ribbon_sword: true,
@@ -171,6 +186,7 @@ impl App {
         app.demo_character = start.demo_character;
         app.demo_anims = start.demo_anims;
         app.demo_fbx = start.demo_fbx.map(std::path::PathBuf::from);
+        app.demo_wheel = start.demo_wheel;
         app.overlay3d = start.overlay3d.map(std::path::PathBuf::from);
         app.p3d_yaw = start.yaw.unwrap_or(0.0);
         if let (Some(v), Some(i)) = (start.view, Tab::ALL.iter().position(|&t| t == app.tab)) {
@@ -275,6 +291,12 @@ impl App {
             "Frame her" if self.tab == Tab::Character => self.p3d_frame = true,
             "Add Mixamo FBX…" => self.anims_add_fbx(),
             "Save cfg" => self.anims_save(),
+            "Apply wheel" => self.wheel_apply(),
+            "Reset all 8" => {
+                self.wheel_edit = Some(crate::wheel::defaults());
+                self.status = "The built-in eight: Apply to use them".into();
+            }
+            "Render icon" => self.wheel_render_icon(),
             "Play" if self.tab == Tab::Animations => {
                 self.anims.take.clear();
                 self.status = format!("Playing {} (a random take each time)", self.anims.selected);
@@ -698,6 +720,27 @@ impl eframe::App for App {
         self.sync_voice_ribbon();
         self.sync_agent_ribbon();
         self.sync_character_ribbon();
+        self.sync_wheel();
+        self.poll_wheel_render(ctx);
+        if self.tab == Tab::Wheel && self.anims.project.is_none() {
+            // the clip and take choices come from the Animations tab's data
+            if let Some(p) = self.anim_project() {
+                self.anims.load(&p);
+            }
+        }
+        if self.demo_wheel && self.wheel_edit.is_some() && self.anims.project.is_some() && self.wheel_render.is_none() {
+            let happy = self.anims.library.iter().find(|(_, r)| r.ends_with("Happy.fbx")).map(|x| x.1.clone());
+            if let (Some(h), Some(e)) = (happy, self.wheel_edit.as_mut()) {
+                if e[7].plays != format!("take:{h}") {
+                    e[7] = crate::wheel::Slot { label: "Happy take".into(), plays: format!("take:{h}"), hold_s: Some(4.0), fallback_2d: "happy".into(), icon: String::new() };
+                    self.wheel_sel = 7;
+                    self.wheel_render_icon();
+                } else if !e[7].icon.is_empty() {
+                    self.demo_wheel = false;
+                    self.wheel_apply();
+                }
+            }
+        }
         if self.tab == Tab::Animations {
             if let Some(p) = self.anim_project().filter(|p| self.anims.project.as_ref() != Some(p)) {
                 self.anims.load(&p);
@@ -1084,6 +1127,17 @@ impl App {
                 },
             ];
         }
+        if self.tab == Tab::Wheel {
+            let e = self.wheel_edit.clone().unwrap_or_else(crate::wheel::defaults);
+            let changed = self.wheel_saved.as_ref().map(|s| s.iter().zip(&e).filter(|(a, b)| a != b).count()).unwrap_or(0);
+            let count = |k: &str| e.iter().filter(|s| crate::wheel::kind(&s.plays).0 == k).count();
+            return vec![
+                ("SLOTS".into(), "8 / 8".into(), "fixed ring, clockwise from the top".into()),
+                ("POSES".into(), count("perform").to_string(), format!("{} clip slot(s), {} take(s)", count("clip"), count("take"))),
+                ("ICONS".into(), e.iter().filter(|s| !s.icon.is_empty()).count().to_string(), "rendered from her 3D body".into()),
+                ("CHANGED".into(), changed.to_string(), if changed > 0 { "Apply to use them".into() } else { "as Raphael has it".into() }),
+            ];
+        }
         if self.tab == Tab::Animations && self.anims.project.is_some() {
             let a = &self.anims;
             let with = a.slots.iter().filter(|s| !a.files(&s.0).is_empty()).count();
@@ -1439,6 +1493,322 @@ impl App {
         let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
         let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° · drag or middle-drag orbit · right-drag pan · wheel zoom · double-click frames her", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
         self.view_3d(p, vp, caption, "The 3D preview starts while this tab shows a 3D outfit");
+    }
+
+    /// The wheel as Raphael has it (character_state), and the edit following it while nothing's changed.
+    fn sync_wheel(&mut self) {
+        let saved = self.character.character.as_ref().map(crate::wheel::from_character);
+        if saved != self.wheel_saved {
+            let clean = self.wheel_edit == self.wheel_saved;
+            self.wheel_saved = saved.clone();
+            if clean || self.wheel_edit.is_none() {
+                self.wheel_edit = saved;
+            }
+        }
+        if self.wheel_moods.is_empty() {
+            // the 2D fallback choices: the moods of a drawn outfit's rig map
+            if let Some((r, _)) = self.character.rigs.values().find(|(r, _)| r.kind == "sprites") {
+                self.wheel_moods = crate::character::read_moods(std::path::Path::new(&r.map)).into_iter().map(|m| m.0).collect();
+            }
+        }
+    }
+
+    /// overlay/icons/wheel (the built-in silhouettes), found beside the rig maps (overlay/rigs/*.toml).
+    fn builtin_icons(&self) -> Option<std::path::PathBuf> {
+        let (r, _) = self.character.rigs.values().find(|(r, _)| !r.map.is_empty())?;
+        Some(std::path::Path::new(&r.map).parent()?.parent()?.join("icons").join("wheel"))
+    }
+
+    fn slot_icon_path(&self, s: &crate::wheel::Slot) -> Option<std::path::PathBuf> {
+        if !s.icon.is_empty() && std::path::Path::new(&s.icon).is_file() {
+            return Some(s.icon.clone().into());
+        }
+        let (kind, arg) = crate::wheel::kind(&s.plays);
+        let p = self.builtin_icons()?.join(format!("{}.png", if kind == "perform" { arg } else { "" }));
+        p.is_file().then_some(p)
+    }
+
+    fn icon_texture(&mut self, ctx: &egui::Context, path: &std::path::Path) -> Option<TextureHandle> {
+        let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let key = path.display().to_string();
+        if let Some((st, t)) = self.wheel_icons.get(&key) {
+            if *st == stamp {
+                return Some(t.clone());
+            }
+        }
+        let dec = png::Decoder::new(std::fs::File::open(path).ok()?);
+        let mut r = dec.read_info().ok()?;
+        let mut buf = vec![0; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).ok()?;
+        if info.color_type != png::ColorType::Rgba {
+            return None;
+        }
+        let (w, h) = (info.width as usize, info.height as usize);
+        let tex = ctx.load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied([w, h], &buf[..w * h * 4]), egui::TextureOptions::LINEAR);
+        self.wheel_icons.insert(key, (stamp, tex.clone()));
+        Some(tex)
+    }
+
+    /// Apply: the slots go to the overlay (character_patch, saved in character.toml); take slots also
+    /// get their [Wheel<n>] section in the studio's clip_sources.cfg, saved with a clips_reload.
+    fn wheel_apply(&mut self) {
+        let Some(slots) = self.wheel_edit.clone() else { return };
+        if !self.live.up {
+            self.status = format!("Can't apply the wheel: {}", self.live.why);
+            return;
+        }
+        if self.wheel_take_sections(&slots) && self.anims.dirty() {
+            self.anims_save();
+        }
+        self.send(crate::wheel::patch(&slots));
+        self.wheel_note = "Sent to Raphael: right-click her to try it".into();
+        self.status = self.wheel_note.clone();
+        log("wheel: slots applied");
+    }
+
+    /// Write each take slot's [Wheel<n>] section (that one file) into the Animations tab's cfg; false
+    /// when there's no overlay3d to write to.
+    fn wheel_take_sections(&mut self, slots: &[crate::wheel::Slot]) -> bool {
+        if !slots.iter().any(|s| crate::wheel::kind(&s.plays).0 == "take") {
+            return false;
+        }
+        if let Some(p) = self.anim_project().filter(|p| self.anims.project.as_ref() != Some(p)) {
+            self.anims.load(&p);
+        }
+        if self.anims.cfg.is_none() {
+            self.status = "No overlay3d project for the take slots (needs a 3D outfit)".into();
+            return false;
+        }
+        for (i, s) in slots.iter().enumerate() {
+            if let ("take", file) = crate::wheel::kind(&s.plays) {
+                let sec = format!("Wheel{}", i + 1);
+                if self.anims.files(&sec) != [file.to_string()] {
+                    self.anims.set_files(&sec, &[file.to_string()]);
+                }
+            }
+        }
+        true
+    }
+
+    fn wheel_render_icon(&mut self) {
+        let i = self.wheel_sel;
+        let Some(s) = self.wheel_edit.as_ref().and_then(|v| v.get(i)).cloned() else { return };
+        let (Some(rig), Some(project)) = (self.anim_rig(), self.anim_project()) else {
+            self.status = "Rendering an icon needs a 3D outfit".into();
+            return;
+        };
+        if self.character.godot_exe.is_empty() {
+            self.status = "No [overlay] godot_exe in config.toml".into();
+            return;
+        }
+        let (kind, arg) = crate::wheel::kind(&s.plays);
+        let (clip, take) = match kind {
+            "clip" => (arg.to_string(), String::new()),
+            "take" => {
+                // the take plays through its [Wheel<n>] section: write and save it first
+                let mut slots = self.wheel_edit.clone().unwrap_or_default();
+                slots.truncate(crate::wheel::SLOTS);
+                if self.wheel_take_sections(&slots) && self.anims.dirty() {
+                    self.anims_save();
+                }
+                (format!("Wheel{}", i + 1), String::new())
+            }
+            _ => {
+                self.status = "Built-in poses keep their own icons".into();
+                return;
+            }
+        };
+        let model = std::path::Path::new(&rig.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let at = s.hold_s.unwrap_or(8.0).min(1.5);
+        self.wheel_render = Some((i, crate::wheel::render_icon(std::path::Path::new(&self.character.godot_exe), &project, &model, &clip, &take, at, i + 1)));
+        self.wheel_note = format!("Rendering slot {}'s icon from her 3D body (a few seconds)…", i + 1);
+        self.status = self.wheel_note.clone();
+    }
+
+    fn poll_wheel_render(&mut self, ctx: &egui::Context) {
+        let Some((i, rx)) = &self.wheel_render else { return };
+        let i = *i;
+        match rx.try_recv() {
+            Ok(Ok((path, ms))) => {
+                self.wheel_render = None;
+                if let Some(s) = self.wheel_edit.as_mut().and_then(|v| v.get_mut(i)) {
+                    s.icon = path.clone();
+                }
+                self.wheel_note = format!("Slot {}'s icon rendered in {:.1} s: Apply to use it", i + 1, ms as f64 / 1000.0);
+                log(&format!("wheel: slot {} icon {path} in {ms} ms", i + 1));
+                self.status = self.wheel_note.clone();
+            }
+            Ok(Err(e)) => {
+                self.wheel_render = None;
+                self.wheel_note = format!("The icon render failed: {e}");
+                self.status = self.wheel_note.clone();
+            }
+            Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+        }
+    }
+
+    /// The Wheel tab's right side: the 8 slots, and the selected one's label, what it plays, how long,
+    /// its 2D fallback and its icon.
+    fn right_wheel(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        let mut act: Option<&'static str> = None;
+        let up = self.live.up;
+        let clip_slots: Vec<String> = self.anims.slots.iter().map(|s| s.0.clone()).collect();
+        let takes: Vec<(String, String)> = self.anims.library.clone();
+        let moods = self.wheel_moods.clone();
+        let saved = self.wheel_saved.clone();
+        let rendering = self.wheel_render.is_some();
+        let note = self.wheel_note.clone();
+        let sel = &mut self.wheel_sel;
+        let Some(edit) = self.wheel_edit.as_mut() else {
+            egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+                pane(g, ui, 8, Margin::same(10), |ui| {
+                    ui.set_width(ui.available_width());
+                    heading(ui, "Wheel slots");
+                    ui.separator();
+                    caption(ui, if up { "Waiting for the overlay…" } else { "Not connected to Raphael" }, MUTED, 11.0);
+                });
+            });
+            return;
+        };
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, "Wheel slots");
+                ui.separator();
+                for (i, s) in edit.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
+                    let p = ui.painter();
+                    if i == *sel {
+                        p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                    }
+                    let changed = saved.as_ref().and_then(|v| v.get(i)).map(|o| o != s).unwrap_or(false);
+                    p.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("{}", i + 1), FontId::proportional(10.5), FAINT);
+                    p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{}", s.label, if changed { " •" } else { "" }), if i == *sel { theme::semibold(11.5) } else { FontId::proportional(11.5) }, INK);
+                    let (k, a) = crate::wheel::kind(&s.plays);
+                    let meta = match k { "perform" => "pose".to_string(), "clip" => format!("clip {a}"), _ => format!("take {}", a.rsplit('/').next().unwrap_or(a)) };
+                    p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, meta, FontId::proportional(10.0), MUTED);
+                    if resp.clicked() {
+                        *sel = i;
+                    }
+                }
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                let i = (*sel).min(edit.len().saturating_sub(1));
+                kicker(ui, &format!("SLOT {} OF 8", i + 1));
+                let s = &mut edit[i];
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        add(ui);
+                    });
+                };
+                row(ui, "Label", &mut |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut s.label).char_limit(24).desired_width(ui.available_width()));
+                });
+                let (kind, arg) = { let (k, a) = crate::wheel::kind(&s.plays); (k.to_string(), a.to_string()) };
+                let mut new_kind = kind.clone();
+                row(ui, "Plays", &mut |ui| {
+                    for (k, l) in [("perform", "Pose"), ("clip", "Clip slot"), ("take", "One take")] {
+                        if ui.add(egui::Button::selectable(new_kind == k, l)).clicked() {
+                            new_kind = k.to_string();
+                        }
+                    }
+                });
+                let mut new_arg = if new_kind == kind { arg.clone() } else { String::new() };
+                if new_arg.is_empty() {
+                    new_arg = match new_kind.as_str() {
+                        "perform" => "wave".into(),
+                        "clip" => clip_slots.first().cloned().unwrap_or_else(|| "Happy".into()),
+                        _ => takes.first().map(|t| t.1.clone()).unwrap_or_default(),
+                    };
+                }
+                let choices: Vec<(String, String)> = match new_kind.as_str() {
+                    "perform" => crate::wheel::PERFORM.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
+                    "clip" => clip_slots.iter().map(|c| (c.clone(), c.clone())).collect(),
+                    _ => takes.iter().map(|(gname, r)| (r.clone(), format!("{} / {}", gname, r.rsplit('/').next().unwrap_or(r)))).collect(),
+                };
+                row(ui, "", &mut |ui| {
+                    let shown = choices.iter().find(|c| c.0 == new_arg).map(|c| c.1.clone()).unwrap_or_else(|| new_arg.clone());
+                    egui::ComboBox::from_id_salt("wheel-plays").width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
+                        for (v, l) in &choices {
+                            ui.selectable_value(&mut new_arg, v.clone(), l);
+                        }
+                    });
+                });
+                if choices.is_empty() && new_kind != "perform" {
+                    caption(ui, "Open the Animations tab once to list her clips and takes", MUTED, 10.0);
+                }
+                let plays = format!("{new_kind}:{new_arg}");
+                if plays != s.plays && !new_arg.is_empty() {
+                    if new_kind == "perform" {
+                        s.icon.clear();
+                        s.hold_s = None;
+                        s.fallback_2d.clear();
+                    }
+                    s.plays = plays;
+                }
+                if new_kind != "perform" {
+                    let mut hold = s.hold_s.unwrap_or(8.0);
+                    row(ui, "Hold", &mut |ui| {
+                        ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                        ui.add(egui::Slider::new(&mut hold, 1.0..=60.0).step_by(0.5).suffix(" s"));
+                    });
+                    s.hold_s = if (hold - 8.0).abs() < 1e-9 && s.hold_s.is_none() { None } else { Some(hold) };
+                    row(ui, "2D fallback", &mut |ui| {
+                        let shown = if s.fallback_2d.is_empty() { "happy (default)".to_string() } else { s.fallback_2d.clone() };
+                        egui::ComboBox::from_id_salt("wheel-2d").width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut s.fallback_2d, String::new(), "happy (default)");
+                            for m in &moods {
+                                ui.selectable_value(&mut s.fallback_2d, m.clone(), m);
+                            }
+                        });
+                    });
+                    row(ui, "Icon", &mut |ui| {
+                        if ui.add_enabled(!rendering, egui::Button::new(if rendering { "Rendering…" } else { "Render from 3D body" })).clicked() {
+                            act = Some("render");
+                        }
+                        if !s.icon.is_empty() && ui.small_button("default").on_hover_text("Back to the built-in icon").clicked() {
+                            s.icon.clear();
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                let dirty = saved.as_ref() != Some(&*edit);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(dirty && up, egui::Button::new(egui::RichText::new("Apply wheel").color(ACCENT).strong()).stroke(Stroke::new(1.0_f32, theme::checked_line()))).clicked() {
+                        act = Some("apply");
+                    }
+                    if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+                        act = Some("revert");
+                    }
+                    if ui.button("Reset all 8").clicked() {
+                        act = Some("reset");
+                    }
+                });
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new("Apply saves the slots in her character.toml; a take slot also gets a [Wheel<n>] section in your clip_sources.cfg. On the 2D art a clip or take slot plays its fallback mood.").size(10.5).color(MUTED)).wrap());
+                if !note.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(note.as_str()).size(10.5).color(GOOD)).wrap());
+                }
+            });
+        });
+        match act {
+            Some("apply") => self.wheel_apply(),
+            Some("revert") => self.wheel_edit = self.wheel_saved.clone(),
+            Some("reset") => {
+                self.wheel_edit = Some(crate::wheel::defaults());
+                self.status = "The built-in eight: Apply to use them".into();
+            }
+            Some("render") => self.wheel_render_icon(),
+            _ => {}
+        }
     }
 
     /// The 3D outfit the Animations tab previews on: the one she wears if it's 3D, else the first 3D one.
@@ -1899,6 +2269,9 @@ impl App {
         if self.tab == Tab::Animations && self.anims.project.is_some() {
             return self.right_anims(ctx, g);
         }
+        if self.tab == Tab::Wheel {
+            return self.right_wheel(ctx, g);
+        }
         let tab = self.tab;
         let mut clicked: Option<String> = None;
         let note = self.backdrop_note.clone();
@@ -2131,8 +2504,8 @@ impl App {
             }
             Tab::Wheel => {
                 let (r_out, r_in) = (vp.height().min(vp.width()) * 0.36, vp.height().min(vp.width()) * 0.18);
-                let wc = pos2(c.x - vp.width() * 0.12, c.y + 10.0);
-                let labels = ["Wave", "Cheer", "Think", "Look around", "Stretch", "Dance", "Sit", "Sleep"];
+                let wc = pos2(c.x, c.y + 10.0);
+                let slots = self.wheel_edit.clone().unwrap_or_else(crate::wheel::defaults);
                 if resp.clicked() {
                     if let Some(q) = resp.interact_pointer_pos() {
                         let d = q - wc;
@@ -2140,11 +2513,11 @@ impl App {
                         if r > r_in && r < r_out {
                             let a = (d.y.atan2(d.x).to_degrees() + 90.0 + 22.5).rem_euclid(360.0);
                             self.wheel_sel = (a / 45.0) as usize % 8;
-                            self.status = format!("Wheel slot {} ({}) selected", self.wheel_sel + 1, labels[self.wheel_sel]);
                         }
                     }
                 }
-                for i in 0..8 {
+                let ctx = ui.ctx().clone();
+                for (i, s) in slots.iter().enumerate() {
                     let mid = (-90.0 + i as f32 * 45.0).to_radians();
                     let (gap, half) = (1.6f32.to_radians(), 22.5f32.to_radians());
                     let sel = i == self.wheel_sel;
@@ -2153,14 +2526,26 @@ impl App {
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
                     let rm = (r_in + r_out) / 2.0;
                     let lp = pos2(wc.x + rm * mid.cos(), wc.y + rm * mid.sin());
-                    p.circle_filled(lp - vec2(0.0, 14.0), 6.0, Color32::from_white_alpha(220));
-                    p.rect_filled(Rect::from_center_size(lp - vec2(0.0, 2.0), vec2(14.0, 16.0)), CornerRadius::same(6), Color32::from_white_alpha(220));
-                    p.text(lp + vec2(0.0, 16.0), Align2::CENTER_CENTER, labels[i], if sel { theme::semibold(11.0) } else { FontId::proportional(11.0) }, INK);
+                    let size = (r_out - r_in) * if sel { 0.62 } else { 0.56 };
+                    let tex = self.slot_icon_path(s).and_then(|path| self.icon_texture(&ctx, &path));
+                    match tex {
+                        Some(t) => {
+                            let [tw, th] = t.size();
+                            let k = size / tw.max(th) as f32;
+                            let r = Rect::from_center_size(lp - vec2(0.0, 6.0), vec2(tw as f32 * k, th as f32 * k));
+                            p.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(if sel { 255 } else { 220 }));
+                        }
+                        None => {
+                            p.circle_filled(lp - vec2(0.0, 14.0), 6.0, Color32::from_white_alpha(120));
+                            p.rect_filled(Rect::from_center_size(lp - vec2(0.0, 2.0), vec2(14.0, 16.0)), CornerRadius::same(6), Color32::from_white_alpha(120));
+                        }
+                    }
+                    p.text(lp + vec2(0.0, size * 0.5 + 4.0), Align2::CENTER_CENTER, &s.label, if sel { theme::semibold(11.0) } else { FontId::proportional(11.0) }, INK);
                     p.text(pos2(wc.x + (r_out + 14.0) * mid.cos(), wc.y + (r_out + 14.0) * mid.sin()), Align2::CENTER_CENTER, format!("{}", i + 1), FontId::proportional(11.0), FAINT);
                 }
-                p.text(wc, Align2::CENTER_CENTER, labels[self.wheel_sel], theme::semibold(16.0), Color32::WHITE);
-                p.text(wc + vec2(0.0, 20.0), Align2::CENTER_CENTER, format!("slot {}", self.wheel_sel + 1), FontId::proportional(10.0), MUTED);
-                figure(&p, vp.right() - vp.width() * 0.2, vp.top() + vp.height() * 0.85, vp.height() * 0.5, 0.9);
+                let s = &slots[self.wheel_sel.min(7)];
+                p.text(wc, Align2::CENTER_CENTER, &s.label, theme::semibold(16.0), Color32::WHITE);
+                p.text(wc + vec2(0.0, 20.0), Align2::CENTER_CENTER, &s.plays, FontId::proportional(10.0), MUTED);
             }
             Tab::Voice => {
                 // the line to say, and the test history with the agent's timings
