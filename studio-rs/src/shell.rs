@@ -33,6 +33,10 @@ pub struct App {
     live: Live,
     voice: crate::voice::VoiceTab,
     agent: crate::agent::AgentTab,
+    character: crate::character::CharacterTab,
+    char_tex: Option<(std::path::PathBuf, TextureHandle, u128)>, // the 2D preview: image, texture, ms to load
+    demo_character: bool,
+    char_ribbon_sword: bool,
     demo_say: bool,
     demo_agent: bool,
     status: String,
@@ -78,6 +82,7 @@ pub struct Start {
     pub appearance: bool,
     pub demo_say: bool, // testing: once connected, pick Kokoro and press Say (the buttons' own code)
     pub demo_agent: bool, // testing: once connected, change two settings and send a test turn (the tab's own code)
+    pub demo_character: bool, // testing: once the overlay answered, change the height and the form (the tab's own code)
 }
 
 impl App {
@@ -99,9 +104,13 @@ impl App {
             live: Live { why: "connecting…".into(), ..Live::default() },
             voice: crate::voice::VoiceTab::new(),
             agent: crate::agent::AgentTab::default(),
+            character: crate::character::CharacterTab::default(),
+            char_tex: None,
+            demo_character: false,
+            char_ribbon_sword: true,
             demo_say: false,
             demo_agent: false,
-            status: "Raphael Studio · step 2: watching Raphael (tabs still static)".into(),
+            status: "Raphael Studio · Voice, Agent and Character are live; Animations and Wheel come next".into(),
             renderer,
             t0,
             first_frame: None,
@@ -124,6 +133,7 @@ impl App {
         app.show_appearance = start.appearance;
         app.demo_say = start.demo_say;
         app.demo_agent = start.demo_agent;
+        app.demo_character = start.demo_character;
         app
     }
 
@@ -209,6 +219,18 @@ impl App {
             "Stop" if self.tab == Tab::Voice => self.status = "Stop: not wired yet (the studio may only set the voice and say test lines)".into(),
             "Apply" | "Save" | "Apply voice" if self.tab == Tab::Voice => self.apply_voice(),
             "Apply" if self.tab == Tab::Agent => self.status = "Agent settings apply as you change them (and go into your config.toml)".into(),
+            // the Character tab's ribbon: the same messages as its right pane
+            "2D art" | "3D body" if self.tab == Tab::Character => self.char_send(serde_json::json!({"t": "body", "body": if label == "2D art" { "2d" } else { "3d" }})),
+            "Chibi" | "Serious" if self.tab == Tab::Character => self.char_send(serde_json::json!({"t": "form", "form": label.to_lowercase()})),
+            "Wear outfit" => {
+                let sel = self.character.selected.clone();
+                if sel.is_empty() {
+                    self.status = "Pick an outfit on the right first".into();
+                } else {
+                    self.char_send(serde_json::json!({"t": "outfit", "outfit": sel, "keep": true}));
+                }
+            }
+            "Apply" if self.tab == Tab::Character => self.status = "Character changes apply as you make them (and go into her character.toml)".into(),
             "Send test turn" => self.send_test_turn(),
             "Refresh from Ollama" => self.status = "The model list is read when the studio connects: reopen the studio to refresh it".into(),
             "Restart agent" => self.status = "Restart: not wired yet (use the tray's Restart for now)".into(),
@@ -257,6 +279,45 @@ impl App {
     }
 
     /// The Agent tab's ribbon shows the settings in use.
+    fn char_send(&mut self, m: serde_json::Value) {
+        if !self.live.up {
+            self.status = format!("Can't change her: {}", self.live.why);
+            return;
+        }
+        self.character.note.clear();
+        self.send(m);
+    }
+
+    /// The Character tab's ribbon shows her body and form; its Hold sword box edits the selected outfit.
+    fn sync_character_ribbon(&mut self) {
+        let Some(w) = self.character.worn.clone() else { return };
+        let Some(i) = Tab::ALL.iter().position(|&t| t == Tab::Character) else { return };
+        let mut ribbon_sword = self.char_ribbon_sword;
+        for g in self.pages[i].ribbon.iter_mut() {
+            for it in g.items.iter_mut() {
+                match it {
+                    Item::Big { label, on, .. } if label == "2D art" => *on = w.body == "2d",
+                    Item::Big { label, on, .. } if label == "3D body" => *on = w.body == "3d",
+                    Item::Big { label, on, .. } if label == "Chibi" => *on = w.form != "serious",
+                    Item::Big { label, on, .. } if label == "Serious" => *on = w.form == "serious",
+                    Item::Checks(v) => {
+                        for (l, b) in v.iter_mut() {
+                            if l == "Hold sword" {
+                                if let Some(e) = self.character.edit.as_mut() {
+                                    // ticked in the ribbon since the last frame: that's an edit; else show the edit
+                                    if *b != ribbon_sword { e.sword = *b } else { *b = e.sword }
+                                }
+                                ribbon_sword = *b;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.char_ribbon_sword = ribbon_sword;
+    }
+
     fn sync_agent_ribbon(&mut self) {
         let Some(s) = self.agent.got.clone() else { return };
         let Some(i) = Tab::ALL.iter().position(|&t| t == Tab::Agent) else { return };
@@ -529,6 +590,7 @@ impl eframe::App for App {
             if let link::Event::Message(m) = &ev {
                 self.voice.on_message(m);
                 self.agent.on_message(m);
+                self.character.on_message(m);
             }
         }
         if self.demo_say && self.live.up && self.live.has("voice") && self.voice.config.is_some() {
@@ -545,8 +607,23 @@ impl eframe::App for App {
             self.agent.line = "What's on tomorrow?".into();
             self.send_test_turn();
         }
+        if self.demo_character && self.live.up && self.character.character.is_some() && self.character.worn.is_some() {
+            self.demo_character = false;
+            self.character.refresh_moods();
+            self.character.sync_edit();
+            if let Some(e) = self.character.edit.as_mut() {
+                e.height += 20;
+            }
+            // the form there and back, so she ends as she started
+            let now = self.character.worn.as_ref().map(|w| w.form.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "chibi".into());
+            let other = if now == "serious" { "chibi" } else { "serious" };
+            self.send(serde_json::json!({"t": "form", "form": other}));
+            self.send(serde_json::json!({"t": "form", "form": now}));
+            self.status = "demo: height +20, form there and back".into();
+        }
         self.sync_voice_ribbon();
         self.sync_agent_ribbon();
+        self.sync_character_ribbon();
         let g = self.glass(ctx);
         // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
         if let Some(g) = &g {
@@ -871,6 +948,19 @@ impl App {
                  if last.is_some() { "to first audio".into() } else { "say a line to measure".into() }),
             ];
         }
+        if self.tab == Tab::Character && (self.character.worn.is_some() || !self.character.rigs.is_empty()) {
+            let c = &self.character;
+            let w = c.worn.clone().unwrap_or_default();
+            let look = c.edit.clone().unwrap_or_else(|| c.look());
+            let rig = c.rig().unwrap_or_default();
+            return vec![
+                ("WEARING".into(), if w.outfit.is_empty() { "—".into() } else { w.outfit.clone() }, format!("{} · {}", if w.body.is_empty() { "?" } else { &w.body }, if w.form.is_empty() { "chibi" } else { &w.form })),
+                ("HEIGHT".into(), format!("{} dip", look.height), format!("{} (selected)", c.selected)),
+                ("WALK".into(), format!("{} dip/s", look.walk), "walking home, wandering".into()),
+                ("PREVIEW".into(), self.char_tex.as_ref().map(|t| format!("{} ms", t.2)).unwrap_or_else(|| "—".into()),
+                 if rig.kind == "sprites" { "image decode + scale".into() } else { format!("{} rig: step 6", if rig.kind.is_empty() { "no" } else { &rig.kind }) }),
+            ];
+        }
         if self.tab == Tab::Agent {
             if let Some(s) = self.agent.got.clone() {
                 let size = s.model.split(':').nth(1).map(|t| t.to_uppercase()).unwrap_or_else(|| s.model.clone());
@@ -1007,6 +1097,185 @@ impl App {
         }
     }
 
+    /// The Character tab's right side: her outfits (Wear), body and form, and the selected outfit's look.
+    fn right_character(&mut self, ctx: &egui::Context, g: Option<Glass>) {
+        let mut send: Vec<serde_json::Value> = Vec::new();
+        self.character.refresh_moods();
+        self.character.sync_edit();
+        let up = self.live.up;
+        egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let c = &mut self.character;
+            let worn = c.worn.clone().unwrap_or_default();
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                heading(ui, "Outfits");
+                ui.separator();
+                let names = c.outfits();
+                if names.is_empty() {
+                    caption(ui, if up { "Waiting for the overlay…" } else { "Not connected to Raphael" }, MUTED, 11.0);
+                }
+                egui::ScrollArea::vertical().id_salt("outfits").max_height(200.0).show(ui, |ui| {
+                    for n in &names {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+                        let p = ui.painter();
+                        if *n == c.selected {
+                            p.rect(rect, CornerRadius::same(4), theme::checked(), Stroke::new(1.0_f32, theme::checked_line()), StrokeKind::Inside);
+                        } else if resp.hovered() {
+                            p.rect_filled(rect, CornerRadius::same(4), theme::hover());
+                        }
+                        let wearing = *n == worn.outfit;
+                        paint_icon(p, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0)), if wearing { Icon::Dot } else { Icon::Box });
+                        p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, n, if *n == c.selected { theme::semibold(11.5) } else { FontId::proportional(11.5) }, INK);
+                        let kind = worn.kinds.get(n).cloned().unwrap_or_default();
+                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, format!("{kind}{}", if wearing { " · wearing" } else { "" }), FontId::proportional(10.0), MUTED);
+                        if resp.clicked() {
+                            c.selected = n.clone();
+                        }
+                        if resp.double_clicked() && up && !wearing {
+                            send.push(serde_json::json!({"t": "outfit", "outfit": n, "keep": true}));
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let can = up && !c.selected.is_empty() && c.selected != worn.outfit;
+                    if ui.add_enabled(can, egui::Button::new(egui::RichText::new("Wear").color(ACCENT).strong()).stroke(Stroke::new(1.0_f32, theme::checked_line()))).clicked() {
+                        send.push(serde_json::json!({"t": "outfit", "outfit": c.selected, "keep": true}));
+                    }
+                    caption(ui, "and keep it (character.toml)", MUTED, 10.5);
+                });
+            });
+            pane(g, ui, 8, Margin::same(10), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height() - 20.0);
+                heading(ui, "Properties");
+                ui.separator();
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([90.0, 20.0], egui::Label::new(egui::RichText::new(label).size(11.0).color(FAINT)).truncate());
+                        ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(40.0);
+                        add(ui);
+                    });
+                };
+                kicker(ui, "HER");
+                row(ui, "Body", &mut |ui| {
+                    for (b, l) in [("2d", "2D"), ("3d", "3D")] {
+                        if ui.add_enabled(up, egui::Button::selectable(worn.body == b, l)).clicked() && worn.body != b {
+                            send.push(serde_json::json!({"t": "body", "body": b}));
+                        }
+                    }
+                });
+                row(ui, "Form", &mut |ui| {
+                    for (f, l) in [("chibi", "Chibi"), ("serious", "Serious")] {
+                        if ui.add_enabled(up, egui::Button::selectable(worn.form == f, l)).clicked() && worn.form != f {
+                            send.push(serde_json::json!({"t": "form", "form": f}));
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                kicker(ui, &format!("OUTFIT · {}", if c.selected.is_empty() { "—" } else { &c.selected }));
+                let drawn = c.rig().map(|r| r.kind == "sprites").unwrap_or(false);
+                let moods: Vec<String> = c.moods.iter().map(|m| m.0.clone()).collect();
+                let mut mood = c.mood.clone();
+                let mut form = c.form.clone();
+                row(ui, "Preview", &mut |ui| {
+                    for (f, l) in [("chibi", "Chibi"), ("serious", "Serious")] {
+                        if ui.add(egui::Button::selectable(form == f, l)).clicked() {
+                            form = f.into();
+                        }
+                    }
+                });
+                row(ui, "Mood", &mut |ui| {
+                    egui::ComboBox::from_id_salt("char-mood").width(ui.available_width()).selected_text(mood.clone()).show_ui(ui, |ui| {
+                        for m in &moods {
+                            ui.selectable_value(&mut mood, m.clone(), m);
+                        }
+                    });
+                });
+                c.mood = mood;
+                c.form = form;
+                let has = c.character.is_some();
+                if let Some(e) = c.edit.as_mut() {
+                    row(ui, "Height", &mut |ui| {
+                        ui.add_enabled(has, egui::Slider::new(&mut e.height, 160..=640).suffix(" dip"));
+                    });
+                    row(ui, "Walk pace", &mut |ui| {
+                        ui.add_enabled(has, egui::Slider::new(&mut e.walk, 30..=240).suffix(" dip/s"));
+                    });
+                    if drawn {
+                        row(ui, "Sword", &mut |ui| {
+                            ui.add_enabled(has, egui::Checkbox::new(&mut e.sword, "sheathed at her hip"));
+                        });
+                    }
+                    ui.add_space(4.0);
+                    kicker(ui, "TEXT PANEL");
+                    row(ui, "Font size", &mut |ui| {
+                        ui.add_enabled(has, egui::Slider::new(&mut e.font_size, 8.0..=20.0).step_by(0.5).suffix(" pt"));
+                    });
+                }
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new("Changes apply to her at once and are saved in her character.toml. Double-click an outfit to wear it.").size(10.5).color(MUTED)).wrap());
+                if !c.note.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(c.note.as_str()).size(10.5).color(theme::WARN)).wrap());
+                }
+            });
+        });
+        if ctx.dragged_id().is_none() && up {
+            send.extend(self.character.changes());
+        }
+        if !send.is_empty() {
+            self.character.note.clear();
+        }
+        for m in send {
+            self.send(m);
+        }
+    }
+
+    /// The Character viewport: the selected outfit's 2D preview (its sprite pack image for the mood),
+    /// or a note for 3D and other rigs (step 6).
+    fn character_view(&mut self, ctx: &egui::Context, p: &egui::Painter, vp: Rect) {
+        let want = self.character.preview_path();
+        if want.as_ref() != self.char_tex.as_ref().map(|t| &t.0) {
+            self.char_tex = None;
+            if let Some(path) = want {
+                let t = Instant::now();
+                match crate::character::load_preview(&path) {
+                    Ok((w, h, rgba)) => {
+                        let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+                        let tex = ctx.load_texture("char-preview", img, egui::TextureOptions::LINEAR);
+                        let ms = t.elapsed().as_millis();
+                        log(&format!("character preview {} loaded in {ms} ms ({w}x{h})", path.display()));
+                        self.char_tex = Some((path, tex, ms));
+                    }
+                    Err(e) => self.character.note = format!("Can't load {}: {e}", path.display()),
+                }
+            }
+        }
+        let feet = vp.top() + vp.height() * 0.86;
+        let h = vp.height() * 0.74;
+        p.add(Shape::ellipse_stroke(pos2(vp.center().x, feet), vec2(h * 0.3, h * 0.05), Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.35))));
+        if let Some((_, tex, _)) = &self.char_tex {
+            let [tw, th] = tex.size();
+            let w = h * tw as f32 / th as f32;
+            let r = Rect::from_min_max(pos2(vp.center().x - w / 2.0, feet - h), pos2(vp.center().x + w / 2.0, feet));
+            p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            let rig = self.character.rig().unwrap_or_default();
+            let msg = match rig.kind.as_str() {
+                "godot" => "A 3D outfit: its live preview comes with plan B step 6 (a second Godot)".to_string(),
+                "" => "No rig for this outfit and form".to_string(),
+                "sprites" => "No image in the sprite pack for this mood".to_string(),
+                k => format!("A {k} rig: no preview in the studio"),
+            };
+            figure(p, vp.center().x, feet, h * 0.8, 0.35);
+            p.text(pos2(vp.center().x, vp.top() + 70.0), Align2::CENTER_TOP, msg, FontId::proportional(12.0), MUTED);
+        }
+        let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+        let caption = format!("{} · {} · {}{}", self.character.selected, self.character.form, mood.0, if mood.1.is_empty() { String::new() } else { format!(" ({} / {})", mood.1, mood.2) });
+        p.text(pos2(vp.left() + 12.0, vp.bottom() - 30.0), Align2::LEFT_BOTTOM, caption, FontId::proportional(10.5), MUTED);
+    }
+
+
     fn send_test_turn(&mut self) {
         if !self.live.up {
             self.status = format!("Can't send it: {}", self.live.why);
@@ -1136,6 +1405,9 @@ impl App {
         }
         if self.tab == Tab::Agent {
             return self.right_agent(ctx, g);
+        }
+        if self.tab == Tab::Character {
+            return self.right_character(ctx, g);
         }
         let tab = self.tab;
         let mut clicked: Option<String> = None;
@@ -1306,7 +1578,11 @@ impl App {
             (pg.vp_title, pg.vp_sub, pg.hint, pg.hint_r)
         };
         p.text(vp.min + vec2(12.0, 12.0), Align2::LEFT_TOP, title, theme::semibold(12.5), INK);
-        let sub = if tab == Tab::Voice {
+        let sub = if tab == Tab::Character && self.character.worn.is_some() {
+            let r = self.character.rig().unwrap_or_default();
+            let file = std::path::Path::new(&r.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            format!("{} · {} form · {} rig {}", self.character.selected, self.character.form, if r.kind.is_empty() { "no" } else { &r.kind }, file)
+        } else if tab == Tab::Voice {
             let v = self.voice.current.clone().unwrap_or_else(|| self.voice.config_tune());
             format!("In use: {} · speed {:.2}{}", v.label(), v.speed, if v.kokoro { String::new() } else { format!(" · NFE {}", v.nfe) })
         } else {
@@ -1325,6 +1601,9 @@ impl App {
                 for (i, l) in lines.iter().enumerate() {
                     p.text(pos2(vp.left() + 40.0, vp.top() + 90.0 + i as f32 * 22.0), Align2::LEFT_TOP, l, FontId::proportional(12.0), if i < 2 { INK } else { MUTED });
                 }
+            }
+            Tab::Character if self.character.worn.is_some() || !self.character.rigs.is_empty() => {
+                self.character_view(ui.ctx(), &p, vp);
             }
             Tab::Character => {
                 let h = vp.height() * 0.62;
