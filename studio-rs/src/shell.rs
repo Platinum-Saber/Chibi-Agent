@@ -13,6 +13,7 @@ use eframe::egui::{
 use crate::backdrop;
 use crate::data::{self, Icon, Item, Page, Prop, Tab};
 use crate::glass::{self, Glass};
+use crate::link::{self, Link, Live};
 use crate::settings::Settings;
 use crate::theme::{self, ACCENT, CONTEXT, FAINT, GOOD, INK, MUTED, PLAY};
 
@@ -28,11 +29,20 @@ pub struct App {
     img_aspect: f32,
     backdrop_note: String,
     show_appearance: bool,
+    link: Link,
+    live: Live,
     status: String,
     renderer: &'static str,
     t0: Instant,
     first_frame: Option<u128>,
     frames: u64,
+    debug: bool,
+    frames_reported: u64,
+    input_frames: u64,
+    update_us: u64,
+    spin: bool,
+    dwm_pacing: bool,
+    frames_report_at: u64,
     wheel_sel: usize,
     say_line: String,
     chat_line: String,
@@ -81,11 +91,20 @@ impl App {
             img_aspect: 16.0 / 9.0,
             backdrop_note: String::new(),
             show_appearance: false,
-            status: "Raphael Studio · step 1: the shell (static values)".into(),
+            link: { let c = cc.egui_ctx.clone(); link::start(move || c.request_repaint()) },
+            live: Live { why: "connecting…".into(), ..Live::default() },
+            status: "Raphael Studio · step 2: watching Raphael (tabs still static)".into(),
             renderer,
             t0,
             first_frame: None,
             frames: 0,
+            debug: std::env::args().any(|a| a == "--debug"),
+            frames_reported: 0,
+            input_frames: 0,
+            update_us: 0,
+            spin: std::env::args().any(|a| a == "--spin"),
+            dwm_pacing: !std::env::args().any(|a| a == "--gl-vsync"),
+            frames_report_at: 10,
             wheel_sel: 2,
             say_line: "Yes, Sir. The analysis is complete.".into(),
             chat_line: String::new(),
@@ -327,7 +346,33 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_t = Instant::now();
         self.frames += 1;
+        // frames drawn per 10 s, logged with --debug: the studio should only redraw on input or news.
+        // Also counts the frames that had input, and why egui asked for the next one.
+        if self.debug {
+            if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
+                self.input_frames += 1;
+            }
+            let s = self.t0.elapsed().as_secs();
+            if s >= self.frames_report_at {
+                let cause = ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>().join("; ");
+                let n = (self.frames - self.frames_reported).max(1);
+                log(&format!("debug: {} frames in the last 10 s ({} with input), update() {} us a frame; repaint causes: {cause}", self.frames - self.frames_reported, self.input_frames, self.update_us / n));
+                self.update_us = 0;
+                self.frames_reported = self.frames;
+                self.input_frames = 0;
+                self.frames_report_at = s + 10;
+            }
+            if self.spin {
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs(10));
+            }
+        }
+        while let Ok(ev) = self.link.events.try_recv() {
+            self.live.apply(&ev);
+        }
         let g = self.glass(ctx);
         // the wallpaper, sharp (or softened by Background blur), dimmed, cropped to cover the window
         if let Some(g) = &g {
@@ -349,6 +394,13 @@ impl eframe::App for App {
         if self.tab != self.last_tab {
             self.last_tab = self.tab;
             self.status = self.page().status.to_string();
+        }
+        self.update_us += frame_t.elapsed().as_micros() as u64;
+        // pace frames on the compositor instead of GL vsync: the NVIDIA driver spin-waits in a vsynced swap
+        // (measured: 77 % of a core redrawing at 58 fps, vs 0.6 ms of our own work a frame). DwmFlush
+        // blocks until the next composition without spinning.
+        if self.dwm_pacing {
+            unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
         }
         if self.first_frame.is_none() {
             let ms = self.t0.elapsed().as_millis();
@@ -476,7 +528,12 @@ impl App {
                     let ff = self.first_frame.map(|m| format!("first frame {m} ms")).unwrap_or_default();
                     caption(ui, &format!("{} · {ff}", self.renderer), MUTED, 11.0);
                     ui.add_space(14.0);
-                    caption(ui, "○ Not connected to Raphael (plan B step 2)", theme::WARN, 11.0);
+                    if self.live.up {
+                        let who = if self.live.muted { "● Connected to Raphael · muted" } else { "● Connected to Raphael" };
+                        caption(ui, who, GOOD, 11.0);
+                    } else {
+                        caption(ui, &format!("○ Not connected: {}", self.live.why), theme::WARN, 11.0);
+                    }
                 });
             });
         });
@@ -591,15 +648,32 @@ impl App {
             pane(g, ui, 8, Margin::same(10), |ui| {
                 ui.set_width(ui.available_width());
                 kicker(ui, "LIVE PROCESSES");
-                for (name, what) in [("raphael-agent", "hub"), ("overlay", "Qt · 2D / 3D host"), ("raphael-voice", "F5 · Kokoro · Whisper"), ("Godot renderer", "3D body"), ("raphael-cat", "desktop cat")] {
+                // (name, up?, what it says on the right): from the agent's studio_status
+                let l = &self.live;
+                let pid = |n: &str| l.pid(n).map(|p| format!(" · pid {p}")).unwrap_or_default();
+                let rows: [(&str, Option<bool>, String); 6] = [
+                    ("raphael-agent", Some(l.up), if l.up { format!("hub{}", if l.agent_pid > 0 { format!(" · pid {}", l.agent_pid) } else { String::new() }) } else { "not running".into() }),
+                    ("overlay", l.up.then(|| l.has("overlay")), if l.has("overlay") { format!("connected{}", pid("overlay")) } else { "not connected".into() }),
+                    ("raphael-voice", l.up.then(|| l.has("voice")), if l.has("voice") { format!("connected{}", pid("voice")) } else { "not connected".into() }),
+                    ("Godot renderer", None, "the overlay's child".into()),
+                    ("raphael-cat", l.up.then(|| l.pid("cat").is_some()), if l.pid("cat").is_some() { format!("running{}", pid("cat")) } else { "not running".into() }),
+                    ("Ollama", l.up.then_some(l.ollama), if l.ollama { l.model.clone() } else { "not answering".into() }),
+                ];
+                for (name, up, what) in rows {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
-                        ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.2_f32, FAINT));
+                        match up {
+                            Some(true) => ui.painter().circle_filled(r.center(), 3.5, GOOD),
+                            Some(false) => ui.painter().circle_filled(r.center(), 3.5, theme::WARN),
+                            None => ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.2_f32, FAINT)),
+                        };
                         caption(ui, name, INK, 11.0);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| caption(ui, what, MUTED, 10.0));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| caption(ui, &what, MUTED, 10.0));
                     });
                 }
-                caption(ui, "States arrive with the hub link (step 2).", FAINT, 10.0);
+                if !l.up {
+                    caption(ui, &l.why, FAINT, 10.0);
+                }
             });
             pane(g, ui, 8, Margin::same(10), |ui| {
                 ui.set_width(ui.available_width());
@@ -786,8 +860,8 @@ impl App {
                 let lines = [
                     format!("Backdrop: {}", self.backdrop_note),
                     format!("Renderer: {} · first frame {} ms · {} frames drawn", self.renderer, self.first_frame.unwrap_or(0), self.frames),
-                    "Plan B, step 1: the shell. The tabs show the Figma boards with static values;".to_string(),
-                    "step 2 connects the studio to Raphael's agent, then each tab is wired in turn.".to_string(),
+                    if self.live.up { format!("Hub: connected · {} status updates · clients: {}", self.live.statuses, self.live.clients.join(", ")) } else { format!("Hub: not connected ({})", self.live.why) },
+                    "Plan B step 2: the studio watches Raphael; the tabs are wired one by one from step 3 (voice) on.".to_string(),
                 ];
                 for (i, l) in lines.iter().enumerate() {
                     p.text(pos2(vp.left() + 40.0, vp.top() + 90.0 + i as f32 * 22.0), Align2::LEFT_TOP, l, FontId::proportional(12.0), if i < 2 { INK } else { MUTED });

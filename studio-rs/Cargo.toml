@@ -13,9 +13,13 @@ path = "src/main.rs"
 # glow only: measured lighter than wgpu in step 1 (see main.rs)
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 jpeg-decoder = "0.3"
+serde_json = "1"
+# the hub link (blocking client in its own thread; no async runtime)
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 png = "0.17"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_System_Threading",
     "Win32_UI_Controls_Dialogs",

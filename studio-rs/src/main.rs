@@ -1,11 +1,12 @@
 //! raphael-studio.exe: Raphael Studio (plan B, ~/.claude/plans/raphael-studio-ui.md).
 //! One instance (mutex Local\RaphaelStudio): a second start brings the open window to the front.
-//! `--renderer glow|wgpu` picks the backend (step 1 measures both).
+//! Renderer: glow (measured against wgpu in step 1). Connects to Raphael's agent as `role: "studio"` (link.rs).
 #![windows_subsystem = "windows"]
 
 mod backdrop;
 mod data;
 mod glass;
+mod link;
 mod settings;
 mod shell;
 mod theme;
@@ -55,6 +56,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1600.0, 1000.0])
             .with_min_inner_size([1100.0, 700.0]),
         renderer: eframe::Renderer::Glow,
+        // frames are paced with DwmFlush (shell.rs), not GL vsync, unless --gl-vsync (for comparison)
+        vsync: args.iter().any(|a| a == "--gl-vsync"),
         ..Default::default()
     };
     eframe::run_native("Raphael Studio", options, Box::new(move |cc| Ok(Box::new(shell::App::new(cc, t0, "glow", start)))))
