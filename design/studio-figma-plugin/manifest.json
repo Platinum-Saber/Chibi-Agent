@@ -1,0 +1,9 @@
+{
+  "name": "Raphael Studio · design v1",
+  "id": "raphael-studio-design-local",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}
