@@ -1,0 +1,9 @@
+[package]
+name = "sprites-core"
+version = "0.1.0"
+edition = "2021"
+description = "Sprite-pack image work (decode, bounds, hair dome, walk frames) for Raphael's overlay native module and Raphael Studio"
+publish = false
+
+[dependencies]
+png = "0.17"
