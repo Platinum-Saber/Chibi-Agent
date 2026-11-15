@@ -9,6 +9,7 @@ use std::ptr::null_mut;
 
 use cat::palette::{Coat, Palette};
 use cat::sheet::Sheet;
+use cat::anim::Brain;
 use cat::{place, render};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -23,6 +24,10 @@ const MENU_HOME: usize = 2;
 const MENU_HIDE: usize = 3;
 const DRAG_PX: i32 = 3; // a press that moves less than this is a click, not a drag
 const SPI_SETWORKAREA: u32 = 0x002F;
+const TIMER_ANIM: usize = 1; // one-shot, set to the brain's next deadline
+const TIMER_WORLD: usize = 2; // 1 Hz: cursor nearby (and, later, the background sample)
+const WORLD_MS: u32 = 1_000;
+const NEAR_DIP: i32 = 150; // a cursor this close (96-dpi px from her centre) keeps her awake
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -50,6 +55,11 @@ struct App {
     drag: Option<(i32, i32, i32, i32)>, // cursor and window position at the press
     dragged: bool,
     pixels: Vec<u32>,
+    brain: Brain,
+    t0: std::time::Instant,
+    debug: bool,
+    presents: u32, // frames handed to the window since the last debug report
+    report_at: u64,
 }
 
 thread_local! {
@@ -75,6 +85,41 @@ fn primary() -> ((i32, i32, i32, i32), u32) {
 }
 
 impl App {
+    fn now(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64
+    }
+
+    /// Ask the brain what to show, draw it if it changed, and sleep until its next deadline.
+    fn step(&mut self) {
+        let now = self.now();
+        let (frame, next) = self.brain.update(now);
+        if frame != self.anim {
+            self.anim = frame;
+            self.present();
+        }
+        let wait = (next.saturating_sub(now)).clamp(10, 0x7fff_ffff) as u32;
+        unsafe { SetTimer(self.hwnd, TIMER_ANIM, wait, None) };
+        if self.debug && now >= self.report_at {
+            log(&format!("debug: {} frames in the last 10 s, asleep={}", self.presents, self.brain.asleep()));
+            self.presents = 0;
+            self.report_at = now + 10_000;
+        }
+    }
+
+    /// The 1 Hz tick: is the cursor near her?
+    fn world(&mut self) {
+        let mut p = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut p) };
+        let half = render::side(self.scale) as i32 / 2;
+        let (cx, cy) = (self.pos.0 + half, self.pos.1 + half);
+        let r = NEAR_DIP * self.dpi as i32 / 96;
+        if (p.x - cx).pow(2) + (p.y - cy).pow(2) <= r * r {
+            let now = self.now();
+            self.brain.near(now);
+        }
+        self.step();
+    }
+
     /// Re-read the primary monitor; rescale, and go back home if she's there (or always, with `force`).
     fn place(&mut self, force: bool) {
         let (work, dpi) = primary();
@@ -92,6 +137,7 @@ impl App {
         let side = render::side(self.scale);
         let (row, i) = self.anim;
         let frame = self.sheet.rows.get(row).and_then(|r| r.get(i)).or_else(|| self.sheet.rows[0].first()).copied().unwrap_or([0; 256]);
+        self.presents += 1;
         self.pixels.resize(side * side, 0);
         render::draw(&frame, &self.pal, self.scale, &mut self.pixels);
         unsafe {
@@ -164,6 +210,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             with_app(|a| {
                 a.drag = Some((p.x, p.y, a.pos.0, a.pos.1));
                 a.dragged = false;
+                let now = a.now();
+                a.brain.near(now);
+                a.step();
             });
             SetCapture(hwnd);
             0
@@ -205,6 +254,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             if w as u32 == SPI_SETWORKAREA {
                 with_app(|a| a.place(false));
             }
+            0
+        }
+        WM_TIMER => {
+            match w {
+                TIMER_ANIM => with_app(|a| a.step()),
+                TIMER_WORLD => with_app(|a| a.world()),
+                _ => None,
+            };
             0
         }
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
@@ -258,14 +315,19 @@ fn main() {
         }
         let t0 = std::time::Instant::now();
         let sheet = Sheet::load();
+        let debug = std::env::args().any(|a| a == "--debug");
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 hwnd, sheet, pal: Coat::White.palette(), anim: (0, 0), dpi: 96, scale: 4, pos: (0, 0),
                 at_home: true, drag: None, dragged: false, pixels: Vec::new(),
+                brain: Brain::new(0, seed), t0, debug, presents: 0, report_at: 10_000,
             })
         });
         with_app(|a| a.place(true));
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(hwnd, TIMER_WORLD, WORLD_MS, None);
+        with_app(|a| a.step());
         with_app(|a| log(&format!("up in {} ms: {}x at {} dpi, at {:?}", t0.elapsed().as_millis(), a.scale, a.dpi, a.pos)));
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
