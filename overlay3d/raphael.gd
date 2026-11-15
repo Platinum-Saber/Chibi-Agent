@@ -17,6 +17,9 @@ const Clips = preload("res://clips.gd")
 const Mixamo = preload("res://mixamo.gd")
 const CoatClearance = preload("res://coat_clearance.gd")
 const SOURCES := "res://clip_sources.cfg"
+## Raphael Studio's Animations tab keeps a full copy here (deploy mirrors the app folder, so an edit
+## to the shipped file wouldn't survive); when it exists it is read instead of SOURCES.
+const USER_SOURCES := "ChibiAgent/clip_sources.cfg"
 ## The baked takes, kept between starts: the bake took ~1.1 s of every start (2026-11-15). Its name
 ## carries a hash of everything the bake reads, so any change bakes again.
 const BAKE_CACHE := "user://baked-takes-%s.bin"
@@ -158,15 +161,25 @@ func _add_smile() -> void:
 		_target["smile"] = 0.0
 
 
-## Bake the Mixamo takes named in clip_sources.cfg (skipped with `keyed`: clips.gd only).
+## The clip_sources.cfg in use: the studio's copy in %APPDATA%\ChibiAgent, else the shipped one.
+static func sources_path() -> String:
+	var user := OS.get_environment("APPDATA").path_join(USER_SOURCES)
+	return user if OS.get_environment("APPDATA") != "" and FileAccess.file_exists(user) else SOURCES
+
+
+## Bake the Mixamo takes named in clip_sources.cfg (skipped with `keyed`: clips.gd only). Called
+## again on `clips_reload` (the studio changed the takes): a changed cfg or take bakes again.
 func load_sources(keyed := false) -> void:
 	_sources = {}
 	if keyed:
 		return
 	var cfg := ConfigFile.new()
-	if cfg.load(SOURCES) != OK:
-		push_warning("No %s: keyed clips only" % SOURCES)
+	var src := sources_path()
+	if cfg.load(src) != OK:
+		push_warning("No %s: keyed clips only" % src)
 		return
+	if src != SOURCES:
+		print("RAPHAEL3D clips: reading the studio's %s" % src)
 	var t0 := Time.get_ticks_msec()
 	var cache := BAKE_CACHE % _bake_key(cfg)
 	if _load_baked(cache):

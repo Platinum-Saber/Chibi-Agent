@@ -18,7 +18,7 @@ SAMPLES = [
     p.Command(name="notif_access"),
     p.Command(name="google_signout", arg="a@x.com"),
     p.MemoryItems(items=[(1, "Saber likes tea.")]),
-    p.VoiceTune(engine="kokoro", voice="bf_emma", speed=1.0), p.VoiceSet(engine="f5", voice="", speed=0.9, nfe=8), p.BodyReq(body="3d"), p.CharacterGet(), p.CharacterPatch(patch={"behaviour": {"effects": False}}), p.CharacterState(character={"outfit": "chibi"}, outfit="chibi", body="2d"), p.Command(name="voice_test", arg="Yes, Sir."),
+    p.VoiceTune(engine="kokoro", voice="bf_emma", speed=1.0), p.VoiceSet(engine="f5", voice="", speed=0.9, nfe=8), p.BodyReq(body="3d"), p.CharacterGet(), p.ClipsReload(), p.CharacterPatch(patch={"behaviour": {"effects": False}}), p.CharacterState(character={"outfit": "chibi"}, outfit="chibi", body="2d"), p.Command(name="voice_test", arg="Yes, Sir."),
     p.OutfitReq(outfit="coat"), p.OutfitState(outfit="robe", outfits=["robe", "coat"]),
     p.OutfitState(outfit="robe", outfits=["robe"], ok=False, error="no outfit 'cape'"),
     p.Ptt(down=True), p.Transcript(text="hello", ms=180), p.Speak(utt_id="u", text="Hi.", clip="answer"),

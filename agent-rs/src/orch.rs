@@ -293,6 +293,7 @@ pub fn studio_to_overlay(m: &Value) -> Option<Value> {
         "form" => s("form").filter(|f| f == "chibi" || f == "serious").map(|f| msg("form", json!({"form": f, "sticky": true}))),
         "body" => s("body").filter(|b| b == "2d" || b == "3d").map(|b| msg("body", json!({"body": b}))),
         "character_get" => Some(msg("character_get", json!({}))),
+        "clips_reload" => Some(msg("clips_reload", json!({}))),
         "character_patch" => {
             let p = m.get("patch")?.as_object()?;
             (p.keys().all(|k| k == "behaviour" || k == "outfits")).then(|| msg("character_patch", json!({"patch": p})))
@@ -565,7 +566,8 @@ impl Agent {
                 "text_input" => self.studio_turn.store(true, std::sync::atomic::Ordering::Relaxed),
                 // Step 5 (Character tab): outfit, form, body and her customization go to the overlay,
                 // which checks them (unknown outfits, bad values) and answers with outfit_state / character_state
-                "outfit" | "form" | "body" | "character_get" | "character_patch" => {
+                // Step 7 (Animations tab): its clip changes reach the overlay's 3D renderers
+                "outfit" | "form" | "body" | "character_get" | "character_patch" | "clips_reload" => {
                     if let Some(fwd) = studio_to_overlay(m) {
                         self.hub.send("overlay", fwd);
                     } else {
@@ -1454,6 +1456,7 @@ mod studio_character_tests {
         assert_eq!(studio_to_overlay(&json!({"t": "form", "form": "serious"})).unwrap()["sticky"], true);
         assert!(studio_to_overlay(&json!({"t": "body", "body": "4d"})).is_none());
         assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"voice": {}}})).is_none());
+        assert_eq!(studio_to_overlay(&json!({"t": "clips_reload", "x": 1})).unwrap()["t"], "clips_reload");
         assert!(studio_to_overlay(&json!({"t": "character_patch", "patch": {"behaviour": {"effects": false}}})).is_some());
         assert!(studio_to_overlay(&json!({"t": "quit"})).is_none());
     }

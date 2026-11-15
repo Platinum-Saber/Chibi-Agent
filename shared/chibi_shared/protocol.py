@@ -78,6 +78,12 @@ class BodyReq(Msg):
     body: Literal["2d", "3d"]
 
 
+class ClipsReload(Msg):
+    """Raphael Studio changed her 3D clips (clip_sources.cfg or a new take): the overlay tells its
+    Godot renderers to load them again (raphael.gd load_sources)."""
+    t: Literal["clips_reload"] = "clips_reload"
+
+
 class CharacterGet(Msg):
     """Raphael Studio asks for her customization (answered with `character_state`)."""
     t: Literal["character_get"] = "character_get"
@@ -288,7 +294,7 @@ class Lip(Msg):
 Message = Annotated[
     Union[Hello, Welcome, Quit, MoodReq, FormReq, OutfitReq, Bubble, Hud, Confirm, Cloud, Visibility,
           MoodAck, ConfirmResult, Touch, React, TextInput, FileDrop, Fullscreen, OutfitState, Command, State,
-          MemoryItems, VoiceTune, VoiceSet, BodyReq, CharacterGet, CharacterPatch, CharacterState,
+          MemoryItems, VoiceTune, VoiceSet, BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload,
           Ptt, Transcript, Speak, SpeakState, Stop, Load, Lip],
     Field(discriminator="t"),
 ]

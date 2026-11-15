@@ -276,6 +276,16 @@ class Bridge:
             self.close()
 
     @classmethod
+    def send_all(cls, msg: dict) -> int:
+        """Send a message to every running renderer (Raphael Studio's clips_reload); how many got it."""
+        n = 0
+        for b in list(cls._open.values()):
+            if b.ready:
+                b.send(msg)
+                n += 1
+        return n
+
+    @classmethod
     def close_all(cls) -> None:
         """The overlay is quitting: tell every renderer to go, instead of leaving it to die with
         our job (its link then dropped mid-use, logged as a renderer failure on every quit)."""

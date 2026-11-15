@@ -358,3 +358,23 @@ def test_studio_outfit_keep_and_body(st, monkeypatch, tmp_path):
     m = st.link.states()[-1]
     assert not m.ok and "other body" in m.error
     assert m.body == "2d" and m.kinds == {"robe": "2d", "coat": "2d", "cape": "2d"} and m.form in ("chibi", "serious")
+
+
+def test_studio_clips_reload_reaches_every_renderer(st, monkeypatch):
+    from chibi_overlay import godot3d
+    from chibi_shared.protocol import ClipsReload
+
+    class B:
+        ready = True
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, m):
+            self.sent.append(m)
+
+    a, b, down = B(), B(), B()
+    down.ready = False
+    monkeypatch.setattr(godot3d.Bridge, "_open", {"x": a, "y": b, "z": down})
+    st.on_message(ClipsReload())
+    assert a.sent == b.sent == [{"t": "clips_reload"}] and down.sent == []

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, Confirm, ConfirmResult, FormReq, Hud, Lip, MoodAck,
                                    MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility,
-                                   BodyReq, CharacterGet, CharacterPatch, CharacterState)
+                                   BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload)
 
 from .body import motion, music
 from .body.brain import Brain, Moment, Mood, moment_ms
@@ -660,6 +660,9 @@ class Stage:
             self.send_character_state()
         elif isinstance(msg, CharacterPatch):
             self.patch_character(msg.patch)
+        elif isinstance(msg, ClipsReload):
+            from .godot3d import Bridge
+            log.info("clips from the studio: reloading %d 3D renderer(s)", Bridge.send_all({"t": "clips_reload"}))
         elif isinstance(msg, Hud):
             self.ov.hud = msg if (msg.title or msg.items) else None
         elif isinstance(msg, Confirm):
