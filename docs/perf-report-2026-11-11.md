@@ -363,3 +363,9 @@ From Saber's `voice.log` and `agent.log`:
 - CPU unchanged within noise (190-225 ms/s at 30 fps; process 8.1-10.9 ms a frame against 8.6-9.9); the CPU is in the frame's scripts and springs, not the fill.
 - **Look:** screenshots with alpha match. Her extents and pixel counts are identical for the three Sleep takes (forced with `--take`), and Sit; soft edges match (edge RGB 44.6/48.8/58.5 against 43.8/48.5/58.9) once the box blends premultiplied (mixed again they went dark: 27/30/36).
 - **Live, deployed (2026-11-15):** Godot 550 MB private (804 MB before); Saber checked every pose: nothing clipped. Kept.
+
+### Step 6, the rest: start-up and the overlay's memory (2026-11-15)
+- **Start, live (11:41 start, logs):** agent ready 0.01 s → overlay connected 2.1 s after it was started → 3D renderer ready 4.0 s later (6.1 s in all; the 12.6 s of 2026-11-11 was the Python agent's start). Voice connected 1.2 s after the agent.
+- **Godot's 4 s** (offscreen, `--seconds=0.5`, wall time, 2 runs each): 4.3-4.7 s with the Mixamo takes, 3.2-3.3 s with `--source=keyed`. The bake of every take at load is 1.0-1.4 s; the rest is the engine and the model.
+- **Overlay memory (live 357 MB, 3D body):** no sprite pack is loaded in 3D mode (her puppet is the Godot model). A bare PySide6 app with one transparent QOpenGLWidget (deployed overlay venv, one OpenBLAS thread): imports 26 MB, the window shown 224 MB at 2560×1439 against 116 MB at 520×1000. So ~200 MB is the GL driver's for a full-monitor transparent window, and ~130 MB is the overlay's own.
+- **Candidates:** a disk cache of the baked takes (−1.0-1.4 s at each start, invalidated by the take files and her skeleton); a smaller overlay window (~−100 MB, but its panels, bubbles and walking span the monitor: a redesign). Neither done yet.
