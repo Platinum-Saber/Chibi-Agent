@@ -214,5 +214,11 @@ It runs only while the Character tab shows a 3D outfit and ends with the tab, th
 (a kill-on-close job; it also quits when its link drops). Step 0's baseline (the overlay with Customize
 opened) still needs Saber, so the decision rule isn't applied yet; Saber already OK'd a second Godot.
 
+## Raphael Studio's Animations tab (plan B step 7, 2026-11-15)
+- **Rebake after Save** (clips_reload, every take: the bake cache key covers the whole cfg): 1.15-1.24 s
+  in the preview's Godot, the same as a cold bake (1.16 s). Per-take cache entries aren't worth it.
+- **Importing one new FBX** (`godot --headless --import` on the project): 8.9-9.2 s. A take in a
+  subfolder (`anims/mixamo/<group>/`) imports and bakes like the flat ones.
+
 ## The overlay's startup crash (fixed 2026-11-08)
 Windows' error reports showed the overlay crashing at one address: `Qt6Gui.dll+0x27d9cd` (7 times since 2026-10-31; twice `Qt6Core.dll+0x18c1bd`). Matched against the DLL's exports with `dumpbin`, that address is in QRhi, Qt 6's layer for compositing a `QOpenGLWidget`. Faulthandler (now on) showed the main thread inside Qt's event loop. Every crash came about 1 s after the overlay logged "following her to \.\DISPLAY1": the window was created on the primary monitor (2560×1440) and moved to her home on the second one (1920×1080) right after calibrating, as it faded in. The window now starts on the monitor under her home spot (`MonitorWindow.screen_at_feet`), so there's no screen change at startup. Verified live: 6 starts in a row (5 forced overlay restarts), all on her home monitor, with no crash reports. Before the fix, 3 of 4 starts crashed that evening.

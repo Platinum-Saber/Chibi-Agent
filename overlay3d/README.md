@@ -66,6 +66,7 @@ X:/Blender/blender.exe -b "D:/Character Design/output/3d/teen/vrm-appearance/v01
   - **Variety:** a slot with several takes plays a random one each time it starts or loops, which keeps talking and idling varied.
   - **Fallback:** a slot without takes plays its keyed clip.
   - **Adding a take:** download it from Mixamo (FBX, Without Skin, 30 fps, In Place for walks), copy it to `anims/mixamo/`, and list it under a slot.
+  - **From Raphael Studio:** its Animations tab edits a copy at `%APPDATA%\ChibiAgent\clip_sources.cfg` (read instead of the shipped file when it exists, so a redeploy keeps it), adds FBX takes into grouped folders `anims/mixamo/<group>/` (then imports the project headless) and sends `clips_reload`, so she bakes them again without a restart (~1.2 s).
   - **Comparing:** `--source=keyed` turns Mixamo off.
 - **Keyed clips:** `clips.gd` holds the fallback clips, keyed in code:
   - moods: Idle, Talk, Think, Analyse, Notice, Happy, Surprised, Pout, Upset, Held, Fall, Land, Dizzy, Walk, Sleep, Sit, DanceVibe, DanceExcited;
