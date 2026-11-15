@@ -83,6 +83,28 @@ struct App {
     hidden: bool, // a fullscreen app covers her monitor
 }
 
+/// The lower-case exe name of a window's process ("" when it can't be read).
+fn exe_of(h: HWND) -> String {
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, &mut pid);
+        let ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if ph.is_null() {
+            return String::new();
+        }
+        let mut buf = [0u16; 260];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(ph, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) != 0;
+        CloseHandle(ph);
+        if !ok {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        path.rsplit('\\').next().unwrap_or("").to_lowercase()
+    }
+}
+
 fn class_of(h: HWND) -> String {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32) };
@@ -140,7 +162,12 @@ impl App {
             if fg.is_null() || fg == self.hwnd {
                 return false;
             }
-            if matches!(class_of(fg).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            // the same rule as the overlay's env.fullscreen_app: shell windows and the screen snip don't count
+            if matches!(class_of(fg).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+                | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow") {
+                return false;
+            }
+            if matches!(exe_of(fg).as_str(), "snippingtool.exe" | "screenclippinghost.exe" | "screensketch.exe") {
                 return false;
             }
             let (mf, mc) = (MonitorFromWindow(fg, MONITOR_DEFAULTTONULL), MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTOPRIMARY));
@@ -161,6 +188,12 @@ impl App {
     fn fullscreen_check(&mut self) -> bool {
         let fs = self.fullscreen_in_front();
         unsafe {
+            if self.debug && (fs || self.hidden) {
+                let fg = GetForegroundWindow();
+                let mut r: RECT = std::mem::zeroed();
+                GetWindowRect(fg, &mut r);
+                log(&format!("debug: foreground {} {:?} ({},{})-({},{}) fullscreen={fs}", class_of(fg), fg, r.left, r.top, r.right, r.bottom));
+            }
             if fs && !self.hidden {
                 self.hidden = true;
                 ShowWindow(self.hwnd, SW_HIDE);
