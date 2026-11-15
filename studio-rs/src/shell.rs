@@ -37,6 +37,13 @@ pub struct App {
     char_tex: Option<(std::path::PathBuf, TextureHandle, u128)>, // the 2D preview: image, texture, ms to load
     demo_character: bool,
     char_ribbon_sword: bool,
+    p3d: Option<crate::preview3d::Preview3d>,
+    p3d_failed: Option<((std::path::PathBuf, std::path::PathBuf), String)>, // don't retry a key that failed
+    p3d_yaw: f32,
+    p3d_wire: bool,
+    p3d_rect: Option<Rect>, // where the Godot window goes this frame (points), set by the viewport
+    overlay3d: Option<std::path::PathBuf>,
+    studio_hwnd: isize,
     demo_say: bool,
     demo_agent: bool,
     status: String,
@@ -53,6 +60,10 @@ pub struct App {
     frames_report_at: u64,
     wheel_sel: usize,
 }
+
+/// The 3D preview's frame rate with the studio focused / not (measured in plan B step 6).
+const PREVIEW_FPS: u32 = 30;
+const PREVIEW_FPS_AWAY: u32 = 5;
 
 pub fn log(msg: &str) {
     use std::io::Write;
@@ -83,6 +94,9 @@ pub struct Start {
     pub demo_say: bool, // testing: once connected, pick Kokoro and press Say (the buttons' own code)
     pub demo_agent: bool, // testing: once connected, change two settings and send a test turn (the tab's own code)
     pub demo_character: bool, // testing: once the overlay answered, change the height and the form (the tab's own code)
+    pub overlay3d: Option<String>, // testing: the overlay3d project for the 3D preview instead of the app's
+    pub yaw: Option<f32>,          // testing: turn the 3D preview this many degrees
+    pub view: Option<usize>,       // testing: the opening tab's document view (Character: 2 = Wireframe)
 }
 
 impl App {
@@ -108,6 +122,13 @@ impl App {
             char_tex: None,
             demo_character: false,
             char_ribbon_sword: true,
+            p3d: None,
+            p3d_failed: None,
+            p3d_yaw: 0.0,
+            p3d_wire: false,
+            p3d_rect: None,
+            overlay3d: None,
+            studio_hwnd: 0,
             demo_say: false,
             demo_agent: false,
             status: "Raphael Studio · Voice, Agent and Character are live; Animations and Wheel come next".into(),
@@ -134,6 +155,11 @@ impl App {
         app.demo_say = start.demo_say;
         app.demo_agent = start.demo_agent;
         app.demo_character = start.demo_character;
+        app.overlay3d = start.overlay3d.map(std::path::PathBuf::from);
+        app.p3d_yaw = start.yaw.unwrap_or(0.0);
+        if let (Some(v), Some(i)) = (start.view, Tab::ALL.iter().position(|&t| t == app.tab)) {
+            app.pages[i].view = v;
+        }
         app
     }
 
@@ -640,8 +666,10 @@ impl eframe::App for App {
         }
         self.left(ctx, g);
         self.right(ctx, g);
+        self.p3d_rect = None;
         self.centre(ctx, g);
         self.appearance(ctx);
+        self.drive_preview3d(ctx);
         if self.tab != self.last_tab {
             self.last_tab = self.tab;
             self.status = self.page().status.to_string();
@@ -957,8 +985,16 @@ impl App {
                 ("WEARING".into(), if w.outfit.is_empty() { "—".into() } else { w.outfit.clone() }, format!("{} · {}", if w.body.is_empty() { "?" } else { &w.body }, if w.form.is_empty() { "chibi" } else { &w.form })),
                 ("HEIGHT".into(), format!("{} dip", look.height), format!("{} (selected)", c.selected)),
                 ("WALK".into(), format!("{} dip/s", look.walk), "walking home, wandering".into()),
-                ("PREVIEW".into(), self.char_tex.as_ref().map(|t| format!("{} ms", t.2)).unwrap_or_else(|| "—".into()),
-                 if rig.kind == "sprites" { "image decode + scale".into() } else { format!("{} rig: step 6", if rig.kind.is_empty() { "no" } else { &rig.kind }) }),
+                if rig.kind == "godot" {
+                    match &self.p3d {
+                        Some(g) if g.ready() => ("3D PREVIEW".into(), g.private_mb().map(|m| format!("{m:.0} MB")).unwrap_or_else(|| "—".into()), format!("Godot private · open {} ms", g.open_ms.unwrap_or(0))),
+                        Some(_) => ("3D PREVIEW".into(), "…".into(), "Godot starting".into()),
+                        None => ("3D PREVIEW".into(), "off".into(), "no Godot running".into()),
+                    }
+                } else {
+                    ("PREVIEW".into(), self.char_tex.as_ref().map(|t| format!("{} ms", t.2)).unwrap_or_else(|| "—".into()),
+                     if rig.kind == "sprites" { "image decode + scale".into() } else { format!("{} rig: no preview", if rig.kind.is_empty() { "no" } else { &rig.kind }) })
+                },
             ];
         }
         if self.tab == Tab::Agent {
@@ -1103,6 +1139,7 @@ impl App {
         self.character.refresh_moods();
         self.character.sync_edit();
         let up = self.live.up;
+        let mut yaw = self.p3d_yaw;
         egui::SidePanel::right("scene").exact_width(284.0).resizable(false).frame(egui::Frame::NONE.inner_margin(Margin::same(6))).show_separator_line(false).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let c = &mut self.character;
@@ -1194,6 +1231,11 @@ impl App {
                 });
                 c.mood = mood;
                 c.form = form;
+                if c.rig().map(|r| r.kind == "godot").unwrap_or(false) {
+                    row(ui, "Turn", &mut |ui| {
+                        ui.add(egui::Slider::new(&mut yaw, 0.0..=359.0).suffix("°"));
+                    });
+                }
                 let has = c.character.is_some();
                 if let Some(e) = c.edit.as_mut() {
                     row(ui, "Height", &mut |ui| {
@@ -1220,6 +1262,7 @@ impl App {
                 }
             });
         });
+        self.p3d_yaw = yaw;
         if ctx.dragged_id().is_none() && up {
             send.extend(self.character.changes());
         }
@@ -1233,7 +1276,10 @@ impl App {
 
     /// The Character viewport: the selected outfit's 2D preview (its sprite pack image for the mood),
     /// or a note for 3D and other rigs (step 6).
-    fn character_view(&mut self, ctx: &egui::Context, p: &egui::Painter, vp: Rect) {
+    fn character_view(&mut self, ctx: &egui::Context, p: &egui::Painter, vp: Rect, resp: &egui::Response) {
+        if self.character.rig().map(|r| r.kind == "godot").unwrap_or(false) {
+            return self.character_view_3d(p, vp, resp);
+        }
         let want = self.character.preview_path();
         if want.as_ref() != self.char_tex.as_ref().map(|t| &t.0) {
             self.char_tex = None;
@@ -1275,6 +1321,114 @@ impl App {
         p.text(pos2(vp.left() + 12.0, vp.bottom() - 30.0), Align2::LEFT_BOTTOM, caption, FontId::proportional(10.5), MUTED);
     }
 
+
+    /// A 3D outfit in the Character viewport: the second Godot's window covers its middle (placed by
+    /// drive_preview3d); here only what's around it, and dragging turns her.
+    fn character_view_3d(&mut self, p: &egui::Painter, vp: Rect, resp: &egui::Response) {
+        if resp.dragged() {
+            self.p3d_yaw = (self.p3d_yaw + resp.drag_delta().x * 0.5).rem_euclid(360.0);
+        }
+        if resp.double_clicked() {
+            self.p3d_yaw = 0.0;
+        }
+        let inner = Rect::from_min_max(pos2(vp.left() + 1.0, vp.top() + 50.0), pos2(vp.right() - 1.0, vp.bottom() - 46.0));
+        self.p3d_rect = Some(inner);
+        let state = match (&self.p3d, &self.p3d_failed) {
+            (Some(g), _) if g.ready() => String::new(),
+            (Some(g), _) if !g.failed.is_empty() => format!("The 3D preview failed: {}", g.failed),
+            (Some(_), _) => "Starting the 3D preview (a second Godot)…".into(),
+            (None, Some((_, why))) => format!("The 3D preview failed: {why}"),
+            (None, None) if self.character.godot_exe.is_empty() => "No [overlay] godot_exe in config.toml: no 3D preview".into(),
+            (None, None) => "The 3D preview starts while this tab shows a 3D outfit".into(),
+        };
+        if !state.is_empty() {
+            figure(p, inner.center().x, inner.bottom() - 20.0, inner.height() * 0.7, 0.35);
+            p.text(pos2(inner.center().x, inner.top() + 20.0), Align2::CENTER_TOP, state, FontId::proportional(12.0), MUTED);
+        }
+        let mood = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+        let caption = format!("{} · {} · {} ({} / {}) · turned {:.0}° (drag to turn, double-click to face front)", self.character.selected, self.character.form, mood.0, mood.1, mood.2, self.p3d_yaw);
+        p.text(pos2(vp.left() + 12.0, vp.bottom() - 30.0), Align2::LEFT_BOTTOM, caption, FontId::proportional(10.5), MUTED);
+    }
+
+    /// Start, place, drive and stop the second Godot: it runs while the Character tab shows a 3D outfit,
+    /// hides under the Appearance dialog, and ends when the tab or the outfit changes (another model
+    /// restarts it) or the studio closes.
+    fn drive_preview3d(&mut self, ctx: &egui::Context) {
+        let rig = if self.tab == Tab::Character { self.character.rig().filter(|r| r.kind == "godot") } else { None };
+        let key = rig.as_ref().and_then(|r| {
+            let model = std::path::Path::new(&r.path);
+            let project = self.overlay3d.clone().or_else(|| model.parent()?.parent().map(|p| p.to_path_buf()))?;
+            Some((project, std::path::PathBuf::from(model.file_name()?)))
+        });
+        let Some(key) = key.filter(|_| !self.character.godot_exe.is_empty()) else {
+            self.p3d = None;
+            return;
+        };
+        if self.p3d.as_ref().map(|g| g.key != key).unwrap_or(false) {
+            self.p3d = None;
+        }
+        if self.p3d.is_none() && self.p3d_failed.as_ref().map(|f| f.0 != key).unwrap_or(true) {
+            let c = theme::viewport();
+            match crate::preview3d::Preview3d::start(std::path::Path::new(&self.character.godot_exe), &key.0, &key.1.to_string_lossy(), [c.r().saturating_sub(2), c.g().saturating_sub(3), c.b().saturating_sub(4)]) {
+                Ok(g) => {
+                    log(&format!("3D preview: Godot started (pid {}) for {}", g.pid(), key.1.display()));
+                    self.p3d = Some(g);
+                }
+                Err(e) => {
+                    log(&format!("3D preview: {e}"));
+                    self.p3d_failed = Some((key.clone(), e));
+                }
+            }
+            self.p3d_wire = false;
+        }
+        let Some(g) = self.p3d.as_mut() else { return };
+        if self.studio_hwnd == 0 {
+            // not on the first frame: the window isn't visible yet
+            self.studio_hwnd = crate::preview3d::own_window();
+        }
+        if self.studio_hwnd == 0 && !g.ready() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return; // keep Godot's hello until there's a window to put it in
+        }
+        let was_ready = g.ready();
+        if g.poll(self.studio_hwnd) {
+            if g.ready() && !was_ready {
+                log(&format!("3D preview: Godot ready {} ms after start ({:.2} m tall)", g.open_ms.unwrap_or(0), g.height_m));
+            }
+            if !g.failed.is_empty() {
+                log(&format!("3D preview: {}", g.failed));
+                self.p3d_failed = Some((key, g.failed.clone()));
+                self.p3d = None;
+                return;
+            }
+            ctx.request_repaint();
+        }
+        if !g.ready() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100)); // until it says hello
+            return;
+        }
+        match self.p3d_rect.filter(|_| !self.show_appearance) {
+            Some(r) => {
+                let ppp = ctx.pixels_per_point();
+                let px = (r.left() * ppp).round() as i32;
+                let py = (r.top() * ppp).round() as i32;
+                let pw = (r.width() * ppp).round() as i32;
+                let ph = (r.height() * ppp).round() as i32;
+                g.place((px, py, pw, ph));
+                let (_, motion, expression) = self.character.moods.iter().find(|m| m.0 == self.character.mood).cloned().unwrap_or_default();
+                let motion = if motion.is_empty() { "Idle".to_string() } else { motion };
+                // 30 fps while the studio has focus, 5 behind other windows (Godot's CPU follows its frame rate)
+                let fps = if ctx.input(|i| i.viewport().focused.unwrap_or(true)) { PREVIEW_FPS } else { PREVIEW_FPS_AWAY };
+                g.send(&crate::preview3d::frame(pw as f32, ph as f32, 0.86, &motion, &expression, self.p3d_yaw, fps));
+                let wire = Tab::ALL.iter().position(|&t| t == Tab::Character).map(|i| self.pages[i].view == 2).unwrap_or(false);
+                if wire != self.p3d_wire {
+                    self.p3d_wire = wire;
+                    g.send(&serde_json::json!({"t": "view", "wireframe": wire}));
+                }
+            }
+            None => g.hide(),
+        }
+    }
 
     fn send_test_turn(&mut self) {
         if !self.live.up {
@@ -1603,7 +1757,7 @@ impl App {
                 }
             }
             Tab::Character if self.character.worn.is_some() || !self.character.rigs.is_empty() => {
-                self.character_view(ui.ctx(), &p, vp);
+                self.character_view(ui.ctx(), &p, vp, resp);
             }
             Tab::Character => {
                 let h = vp.height() * 0.62;

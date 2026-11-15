@@ -111,7 +111,10 @@ fn character_config(cfg: &serde_json::Value, root: &std::path::Path) -> serde_js
             outfits.insert(name.clone(), json!({"chibi": rig(&s(o, "chibi_rig"), &cm), "serious": rig(&s(o, "serious_rig"), &sm)}));
         }
     }
-    json!({"outfits": outfits, "start": s(&ov, "outfit"), "bodies": ov.get("bodies").cloned().unwrap_or(json!({}))})
+    // the studio's 3D preview starts its own Godot (plan B step 6)
+    let godot = s(&ov, "godot_exe");
+    json!({"outfits": outfits, "start": s(&ov, "outfit"), "bodies": ov.get("bodies").cloned().unwrap_or(json!({})),
+           "godot_exe": if godot.is_empty() { godot } else { abs(&godot) }})
 }
 
 /// Raphael Studio's status (Agent::studio_status) with Ollama checked first.

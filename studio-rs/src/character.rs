@@ -44,6 +44,7 @@ pub struct CharacterTab {
     sent: Option<Look>,                        // what Raphael has (or was last sent)
     edit_for: String,                          // the outfit `edit` belongs to
     pub note: String,
+    pub godot_exe: String, // [overlay] godot_exe, for the 3D preview
 }
 
 /// The look settings the Properties pane edits: the selected outfit's tweaks and her panel font size.
@@ -143,6 +144,7 @@ impl CharacterTab {
             Some("studio_character") => {
                 self.rigs.clear();
                 self.order.clear();
+                self.godot_exe = m["godot_exe"].as_str().unwrap_or("").into();
                 let rig = |v: &Value| Rig {
                     kind: v["kind"].as_str().unwrap_or("").into(),
                     path: v["path"].as_str().unwrap_or("").into(),

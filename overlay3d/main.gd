@@ -8,6 +8,9 @@ extends Node3D
 ## clip, expression, Live2D-style params, gaze. This sends back a hull around her in window
 ## px, which the overlay hit-tests for clicks. Brain, physics, input and her panels all
 ## stay in the overlay.
+## With `--studio-preview=RRGGBB` the same link comes from Raphael Studio (studio-rs/src/preview3d.rs),
+## which embeds this window as a child of its viewport: an opaque background of that colour, not on
+## top, and a `view` message for the Wireframe toggle.
 ##
 ## Preview (no `--renderer`): a 520x1000 window bottom-right for checks and screenshots. It
 ## never takes focus (no_focus: the overlay's fullscreen watcher must not mistake it for a
@@ -104,6 +107,8 @@ func _ready() -> void:
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
 
+	if args.has("studio-preview"):
+		RenderingServer.set_debug_generate_wireframes(true)  # before any mesh loads (the Wireframe view)
 	var path: String = args.get("model", DEFAULT_MODEL)
 	if not ResourceLoader.exists(path):
 		push_error("No model at %s. Export it first (overlay3d/README.md)." % path)
@@ -133,6 +138,12 @@ func _ready() -> void:
 			_prop_meshes.append_array(prop.find_children("*", "MeshInstance3D", true, false))
 	_crop_setup()
 	_quality()
+	if args.has("studio-preview"):
+		var w := get_window()
+		w.always_on_top = false
+		w.transparent = false
+		get_viewport().transparent_bg = false
+		RenderingServer.set_default_clear_color(Color.html(args["studio-preview"]))
 
 	if args.has("renderer"):
 		_link = StreamPeerTCP.new()
@@ -284,6 +295,8 @@ func _on_message(msg: Dictionary) -> void:
 			_set_fps(int(msg.get("fps", 60)))
 		"fps":  # the overlay hid this window
 			_set_fps(int(msg.get("fps", 60)))
+		"view":  # Raphael Studio's view toggles
+			_sub.debug_draw = Viewport.DEBUG_DRAW_WIREFRAME if msg.get("wireframe", false) else Viewport.DEBUG_DRAW_DISABLED
 		"quit":
 			get_tree().quit()
 
