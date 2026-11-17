@@ -6,15 +6,8 @@
 mod backdrop;
 mod data;
 mod glass;
-mod link;
-mod voice;
-mod agent;
-mod character;
-mod clipcfg;
-mod anims;
-mod wheel;
 mod preview3d;
-mod settings;
+pub use studio_core::{agent, anims, character, clipcfg, link, settings, voice, wheel};
 mod shell;
 mod theme;
 

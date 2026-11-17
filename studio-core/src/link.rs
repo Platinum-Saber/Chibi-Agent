@@ -119,7 +119,7 @@ fn run(ev: Sender<Event>, out: Receiver<Value>, repaint: impl Fn()) {
             Err(why) => why,
         };
         if reason != last_down {
-            crate::shell::log(&format!("hub: {reason}"));
+            crate::log(&format!("hub: {reason}"));
             if ev.send(Event::Down(reason.clone())).is_err() {
                 return;
             }
@@ -146,7 +146,7 @@ fn session(ev: &Sender<Event>, out: &Receiver<Value>, repaint: &impl Fn()) -> Re
                 let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                 if v.get("t").and_then(|x| x.as_str()) == Some("welcome") {
                     welcomed = true;
-                    crate::shell::log("hub: connected to Raphael's agent");
+                    crate::log("hub: connected to Raphael's agent");
                     if ev.send(Event::Up).is_err() {
                         return Ok(());
                     }

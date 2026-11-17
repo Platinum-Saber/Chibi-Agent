@@ -1,0 +1,13 @@
+[package]
+name = "studio-core"
+version = "0.1.0"
+edition = "2021"
+description = "Raphael Studio's logic without a UI: the hub link, clip_sources editing, the wheel, voice/agent/character data"
+publish = false
+
+[dependencies]
+serde_json = "1"
+sprites-core = { path = "../sprites-core" }
+toml = { version = "0.8", features = ["preserve_order"] }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+png = "0.17"

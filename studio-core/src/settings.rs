@@ -4,6 +4,9 @@
 
 use std::path::PathBuf;
 
+/// How many glass tints the UI offers (glacier, iris, sea glass).
+pub const TINT_COUNT: usize = 3;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub backdrop: Option<PathBuf>, // None: Windows' wallpaper
@@ -37,7 +40,7 @@ impl Settings {
                 "dim" => s.dim = v.parse::<f32>().unwrap_or(s.dim).clamp(0.0, 0.9),
                 "blur" => s.blur = v.parse().unwrap_or(s.blur).min(30),
                 "refraction" => s.refraction = v.parse::<f32>().unwrap_or(s.refraction).clamp(0.0, 1.0),
-                "tint" => s.tint = v.parse().unwrap_or(s.tint).min(crate::glass::TINTS.len() - 1),
+                "tint" => s.tint = v.parse().unwrap_or(s.tint).min(TINT_COUNT - 1),
                 "opaque" => s.opaque = v == "true",
                 "reduce_motion" => s.reduce_motion = v == "true",
                 "msaa" => s.msaa = v.parse().ok().filter(|m| [0, 2, 4, 8].contains(m)).unwrap_or(s.msaa),

@@ -79,14 +79,9 @@ const PREVIEW_FPS: u32 = 30;
 const PREVIEW_FPS_AWAY: u32 = 5;
 
 pub fn log(msg: &str) {
-    use std::io::Write;
-    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ChibiAgent").join("logs")) else { return };
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("studio.log")) {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let _ = writeln!(f, "{t} {msg}");
-    }
+    studio_core::log(msg)
 }
+
 
 /// Which plan B step wires a tab's actions (for the "not wired yet" status line).
 fn step_of(tab: Tab) -> u8 {
