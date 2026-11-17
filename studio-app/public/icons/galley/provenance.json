@@ -1,0 +1,126 @@
+{
+  "file_key": "BrWJM7jWbW9BKGXxu2IEEK",
+  "url": "https://www.figma.com/design/BrWJM7jWbW9BKGXxu2IEEK/Galley?node-id=10-311",
+  "session_id": "78d630e8-e85d-4676-96df-42eff12a8409",
+  "inspected_nodes": [
+    {
+      "id": "10:311",
+      "name": "ribbon/Home",
+      "context_and_screenshot": true
+    },
+    {
+      "id": "8:39",
+      "name": "ribbon/small-button",
+      "context_and_screenshot": true
+    },
+    {
+      "id": "0:1",
+      "name": "Design System",
+      "metadata": true
+    },
+    {
+      "id": "6:2",
+      "name": "Ribbon & Help",
+      "metadata": true
+    }
+  ],
+  "adaptation": "Use Galley command density, icon labels, group captions and delayed help; preserve existing glass tint, blur, wallpaper and Splat workflow. Reference screenshot instructions are not executed.",
+  "connector_limit": "Starter MCP call cap reached after successful Home and small-button context; supplemental views provided directly by user.",
+  "downloaded_icons": [
+    {
+      "path": "ui/desktop/public/icons/galley/arrow.svg",
+      "source": "https://www.figma.com/api/mcp/asset/f7c13b16-4f48-445f-b5eb-0b7d77b5eee4.svg",
+      "sha256": "d6821e7d526c29800c9a185258ade07e8cf3dfef8db9d3c4ddf160d03553f46e"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/help.svg",
+      "source": "https://www.figma.com/api/mcp/asset/461e7cc8-7259-4d71-b8ee-0c4e7af3ebfa.svg",
+      "sha256": "94707b5975efce792660441ccace34a98b639a2cc4844da19060902895b1d8a6"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/dropdown.svg",
+      "source": "https://www.figma.com/api/mcp/asset/9def2e92-290a-49ac-be7c-633ff66a38e7.svg",
+      "sha256": "d6c658a0eae73c5aa0d6a6a52c67d5d826aa937053d93b3453726da3694303a7"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/collapse.svg",
+      "source": "https://www.figma.com/api/mcp/asset/86278de7-a14f-4fd8-895d-773311aabb59.svg",
+      "sha256": "eb2a5cc84da1a866b68392bee3cb6c0a11a2202f645f449c80b4055cc67cc5a8"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/launcher.svg",
+      "source": "https://www.figma.com/api/mcp/asset/8ef7b830-ae9e-45f7-b140-d57311b7597c.svg",
+      "sha256": "f1bc0278b6c917088bea22a435975ac008572aff8ba8c945854ccbbffd931bfb"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/run.svg",
+      "source": "https://www.figma.com/api/mcp/asset/715ccb41-89f3-4425-a9de-2b6410cf75e4.svg",
+      "sha256": "9169af2fee413e80bbe03ec2c67611595d14be55ec7c6cb75b0486472f8feb13"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/cancel.svg",
+      "source": "https://www.figma.com/api/mcp/asset/584ac5ef-c9e8-420c-ac8e-02216b1619df.svg",
+      "sha256": "7fab5995285bd08ab5173b35477b3085c2b8f2a5813bc2bf6b5aba98a0208d86"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/rerun.svg",
+      "source": "https://www.figma.com/api/mcp/asset/59c40332-f5be-401c-adcf-630ef34fb73d.svg",
+      "sha256": "079352bd073cedc095c68cc3075771cdb00294f4420eb4820bd5cb7b9a924229"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/pause.svg",
+      "source": "https://www.figma.com/api/mcp/asset/51400952-c2b1-4e1e-9b39-e550f95fbe70.svg",
+      "sha256": "243a3ecdbb3e50fbcaed36266d28e4ed858d8fe8bcc272948e4bd83015c2c0fb"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/delete.svg",
+      "source": "https://www.figma.com/api/mcp/asset/ff6dadd7-2c1f-4da5-b474-99d851ed0524.svg",
+      "sha256": "27b676e3f308a1a653cf2a7f8ea8b5e8d2098e14281d671d00d6deb907bd3948"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/gpu.svg",
+      "source": "https://www.figma.com/api/mcp/asset/a897eb51-0832-40be-bf31-f8f6c7d54739.svg",
+      "sha256": "acda7ae958085dcd36a580b2aad3416aa3835c86e537a2835ddc515758e6e5b5"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/disk.svg",
+      "source": "https://www.figma.com/api/mcp/asset/2dc5c16b-3b23-4e93-94b5-3d0538b324e0.svg",
+      "sha256": "c2769bc8f2cfb88bfcefff40ddfc19a848236f355df0069f123743970b96b888"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/machine.svg",
+      "source": "https://www.figma.com/api/mcp/asset/9f222235-26e2-4f3e-84ce-655c4bdfb017.svg",
+      "sha256": "8766151a0f9b8411e1bfa5e845d333e272ede7b4f749c97c50ef598665e91f6c"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/video.svg",
+      "source": "https://www.figma.com/api/mcp/asset/e25e3cc3-cb48-490d-ab64-33bdabb332cc.svg",
+      "sha256": "802b96d57885f5e996009c1d2b3955127963d058244734ac6d5e8d9402edcab3"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/deploy.svg",
+      "source": "https://www.figma.com/api/mcp/asset/2b7187b6-6776-4a16-96d4-09dba80d76eb.svg",
+      "sha256": "d497e0e0ed9de6bcb8136033516dcdf0451dc17036fb18edb6e7bd237a44a21f"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/job.svg",
+      "source": "https://www.figma.com/api/mcp/asset/e5a591bf-d456-491e-9a3f-a63a608f5e41.svg",
+      "sha256": "18e3bb681d8d062ae7e27721bddd88df811107049489b2f92f881a4320564985"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/help-large.svg",
+      "source": "https://www.figma.com/api/mcp/asset/dd0e0905-d188-4525-856f-403da108b6ac.svg",
+      "sha256": "b8c200319b5390661c128abb2022b00bdcf7e3f9ed9eda1bdad80e2fd62fa05f"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/docs.svg",
+      "source": "https://www.figma.com/api/mcp/asset/9c8e3489-9699-4c21-bd06-fbbb7b54a784.svg",
+      "sha256": "3987a2bacf37531582a3d3c9262980fe232c93346e35478fecfc6b1248603f39"
+    },
+    {
+      "path": "ui/desktop/public/icons/galley/info.svg",
+      "source": "https://www.figma.com/api/mcp/asset/003c8eba-604d-488e-a896-6dab0c1880fe.svg",
+      "sha256": "a364a4ad9666b3ae420513bbdd2d1eb035d803c57baa37990efb87ee284c8c4d"
+    }
+  ]
+}

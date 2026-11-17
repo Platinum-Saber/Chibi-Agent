@@ -1,0 +1,47 @@
+// Icon and delayed-help decoration for every command button, from Splat to Model's commands.ts.
+// Icons are local coloured SVGs (public/icons) that read on both themes.
+const galley = (name: string) => `/icons/galley/${name}.svg`;
+const custom = (name: string) => `/icons/${name}.svg`;
+type Command = { icon: string; help: string; shortcut?: string };
+const commands: Record<string, Command> = {
+  appearance: { icon: custom('colour'), help: 'Adjust the theme, glass tint, blur, refraction and background image.' },
+  'wallpaper-default': { icon: custom('frame'), help: 'Use your Windows wallpaper as the studio background again.' },
+  reload: { icon: galley('rerun'), help: 'Reload the studio page (the link to Raphael stays up).' },
+  home: { icon: galley('info'), help: 'The studio and Raphael at a glance.' },
+  character: { icon: custom('mesh'), help: 'Her outfits, bodies, forms and look.' },
+  voice: { icon: galley('video'), help: 'Her voice: engine, voice, speed and test lines.' },
+  animations: { icon: galley('run'), help: 'Her 3D clip slots and Mixamo takes.' },
+  wheel: { icon: custom('boxes'), help: 'The pose wheel’s 8 slots.' },
+  agent: { icon: galley('gpu'), help: 'The chat model and its settings.' },
+};
+const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+export function installCommands() {
+  const help = document.createElement('div'); help.id = 'command-help'; help.role = 'tooltip'; help.hidden = true; document.body.append(help);
+  let timer: ReturnType<typeof setTimeout>;
+  let anchor: HTMLButtonElement | null = null;
+  const hide = () => { clearTimeout(timer); help.hidden = true; anchor?.removeAttribute('aria-describedby'); anchor = null; };
+  const show = (button: HTMLButtonElement) => {
+    hide(); if (!button.dataset.help) return; anchor = button;
+    timer = setTimeout(() => {
+      if (!button.isConnected) return;
+      help.innerHTML = `<strong>${xml(button.getAttribute('aria-label') ?? button.textContent ?? 'Command')}</strong><p>${xml(button.dataset.help!)}</p>${button.dataset.shortcut ? `<footer>${xml(button.dataset.shortcut)}</footer>` : ''}`;
+      help.hidden = false; button.setAttribute('aria-describedby', help.id);
+      const rect = button.getBoundingClientRect(); help.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - help.offsetWidth - 8))}px`; help.style.top = `${rect.bottom + help.offsetHeight + 10 < innerHeight ? rect.bottom + 7 : Math.max(8, rect.top - help.offsetHeight - 7)}px`;
+    }, 550);
+  };
+  const decorate = () => document.querySelectorAll<HTMLButtonElement>('button[data-action],button[data-nav]').forEach(b => {
+    if (b.querySelector('.command-icon')) return;
+    const key = b.dataset.action ?? b.dataset.nav ?? '';
+    const command = commands[key];
+    if (!command) return;
+    if (!b.hasAttribute('aria-label')) b.setAttribute('aria-label', b.textContent?.trim() ?? ''); b.dataset.help = command.help;
+    if (command.shortcut) b.dataset.shortcut = command.shortcut;
+    b.classList.add('command');
+    const icon = document.createElement('img'); icon.className = 'command-icon'; icon.src = command.icon; icon.alt = ''; icon.width = 16; icon.height = 16; icon.setAttribute('aria-hidden', 'true'); b.prepend(icon);
+  });
+  decorate(); new MutationObserver(decorate).observe(document.querySelector('#app')!, { childList: true, subtree: true });
+  document.addEventListener('pointerover', e => { const b = (e.target as Element).closest<HTMLButtonElement>('button[data-help]'); if (b && b !== anchor) show(b); });
+  document.addEventListener('pointerout', e => { if (anchor && !anchor.contains((e as PointerEvent).relatedTarget as Node)) hide(); });
+  document.addEventListener('focusin', e => { const b = (e.target as Element).closest<HTMLButtonElement>('button[data-help]'); if (b) show(b); });
+  document.addEventListener('focusout', hide); document.addEventListener('click', hide); window.addEventListener('resize', hide);
+}

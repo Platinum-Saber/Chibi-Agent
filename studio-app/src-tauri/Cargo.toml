@@ -1,0 +1,30 @@
+[package]
+name = "raphael-studio-app"
+version = "0.1.0"
+edition = "2021"
+description = "Raphael Studio on Tauri (the egui studio's successor): Splat to Model's panels, three.js for 3D"
+publish = false
+
+[[bin]]
+name = "raphael-studio-app"
+path = "src/main.rs"
+
+[workspace]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+serde_json = "1"
+studio-core = { path = "../../studio-core" }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

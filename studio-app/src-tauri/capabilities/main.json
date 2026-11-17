@@ -1,0 +1,1 @@
+{"identifier":"main","description":"Raphael Studio's window: its own commands and the open-file dialog","windows":["main"],"permissions":["core:default","dialog:allow-open"]}

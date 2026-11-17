@@ -1,0 +1,38 @@
+// Compact ribbon markup, from Splat to Model's ribbon.ts (same helpers and classes, so its style.css
+// and the icon/help decoration in commands.ts apply as they are). Every button keeps a data-action,
+// which main.ts dispatches.
+type Attributes = Record<string, string | boolean | undefined>;
+const attributes = (a: Attributes = {}) => Object.entries(a).filter(([, v]) => v !== undefined && v !== false)
+  .map(([k, v]) => v === true ? ` ${k}` : ` ${k}="${v}"`).join('');
+const command = (size: 'large' | 'small') => (label: string, action: string, extra: Attributes = {}) =>
+  `<button class="btn ribbon-${size}" data-action="${action}"${attributes(extra)}><span class="label">${label}</span></button>`;
+
+/** Primary command of a group: icon over a one- or two-line label. */
+export const large = command('large');
+/** Secondary command: icon beside its label; up to three stack in one column. */
+export const small = command('small');
+export const column = (...items: string[]) => `<div class="ribbon-column">${items.join('')}</div>`;
+export const group = (caption: string, ...content: string[]) =>
+  `<section class="ribbon-group" role="group" aria-label="${caption}"><div class="ribbon-items">${content.join('')}</div><small>${caption}</small></section>`;
+export const check = (label: string, id: string, checked = true) =>
+  `<label class="ribbon-check"><input id="${id}" type="checkbox"${checked ? ' checked' : ''}> ${label}</label>`;
+export const panel = (id: string, selected: boolean, content: string) =>
+  `<div id="tools-${id}" class="ribbon-panel" role="tabpanel" aria-labelledby="tab-${id}"${selected ? '' : ' hidden'}>${content}</div>`;
+
+/** The studio's tabs in display order (plan B). */
+export const TABS: [id: string, label: string][] = [['home', 'Home'], ['character', 'Character'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
+export type Tab = 'home' | 'character' | 'voice' | 'animations' | 'wheel' | 'agent';
+export const tabs = (selected: string) => TABS.map(([id, label]) =>
+  `<button id="tab-${id}" role="tab" data-tab="${id}" aria-controls="tools-${id}" aria-selected="${id === selected}" tabindex="${id === selected ? 0 : -1}" class="${id === selected ? 'selected' : ''}">${label}</button>`).join('');
+
+/** Each tab's ribbon. Commands not wired yet in this rebuild step stay out rather than doing nothing. */
+export function ribbon(selected: string) {
+  const home = group('Studio', large('Appearance…', 'appearance'), column(small('Windows wallpaper', 'wallpaper-default'), small('Reload', 'reload')));
+  const waiting = (what: string) => group(what, `<p class="ribbon-status">Moving over from the old studio in the next steps of the rebuild.</p>`);
+  return panel('home', selected === 'home', home)
+    + panel('character', selected === 'character', waiting('Character'))
+    + panel('voice', selected === 'voice', waiting('Voice'))
+    + panel('animations', selected === 'animations', waiting('Animations'))
+    + panel('wheel', selected === 'wheel', waiting('Wheel'))
+    + panel('agent', selected === 'agent', waiting('Agent'));
+}
