@@ -81,6 +81,7 @@ export function characterTab(shell: Shell): TabUi {
       note.textContent = takes.length === 0 ? `${slot} is keyed in clips.gd (Godot only): her rest pose here`
         : takes.length === failed.length ? `None of ${slot}'s takes loaded: ${failed.join('; ')}` : `Skipped ${failed.map(f => f.split(':')[0]).join(', ')} (three.js can't read that FBX); the desktop still plays it`;
       if (failed.length) void shell.invoke('log', { msg: `character: takes not loaded: ${failed.join('; ')}` });
+      if (viewer.fixed.length) void shell.invoke('log', { msg: `character: unlit alpha-cut material(s): ${viewer.fixed.join(', ')}` });
       void shell.invoke('log', { msg: `character: ${rig.path.split(/[\\/]/).pop()} (${h.toFixed(2)} m) with ${slot} (${takes.length} takes) in ${Math.round(performance.now() - t0)} ms` });
     } catch (e) {
       note.hidden = false; note.textContent = `The 3D preview failed: ${String(e)}`;

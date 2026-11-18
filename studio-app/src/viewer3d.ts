@@ -73,6 +73,28 @@ async function retarget(take: Take, vrm: VRM): Promise<THREE.AnimationClip> {
   return clip;
 }
 
+/** The scarf fix from raphael.gd `_fix_alpha`: its Blender shader is unlit (texture -> emission, alpha
+ *  from the texture), which glTF exports as a black base colour plus an emissive texture with the alpha
+ *  dropped, so its transparent fringe turns black. Rebuild such materials as an unlit texture cut at
+ *  its alpha (the same 0.4 threshold, both sides). Returns the names it fixed. */
+function fixAlpha(root: THREE.Object3D): string[] {
+  const fixed: string[] = [];
+  root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const out = mats.map(m => {
+      const mat = m as THREE.Material & { map?: THREE.Texture | null; emissiveMap?: THREE.Texture | null; color?: THREE.Color };
+      const black = !mat.color || Math.max(mat.color.r, mat.color.g, mat.color.b) <= 0.01;
+      if (mat.map || !mat.emissiveMap || !black) return m;
+      fixed.push(mat.name);
+      return new THREE.MeshBasicMaterial({ name: mat.name, map: mat.emissiveMap, alphaTest: 0.4, side: THREE.DoubleSide });
+    });
+    mesh.material = Array.isArray(mesh.material) ? out : out[0];
+  });
+  return fixed;
+}
+
 export class VrmViewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -80,6 +102,8 @@ export class VrmViewer {
   readonly controls: OrbitControls;
   readonly grid = new THREE.GridHelper(8, 32, 0x738da2, 0x34495b);
   private vrm: VRM | null = null;
+  /** Materials fixAlpha rebuilt in the loaded model (logged by the caller). */
+  fixed: string[] = [];
   private url = '';
   private mixer: THREE.AnimationMixer | null = null;
   private clips: THREE.AnimationClip[] = [];
@@ -143,6 +167,7 @@ export class VrmViewer {
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
     VRMUtils.combineSkeletons(gltf.scene);
     VRMUtils.rotateVRM0(vrm); // VRM 0.x faces -Z: turn her to face the camera like VRM 1.0
+    this.fixed = fixAlpha(vrm.scene);
     this.unload();
     this.vrm = vrm; this.url = url;
     vrm.scene.traverse(o => { o.frustumCulled = false; });
