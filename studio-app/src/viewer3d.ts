@@ -12,7 +12,8 @@ import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 
 export type Take = { path: string; url: string; name: string; start?: number; end?: number; lift?: number; keep_height?: boolean };
 export type Axis = 'x' | 'y' | 'z';
-const FPS = 30;
+const FPS = 30; // Mixamo takes' frame rate (for trimming)
+const FRAME_MS = 1000 / 30 - 1; // the 3D view's frame budget (1 ms slack so 60 Hz vsync lands every other frame)
 
 /** Mixamo bone -> VRM humanoid bone (three-vrm's example map). */
 const MIXAMO: Record<string, string> = {
@@ -109,8 +110,12 @@ export class VrmViewer {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
-    // never idles (Saber: the studio doesn't drop its frame rate when idle)
-    this.renderer.setAnimationLoop(() => {
+    // a steady 30 fps (Saber, 2026-11-18: the 3D view capped at 30, the page itself stays at full rate;
+    // measured 68 % of a core at 60). Frames come from rAF; every other one is skipped, on time.
+    let due = 0;
+    this.renderer.setAnimationLoop(now => {
+      if (now < due) return;
+      due = now + FRAME_MS;
       const dt = Math.min(this.clock.getDelta(), 0.1);
       this.mixer?.update(dt);
       this.vrm?.update(dt);
