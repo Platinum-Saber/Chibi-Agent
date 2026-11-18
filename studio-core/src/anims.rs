@@ -79,7 +79,14 @@ pub fn cfg_for(project: &Path) -> Option<ClipCfg> {
 /// A slot's takes for a preview: each file that exists (absolute path) with its settings, the slot's
 /// then the file's own (per_file), as raphael.gd reads them; plus whether the slot loops and varies.
 pub fn slot_takes(project: &Path, slot: &str, loops_by_default: bool) -> Value {
-    let Some(cfg) = cfg_for(project) else { return json!({"takes": [], "loop": loops_by_default, "vary": true}) };
+    match cfg_for(project) {
+        Some(cfg) => takes_in(&cfg, project, slot, loops_by_default),
+        None => json!({"takes": [], "loop": loops_by_default, "vary": true}),
+    }
+}
+
+/// slot_takes over a given cfg (the Animations tab's edit, before it's saved).
+pub fn takes_in(cfg: &ClipCfg, project: &Path, slot: &str, loops_by_default: bool) -> Value {
     let per_file = cfg.value(slot, "per_file").unwrap_or(json!({}));
     let root = project.join("anims").join("mixamo");
     let takes: Vec<Value> = cfg.files(slot).into_iter().filter_map(|f| {
@@ -277,6 +284,35 @@ impl AnimTab {
                 self.bake_ms = Some(0);
             }
         }
+    }
+
+    /// Everything a UI shows for the tab, as JSON: the slots, the library, the selected slot's
+    /// files and settings (from the edit), its takes for the preview, and what's pending.
+    pub fn view(&self) -> Value {
+        let slot = self.selected.clone();
+        let loops_default = self.slots.iter().find(|s| s.0 == slot).map(|s| s.1).unwrap_or(true);
+        let takes = match (&self.cfg, &self.project) {
+            (Some(c), Some(p)) => takes_in(c, p, &slot, loops_default),
+            _ => json!({"takes": [], "loop": loops_default, "vary": true}),
+        };
+        json!({
+            "project": self.project.as_ref().map(|p| p.display().to_string()),
+            "slots": self.slots.iter().map(|(n, l)| json!({"name": n, "loops": l, "takes": self.files(n).len()})).collect::<Vec<_>>(),
+            "library": self.library.iter().map(|(g, r)| json!({"group": g, "file": r})).collect::<Vec<_>>(),
+            "selected": slot,
+            "files": self.files(&slot),
+            "settings": {"loop": self.loops(&slot), "loop_default": loops_default, "vary": self.flag(&slot, "vary", true),
+                "keep_height": self.flag(&slot, "keep_height", false), "start": self.number(&slot, "start"),
+                "end": self.number(&slot, "end"), "lift": self.number(&slot, "lift")},
+            "takes": takes,
+            "take": self.take,
+            "dirty": self.dirty(),
+            "from_user": self.from_user,
+            "importing": self.import.is_some(),
+            "import_ms": self.import_ms.map(|m| m as u64),
+            "group": self.group,
+            "note": self.note,
+        })
     }
 
     pub fn reload_msg() -> Value {

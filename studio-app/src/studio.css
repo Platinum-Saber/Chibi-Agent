@@ -36,3 +36,16 @@
 .note-center[hidden]{display:none}
 #vrm-host{position:absolute;inset:0}
 .note-center.note-corner{left:auto;right:12px;top:auto;bottom:12px;transform:none;max-width:46%;padding:8px 12px;font-size:11px;background:#1d2d40cc}
+
+/* the Animations tab's take rows */
+.take-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:6px;align-items:center;min-height:24px;font-size:11px}
+.take-row .btn{min-height:20px;padding:1px 6px}
+.take-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.warn-text{color:var(--warn)}
+.take-add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:4px}
+.take-add select{height:22px;width:100%}
+.prop-row input[type=number]{width:100%}
+.field-sm{height:22px;width:100%;padding:0 6px;border:1px solid var(--field-line);border-radius:4px;background:var(--field);color:var(--ink);font-size:11px}
+
+/* a long Scene list (the clip slots) scrolls, so Properties keeps its room */
+.inspector-column .outliner{max-height:44%;min-height:0}

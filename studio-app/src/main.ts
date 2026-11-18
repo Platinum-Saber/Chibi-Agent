@@ -12,6 +12,7 @@ import type { Shell, TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
 import { characterTab } from './character';
+import { animsTab } from './anims';
 
 type Json = Record<string, any>;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -79,7 +80,7 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell) };
 
 function selectTab(next: Tab) {
   uis[tab]?.leave?.();
@@ -91,12 +92,12 @@ function selectTab(next: Tab) {
   document.querySelectorAll<HTMLButtonElement>('#pipeline-nav [data-nav]').forEach(b => b.classList.toggle('selected', b.dataset.nav === next));
   // leaving a tab: its panes and handlers go
   shell.view.innerHTML = ''; shell.scene.innerHTML = ''; shell.props.innerHTML = '';
-  shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = shell.view.onclick = shell.scene.ondblclick = null;
+  shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = shell.view.onclick = shell.scene.ondblclick = shell.props.onclick = null;
   render();
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', animations: 'Clip slots, Mixamo takes and keyed clips' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }
@@ -167,6 +168,7 @@ async function connectHub() {
     if (p.kind === 'msg' && p.m?.t) uis[tab]?.hub(p.m);
     else uis[tab]?.hub({ t: 'studio_status' });
   });
+  await listen('anims', () => uis[tab]?.hub({ t: 'anims' }));
   const wp = await invoke<string | null>('windows_wallpaper');
   if (wp) setDefaultWallpaper(convertFileSrc(wp));
   render();
@@ -237,5 +239,23 @@ async function testFlags() {
     const line = document.querySelector<HTMLInputElement>('#agent-line')!; line.value = "What's on tomorrow?";
     click('#tools-agent [data-action=agent-send]');
     log('demo: two settings changed, a test turn sent');
+  }
+  // --demo-anims: add Happy.fbx to Wave and Save; --demo-fbx <path>: add that FBX to the group studio-test
+  if (args.includes('--demo-anims') && await until(() => !!document.querySelector('#props-body #add-take'))) {
+    click('#scene-body [data-slot=Wave]');
+    await until(() => document.querySelector('#props-body small')?.textContent?.includes('WAVE') ?? false);
+    const sel = document.querySelector<HTMLSelectElement>('#add-take')!;
+    const happy = [...sel.options].find(o => o.value.endsWith('Happy.fbx'));
+    if (happy) { sel.value = happy.value; click('#props-body [data-action=anim-add]'); }
+    await until(() => !!document.querySelector('#props-body [data-take$="Happy.fbx"]'));
+    click('#props-body [data-take$="Happy.fbx"]');
+    await new Promise(r => setTimeout(r, 800));
+    click('#props-body [data-action=anim-save]');
+    log('demo: Happy.fbx added to Wave, previewed, saved');
+  }
+  const fbx = args.indexOf('--demo-fbx');
+  if (fbx >= 0 && args[fbx + 1]) {
+    const v = await invoke<Json>('anims_add_fbx', { path: args[fbx + 1], group: 'studio-test' });
+    log(`demo: importing ${args[fbx + 1]}: ${v.note}`);
   }
 }

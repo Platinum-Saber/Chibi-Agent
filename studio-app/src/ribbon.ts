@@ -37,7 +37,9 @@ export function ribbon(selected: string) {
     + panel('voice', selected === 'voice', group('Engine', large('F5 clone', 'voice-engine', { 'data-engine': 'f5' }), large('Kokoro', 'voice-engine', { 'data-engine': 'kokoro' }))
       + group('Test', large('Say line', 'voice-say'), column(small('Replay last', 'voice-replay'), small('Clear history', 'voice-clear')))
       + group('Apply', large('Apply voice', 'voice-apply'), column(small('Use config.toml’s voice', 'voice-reset'))))
-    + panel('animations', selected === 'animations', waiting('Animations'))
+    + panel('animations', selected === 'animations', group('Library', large('Add Mixamo FBX…', 'anim-fbx'), column(small('Open anims folder', 'anim-folder')))
+      + group('Play', large('Play', 'anim-play'))
+      + group('Apply', large('Save cfg', 'anim-save')))
     + panel('wheel', selected === 'wheel', waiting('Wheel'))
     + panel('agent', selected === 'agent', group('Test', large('Send test turn', 'agent-send'))
       + group('Models', column(small('Refresh from Ollama', 'agent-refresh'))));

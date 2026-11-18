@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use studio_core::agent::AgentTab;
+use studio_core::anims::AnimTab;
 use studio_core::character::CharacterTab;
 use studio_core::link::{self, Event};
 use studio_core::voice::VoiceTab;
@@ -29,6 +30,7 @@ struct Tabs {
     voice: VoiceTab,
     agent: AgentTab,
     character: CharacterTab,
+    anims: AnimTab,
 }
 
 #[derive(Default)]
@@ -225,6 +227,141 @@ fn character_takes(hub: tauri::State<Hub>, slot: String) -> Value {
     studio_core::anims::slot_takes(&project, &slot, loops)
 }
 
+// --- the Animations tab (studio-core::anims) -------------------------------------------------------
+/// The 3D outfit the tab previews on (the one she wears if it's 3D, else the first 3D one) and its
+/// overlay3d project (--overlay3d <dir> overrides it, for tests).
+fn anim_rig(t: &Tabs) -> Option<(String, std::path::PathBuf)> {
+    let c = &t.character;
+    let pick = |n: &String| c.rigs.get(n).map(|(a, _)| a.clone()).filter(|r| r.kind == "godot");
+    let worn = c.worn.as_ref().map(|w| w.outfit.clone()).unwrap_or_default();
+    let rig = pick(&worn).or_else(|| c.order.iter().find_map(pick))?;
+    let args: Vec<String> = std::env::args().collect();
+    let project = args.iter().position(|a| a == "--overlay3d").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from).or_else(|| project_of(&rig.path))?;
+    Some((rig.path, project))
+}
+
+fn anims_json(t: &mut Tabs) -> Value {
+    let rig = anim_rig(t);
+    if let Some((_, p)) = &rig {
+        if t.anims.project.as_ref() != Some(p) {
+            t.anims.load(p);
+            studio_core::log(&format!("animations: {} ({} slots, {} takes)", p.display(), t.anims.slots.len(), t.anims.library.len()));
+        }
+    }
+    let mut v = t.anims.view();
+    v["vrm"] = json!(rig.map(|r| r.0));
+    v["godot"] = json!(!t.character.godot_exe.is_empty());
+    v
+}
+
+#[tauri::command]
+fn anims_view(app: tauri::AppHandle, hub: tauri::State<Hub>) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    if let Some((_, p)) = anim_rig(&t) {
+        // the takes the preview loads (the --overlay3d test folder isn't a rig's)
+        let _ = app.asset_protocol_scope().allow_directory(p.join("anims"), true);
+    }
+    anims_json(&mut t)
+}
+
+/// Show anims/mixamo in Explorer.
+#[tauri::command]
+fn anims_folder(hub: tauri::State<Hub>) {
+    let t = hub.tabs.lock().unwrap();
+    if let Some(p) = &t.anims.project {
+        let _ = std::process::Command::new("explorer").arg(p.join("anims").join("mixamo")).spawn();
+    }
+}
+
+/// Pick the slot shown, and the take previewed ("" = the slot's own random pick).
+#[tauri::command]
+fn anims_pick(hub: tauri::State<Hub>, pick: Value) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    if let Some(s) = pick.get("selected").and_then(|x| x.as_str()) {
+        if t.anims.selected != s { t.anims.selected = s.into(); t.anims.take.clear(); }
+    }
+    if let Some(k) = pick.get("take").and_then(|x| x.as_str()) { t.anims.take = k.into(); }
+    if let Some(g) = pick.get("group").and_then(|x| x.as_str()) { t.anims.group = g.into(); }
+    anims_json(&mut t)
+}
+
+/// Set one of the selected slot's settings (loop, vary, keep_height, start, end, lift); a value equal
+/// to raphael.gd's default removes the line, so the file stays as short as it was.
+#[tauri::command]
+fn anims_set(hub: tauri::State<Hub>, key: String, value: Value) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    let slot = t.anims.selected.clone();
+    let loops_default = t.anims.slots.iter().find(|s| s.0 == slot).map(|s| s.1).unwrap_or(true);
+    let r3 = |v: &Value| json!((v.as_f64().unwrap_or(0.0) * 1000.0).round() / 1000.0);
+    let (now, default, v) = match key.as_str() {
+        "loop" => (json!(t.anims.loops(&slot)), json!(loops_default), json!(value.as_bool().unwrap_or(true))),
+        "vary" => (json!(t.anims.flag(&slot, "vary", true)), json!(true), json!(value.as_bool().unwrap_or(true))),
+        "keep_height" => (json!(t.anims.flag(&slot, "keep_height", false)), json!(false), json!(value.as_bool().unwrap_or(false))),
+        "start" | "end" | "lift" => (r3(&json!(t.anims.number(&slot, &key))), json!(0.0), r3(&value)),
+        _ => return anims_json(&mut t),
+    };
+    if v != now {
+        t.anims.set(&slot, &key, v, default);
+    }
+    anims_json(&mut t)
+}
+
+#[tauri::command]
+fn anims_files(hub: tauri::State<Hub>, files: Vec<String>) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    let slot = t.anims.selected.clone();
+    t.anims.set_files(&slot, &files);
+    if !files.contains(&t.anims.take) { t.anims.take.clear(); }
+    anims_json(&mut t)
+}
+
+/// Save the studio's copy of clip_sources.cfg and tell her renderers to bake the takes again.
+#[tauri::command]
+fn anims_save(hub: tauri::State<Hub>) -> Value {
+    let saved = hub.tabs.lock().unwrap().anims.save();
+    if saved {
+        studio_core::log("animations: clip_sources.cfg saved; clips_reload sent");
+        let _ = send_all(&hub, vec![AnimTab::reload_msg()]); // not connected: she reads the copy when she starts
+    }
+    anims_json(&mut hub.tabs.lock().unwrap())
+}
+
+#[tauri::command]
+fn anims_revert(hub: tauri::State<Hub>) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    t.anims.revert();
+    anims_json(&mut t)
+}
+
+/// Copy an FBX into anims/mixamo/<group>/ and import the project headless; an `anims` event says
+/// when it's done.
+#[tauri::command]
+fn anims_add_fbx(app: tauri::AppHandle, hub: tauri::State<Hub>, path: String, group: String) -> Value {
+    {
+        let mut t = hub.tabs.lock().unwrap();
+        let exe = t.character.godot_exe.clone();
+        t.anims.group = group;
+        t.anims.add_fbx(std::path::Path::new(&path), &exe);
+    }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let hub = app.state::<Hub>();
+        let mut t = hub.tabs.lock().unwrap();
+        if t.anims.import.is_none() {
+            break;
+        }
+        if let Some(rel) = t.anims.poll_import() {
+            studio_core::log(&format!("animations: imported {rel} in {} ms", t.anims.import_ms.unwrap_or(0)));
+        }
+        if t.anims.import.is_none() {
+            drop(t);
+            let _ = app.emit("anims", json!({"imported": true}));
+            break;
+        }
+    });
+    anims_json(&mut hub.tabs.lock().unwrap())
+}
+
 /// Let the page load what Raphael's outfits use (sprite packs, VRMs, Mixamo takes) through the asset protocol.
 fn allow_rigs(app: &tauri::AppHandle, m: &Value) {
     let scope = app.asset_protocol_scope();
@@ -273,12 +410,12 @@ fn main() {
     studio_core::log("start: Tauri studio");
     let link = link::start(|| {});
     let hub = Hub { send: Mutex::new(link.send.clone()), snap: Mutex::new(Snapshot { why: "connecting…".into(), ..Default::default() }),
-        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default() }) };
+        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default(), anims: AnimTab::default() }) };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(hub)
         .invoke_handler(tauri::generate_handler![hub_snapshot, send, windows_wallpaper, log, start_args, voice_view, voice_edit, voice_reset, voice_apply,
-            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes])
+            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes, anims_view, anims_pick, anims_set, anims_files, anims_save, anims_revert, anims_add_fbx, anims_folder])
         .setup(move |app| {
             studio_core::log(&format!("window set up {} ms after start", t0.elapsed().as_millis()));
             let handle = app.handle().clone();

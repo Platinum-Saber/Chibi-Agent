@@ -25,6 +25,12 @@ const commands: Record<string, Command> = {
   'char-preview': { icon: custom('frame'), help: 'Preview this form of the selected outfit here (the desktop doesn’t change).' },
   'char-frame': { icon: custom('frame'), help: 'Frame her whole height in the 3D view.', shortcut: 'Home' },
   'char-grid': { icon: custom('boxes'), help: 'Show or hide the floor grid in the 3D view.' },
+  'anim-fbx': { icon: custom('open'), help: 'Copy a Mixamo FBX (Without Skin, 30 fps) into anims/mixamo/<group>/ and import it; then add it to a slot.' },
+  'anim-folder': { icon: custom('open'), help: 'Show anims/mixamo in Explorer.' },
+  'anim-play': { icon: galley('run'), help: 'Play the slot as she does: a random take each time.' },
+  'anim-save': { icon: custom('save'), help: 'Save your copy of clip_sources.cfg (AppData; a redeploy keeps it) and have her bake the takes again.' },
+  'anim-add': { icon: galley('arrow'), help: 'Add the picked take to this slot.' },
+  'anim-revert': { icon: galley('rerun'), help: 'Back to the saved clip_sources.cfg.' },
   'agent-send': { icon: galley('run'), help: 'Send the test turn, as if typed in her panel. Tools still ask on her panel before acting.', shortcut: 'Enter in the line' },
   'agent-refresh': { icon: galley('rerun'), help: 'Ollama’s models are listed when the studio connects.' },
 };
