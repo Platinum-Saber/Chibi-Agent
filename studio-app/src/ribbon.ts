@@ -30,7 +30,10 @@ export function ribbon(selected: string) {
   const home = group('Studio', large('Appearance…', 'appearance'), column(small('Windows wallpaper', 'wallpaper-default'), small('Reload', 'reload')));
   const waiting = (what: string) => group(what, `<p class="ribbon-status">Moving over from the old studio in the next steps of the rebuild.</p>`);
   return panel('home', selected === 'home', home)
-    + panel('character', selected === 'character', waiting('Character'))
+    + panel('character', selected === 'character', group('Body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
+      + group('Outfit', column(small('Wear outfit', 'char-wear')))
+      + group('Form', large('Chibi', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
+      + group('Preview', large('Frame her', 'char-frame'), column(small('Floor grid', 'char-grid', { class: 'checked' }))))
     + panel('voice', selected === 'voice', group('Engine', large('F5 clone', 'voice-engine', { 'data-engine': 'f5' }), large('Kokoro', 'voice-engine', { 'data-engine': 'kokoro' }))
       + group('Test', large('Say line', 'voice-say'), column(small('Replay last', 'voice-replay'), small('Clear history', 'voice-clear')))
       + group('Apply', large('Apply voice', 'voice-apply'), column(small('Use config.toml’s voice', 'voice-reset'))))

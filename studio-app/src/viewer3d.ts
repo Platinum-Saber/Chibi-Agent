@@ -1,0 +1,243 @@
+// Her 3D body in the studio: three.js + @pixiv/three-vrm, set up like Splat to Model's viewer.ts (a 48°
+// perspective camera, OrbitControls with left/middle orbit and right pan, an 8 m GridHelper of 32,
+// the same axis gizmo, a render loop that never idles). Clip slots play their Mixamo takes from
+// clip_sources.cfg, retargeted onto her humanoid bones the way three-vrm's Mixamo example does, with
+// raphael.gd's per-take settings (start / end trim, lift, keep_height). Slots without takes are keyed
+// in clips.gd (Godot code): she stands in her rest pose and the caller says so.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
+
+export type Take = { path: string; url: string; name: string; start?: number; end?: number; lift?: number; keep_height?: boolean };
+export type Axis = 'x' | 'y' | 'z';
+const FPS = 30;
+
+/** Mixamo bone -> VRM humanoid bone (three-vrm's example map). */
+const MIXAMO: Record<string, string> = {
+  mixamorigHips: 'hips', mixamorigSpine: 'spine', mixamorigSpine1: 'chest', mixamorigSpine2: 'upperChest', mixamorigNeck: 'neck', mixamorigHead: 'head',
+  mixamorigLeftShoulder: 'leftShoulder', mixamorigLeftArm: 'leftUpperArm', mixamorigLeftForeArm: 'leftLowerArm', mixamorigLeftHand: 'leftHand',
+  mixamorigLeftHandThumb1: 'leftThumbMetacarpal', mixamorigLeftHandThumb2: 'leftThumbProximal', mixamorigLeftHandThumb3: 'leftThumbDistal',
+  mixamorigLeftHandIndex1: 'leftIndexProximal', mixamorigLeftHandIndex2: 'leftIndexIntermediate', mixamorigLeftHandIndex3: 'leftIndexDistal',
+  mixamorigLeftHandMiddle1: 'leftMiddleProximal', mixamorigLeftHandMiddle2: 'leftMiddleIntermediate', mixamorigLeftHandMiddle3: 'leftMiddleDistal',
+  mixamorigLeftHandRing1: 'leftRingProximal', mixamorigLeftHandRing2: 'leftRingIntermediate', mixamorigLeftHandRing3: 'leftRingDistal',
+  mixamorigLeftHandPinky1: 'leftLittleProximal', mixamorigLeftHandPinky2: 'leftLittleIntermediate', mixamorigLeftHandPinky3: 'leftLittleDistal',
+  mixamorigRightShoulder: 'rightShoulder', mixamorigRightArm: 'rightUpperArm', mixamorigRightForeArm: 'rightLowerArm', mixamorigRightHand: 'rightHand',
+  mixamorigRightHandThumb1: 'rightThumbMetacarpal', mixamorigRightHandThumb2: 'rightThumbProximal', mixamorigRightHandThumb3: 'rightThumbDistal',
+  mixamorigRightHandIndex1: 'rightIndexProximal', mixamorigRightHandIndex2: 'rightIndexIntermediate', mixamorigRightHandIndex3: 'rightIndexDistal',
+  mixamorigRightHandMiddle1: 'rightMiddleProximal', mixamorigRightHandMiddle2: 'rightMiddleIntermediate', mixamorigRightHandMiddle3: 'rightMiddleDistal',
+  mixamorigRightHandRing1: 'rightRingProximal', mixamorigRightHandRing2: 'rightRingIntermediate', mixamorigRightHandRing3: 'rightRingDistal',
+  mixamorigRightHandPinky1: 'rightLittleProximal', mixamorigRightHandPinky2: 'rightLittleIntermediate', mixamorigRightHandPinky3: 'rightLittleDistal',
+  mixamorigLeftUpLeg: 'leftUpperLeg', mixamorigLeftLeg: 'leftLowerLeg', mixamorigLeftFoot: 'leftFoot', mixamorigLeftToeBase: 'leftToes',
+  mixamorigRightUpLeg: 'rightUpperLeg', mixamorigRightLeg: 'rightLowerLeg', mixamorigRightFoot: 'rightFoot', mixamorigRightToeBase: 'rightToes',
+};
+
+/** A Mixamo FBX take as a clip on this VRM's normalized bones, trimmed and with raphael.gd's settings. */
+async function retarget(take: Take, vrm: VRM): Promise<THREE.AnimationClip> {
+  const asset = await new FBXLoader().loadAsync(take.url);
+  const source = THREE.AnimationClip.findByName(asset.animations, 'mixamo.com') ?? asset.animations[0];
+  if (!source) throw Error(`${take.name}: no animation in the FBX`);
+  const tracks: THREE.KeyframeTrack[] = [];
+  const restInverse = new THREE.Quaternion(), parentRest = new THREE.Quaternion(), q = new THREE.Quaternion(), v = new THREE.Vector3();
+  const motionHips = asset.getObjectByName('mixamorigHips')?.position.y ?? 1;
+  const vrmHips = Math.abs(vrm.humanoid.getNormalizedBoneNode('hips')!.getWorldPosition(v).y - vrm.scene.getWorldPosition(new THREE.Vector3()).y);
+  const scale = vrmHips / motionHips;
+  const vrm0 = vrm.meta?.metaVersion === '0';
+  for (const track of source.tracks) {
+    const [rig, prop] = track.name.split('.');
+    const bone = MIXAMO[rig];
+    const node = bone ? vrm.humanoid.getNormalizedBoneNode(bone as any) : null;
+    const src = asset.getObjectByName(rig);
+    if (!node || !src) continue;
+    src.getWorldQuaternion(restInverse).invert();
+    src.parent!.getWorldQuaternion(parentRest);
+    if (track instanceof THREE.QuaternionKeyframeTrack) {
+      const values = track.values.slice();
+      for (let i = 0; i < values.length; i += 4) {
+        q.fromArray(values, i).premultiply(parentRest).multiply(restInverse).toArray(values, i);
+      }
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.${prop}`, track.times, values.map((x, i) => vrm0 && i % 2 === 0 ? -x : x)));
+    } else if (track instanceof THREE.VectorKeyframeTrack && bone === 'hips') {
+      const values = track.values.map((x, i) => (vrm0 && i % 3 !== 1 ? -x : x) * scale);
+      if (take.keep_height) { const y0 = values[1]; for (let i = 1; i < values.length; i += 3) values[i] = y0; }
+      tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.${prop}`, track.times, values));
+    }
+  }
+  let clip = new THREE.AnimationClip(take.name, source.duration, tracks);
+  const start = take.start ?? 0, end = take.end ?? 0;
+  if (start > 0 || end > 0) {
+    clip = THREE.AnimationUtils.subclip(clip, take.name, Math.round(start * FPS), Math.round((end > 0 ? end : clip.duration) * FPS), FPS);
+  }
+  return clip;
+}
+
+export class VrmViewer {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(48, 1, 0.01, 200);
+  readonly controls: OrbitControls;
+  readonly grid = new THREE.GridHelper(8, 32, 0x738da2, 0x34495b);
+  private vrm: VRM | null = null;
+  private url = '';
+  private mixer: THREE.AnimationMixer | null = null;
+  private clips: THREE.AnimationClip[] = [];
+  private loops = true;
+  private vary = true;
+  private lifts: number[] = [];
+  private playing = -1;
+  private generation = 0;
+  private yaw = 0;
+  private readonly clock = new THREE.Clock();
+  private readonly observer: ResizeObserver;
+  /** Every frame (the gizmo follows the camera). */
+  onFrame?: () => void;
+
+  constructor(private readonly host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    this.renderer.setClearColor(0x1c2936);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    host.appendChild(this.renderer.domElement);
+    this.camera.position.set(0.9, 1.2, 2.6);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.target.set(0, 0.75, 0);
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
+    this.scene.add(this.grid, new THREE.HemisphereLight(0xffffff, 0x34495b, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(1, 2, 2); this.scene.add(key);
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(host);
+    this.resize();
+    // never idles (Saber: the studio doesn't drop its frame rate when idle)
+    this.renderer.setAnimationLoop(() => {
+      const dt = Math.min(this.clock.getDelta(), 0.1);
+      this.mixer?.update(dt);
+      this.vrm?.update(dt);
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      this.onFrame?.();
+    });
+  }
+
+  private resize() {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+
+  /** Load a VRM (an asset URL); the same URL keeps the loaded one. Resolves to her height in metres. */
+  async load(url: string): Promise<number> {
+    if (url === this.url && this.vrm) return this.height();
+    const gen = ++this.generation;
+    const loader = new GLTFLoader();
+    loader.register(parser => new VRMLoaderPlugin(parser));
+    const gltf = await loader.loadAsync(url);
+    if (gen !== this.generation) return 0;
+    const vrm = gltf.userData.vrm as VRM;
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.combineSkeletons(gltf.scene);
+    VRMUtils.rotateVRM0(vrm); // VRM 0.x faces -Z: turn her to face the camera like VRM 1.0
+    this.unload();
+    this.vrm = vrm; this.url = url;
+    vrm.scene.traverse(o => { o.frustumCulled = false; });
+    this.scene.add(vrm.scene);
+    this.setYaw(this.yaw);
+    this.frame();
+    return this.height();
+  }
+
+  private unload() {
+    this.mixer?.stopAllAction(); this.mixer = null; this.clips = []; this.playing = -1;
+    if (this.vrm) { this.scene.remove(this.vrm.scene); VRMUtils.deepDispose(this.vrm.scene); }
+    this.vrm = null; this.url = '';
+  }
+
+  height(): number {
+    if (!this.vrm) return 0;
+    return new THREE.Box3().setFromObject(this.vrm.scene).getSize(new THREE.Vector3()).y;
+  }
+
+  /** Play a slot's takes (empty: her rest pose); a new random take each loop when `vary`. */
+  async play(takes: Take[], loops: boolean, vary: boolean): Promise<string[]> {
+    const vrm = this.vrm; if (!vrm) return [];
+    const gen = ++this.generation;
+    const failed: string[] = [];
+    const clips: THREE.AnimationClip[] = [], lifts: number[] = [];
+    for (const t of takes) {
+      try { clips.push(await retarget(t, vrm)); lifts.push(t.lift ?? 0); }
+      catch (e) { failed.push(`${t.name}: ${String(e)}`); }
+    }
+    if (gen !== this.generation || vrm !== this.vrm) return failed;
+    this.mixer?.stopAllAction();
+    vrm.humanoid.resetNormalizedPose();
+    this.mixer = new THREE.AnimationMixer(vrm.scene);
+    this.clips = clips; this.lifts = lifts; this.loops = loops; this.vary = vary;
+    this.mixer.addEventListener('finished', () => this.next());
+    this.mixer.addEventListener('loop', () => { if (this.vary && this.clips.length > 1) this.next(); });
+    this.start(clips.length ? Math.floor(Math.random() * clips.length) : -1);
+    return failed;
+  }
+
+  private next() {
+    if (!this.loops && this.clips.length <= 1) return; // played once: hold the last frame
+    this.start(this.clips.length > 1 ? (this.playing + 1 + Math.floor(Math.random() * (this.clips.length - 1))) % this.clips.length : this.playing);
+  }
+
+  private start(i: number) {
+    if (!this.mixer || !this.vrm) return;
+    this.mixer.stopAllAction();
+    this.playing = i;
+    this.vrm.scene.position.y = i >= 0 ? this.lifts[i] : 0;
+    if (i < 0) return;
+    const action = this.mixer.clipAction(this.clips[i]);
+    action.setLoop(this.loops && !(this.vary && this.clips.length > 1) ? THREE.LoopRepeat : this.loops ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    action.clampWhenFinished = true;
+    action.reset().play();
+  }
+
+  /** Hold a VRM expression (neutral, happy, angry, sad, relaxed, surprised), the others off. */
+  expression(name: string) {
+    const m = this.vrm?.expressionManager; if (!m) return;
+    for (const e of ['happy', 'angry', 'sad', 'relaxed', 'surprised', 'neutral']) m.setValue(e, e === name ? 1 : 0);
+  }
+
+  setYaw(deg: number) { this.yaw = deg; if (this.vrm) this.vrm.scene.rotation.y = THREE.MathUtils.degToRad(deg) + (this.vrm.meta?.metaVersion === '0' ? Math.PI : 0); }
+  setGrid(on: boolean) { this.grid.visible = on; }
+
+  /** Her whole height in view, from a little to her right, as the Godot studio view framed her. */
+  frame() {
+    const h = this.height() || 1.5;
+    const target = new THREE.Vector3(0, h * 0.5, 0);
+    const half = THREE.MathUtils.degToRad(this.camera.fov) / 2;
+    const halfH = Math.atan(Math.tan(half) * this.camera.aspect);
+    const dist = (h * 0.62) / Math.sin(Math.min(half, halfH));
+    const dir = new THREE.Vector3(Math.sin(THREE.MathUtils.degToRad(25)), Math.sin(THREE.MathUtils.degToRad(8)), Math.cos(THREE.MathUtils.degToRad(25))).normalize();
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(dir, dist);
+    this.controls.update();
+  }
+
+  /** The gizmo's axes as seen by the camera (Splat's projectedAxes, Y up). */
+  orientation() {
+    const inverse = this.camera.quaternion.clone().invert();
+    const axes: Record<Axis, THREE.Vector3> = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+    return (['x', 'y', 'z'] as const).flatMap(axis => ([1, -1] as const).map(sign => {
+      const d = axes[axis].clone().multiplyScalar(sign).applyQuaternion(inverse);
+      return { axis, sign, x: 54 + d.x * 36, y: 54 - d.y * 36, depth: d.z };
+    }));
+  }
+
+  /** Look along an axis (a gizmo click). */
+  view(axis: Axis, sign: number) {
+    const d = this.camera.position.distanceTo(this.controls.target);
+    const dir = axis === 'x' ? new THREE.Vector3(sign, 0, 0) : axis === 'y' ? new THREE.Vector3(0, sign, 0.0001) : new THREE.Vector3(0, 0, sign);
+    this.camera.position.copy(this.controls.target).addScaledVector(dir, d);
+    this.controls.update();
+  }
+
+  dispose() {
+    this.renderer.setAnimationLoop(null); this.observer.disconnect(); this.unload(); this.controls.dispose();
+    this.renderer.dispose(); this.renderer.domElement.remove();
+  }
+}

@@ -15,6 +15,8 @@ export interface Shell {
 export interface TabUi {
   /** The tab was selected: build its panes. */
   enter(): Promise<void>;
+  /** Another tab was selected: release what the tab holds (a 3D viewer). */
+  leave?(): void;
   /** An agent message arrived while the tab is shown. */
   hub(m: Json): void;
   /** A data-action click inside the tab (ribbon or panes); true when handled. */

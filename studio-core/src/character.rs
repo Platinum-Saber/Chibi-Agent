@@ -282,6 +282,38 @@ impl CharacterTab {
         out
     }
 
+    /// Everything a UI shows for the tab, as JSON (moods re-read and the edit started first).
+    pub fn view(&mut self) -> Value {
+        self.refresh_moods();
+        self.sync_edit();
+        let worn = self.worn.clone().unwrap_or_default();
+        let rig = self.rig().unwrap_or_default();
+        let look = self.edit.clone().unwrap_or_else(|| self.look());
+        json!({
+            "outfits": self.outfits().iter().map(|n| json!({"name": n, "kind": worn.kinds.get(n).cloned().unwrap_or_default(), "wearing": *n == worn.outfit})).collect::<Vec<_>>(),
+            "selected": self.selected,
+            "worn": {"outfit": worn.outfit, "body": worn.body, "form": worn.form},
+            "form": self.form,
+            "mood": self.mood,
+            "moods": self.moods.iter().map(|m| json!({"name": m.0, "motion": m.1, "expression": m.2})).collect::<Vec<_>>(),
+            "rig": {"kind": rig.kind, "path": rig.path, "map": rig.map},
+            "preview_image": self.preview_path().map(|p| p.display().to_string()),
+            "look": {"height": look.height, "walk": look.walk, "sword": look.sword, "font_size": look.font_size},
+            "has_character": self.character.is_some(),
+            "note": self.note,
+        })
+    }
+
+    /// The look from a UI's JSON (any of height, walk, sword, font_size), clamped like the overlay checks it.
+    pub fn set_look(&mut self, v: &Value) {
+        self.sync_edit();
+        let Some(e) = self.edit.as_mut() else { return };
+        if let Some(h) = v.get("height").and_then(|x| x.as_i64()) { e.height = h.clamp(160, 640); }
+        if let Some(w) = v.get("walk").and_then(|x| x.as_i64()) { e.walk = w.clamp(30, 240); }
+        if let Some(b) = v.get("sword").and_then(|x| x.as_bool()) { e.sword = b; }
+        if let Some(f) = v.get("font_size").and_then(|x| x.as_f64()) { e.font_size = f.clamp(8.0, 20.0); }
+    }
+
     pub fn patch_outfit(&self, key: &str, v: Value) -> Value {
         json!({"t": "character_patch", "patch": {"outfits": {self.selected.clone(): {key: v}}}})
     }

@@ -28,3 +28,11 @@
 .tree-row .meta{margin-left:auto;font-size:10px;color:var(--muted);font-weight:400}
 .tree-row.lit{background:var(--checked);border-color:var(--checked-line)}
 .group-label{font-size:9px;letter-spacing:.6px;color:var(--faint);font-weight:600;margin:6px 6px 2px}
+
+/* the Character viewport: a sprite image, or a note in the middle */
+.sprite-view{position:absolute;inset:54px 0 0;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4%}
+.sprite-view img{max-height:86%;max-width:80%;object-fit:contain;filter:drop-shadow(0 8px 18px #0008)}
+.note-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:70%;padding:14px 20px;border:1px solid #bfd9ed40;background:#1d2d40e8;border-radius:10px;color:#d2dfed;text-align:center;font-size:12px;line-height:1.5}
+.note-center[hidden]{display:none}
+#vrm-host{position:absolute;inset:0}
+.note-center.note-corner{left:auto;right:12px;top:auto;bottom:12px;transform:none;max-width:46%;padding:8px 12px;font-size:11px;background:#1d2d40cc}

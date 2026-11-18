@@ -11,6 +11,7 @@ import './studio.css';
 import type { Shell, TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
+import { characterTab } from './character';
 
 type Json = Record<string, any>;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -78,9 +79,10 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell) };
 
 function selectTab(next: Tab) {
+  uis[tab]?.leave?.();
   tab = next;
   document.querySelectorAll<HTMLButtonElement>('.ribbon-tabs [data-tab]').forEach(b => {
     const on = b.dataset.tab === next; b.classList.toggle('selected', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
@@ -89,12 +91,12 @@ function selectTab(next: Tab) {
   document.querySelectorAll<HTMLButtonElement>('#pipeline-nav [data-nav]').forEach(b => b.classList.toggle('selected', b.dataset.nav === next));
   // leaving a tab: its panes and handlers go
   shell.view.innerHTML = ''; shell.scene.innerHTML = ''; shell.props.innerHTML = '';
-  shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = null;
+  shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = shell.view.onclick = shell.scene.ondblclick = null;
   render();
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = TABS.find(([id]) => id === next)![1] === 'Voice' ? 'Her voice: engine, voice, speed and test lines' : 'Her chat model, its settings and test turns';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }

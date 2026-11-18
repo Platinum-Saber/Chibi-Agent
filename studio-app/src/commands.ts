@@ -19,6 +19,12 @@ const commands: Record<string, Command> = {
   'voice-clear': { icon: galley('delete'), help: 'Clear the test history (only here).' },
   'voice-apply': { icon: custom('save'), help: 'Use this voice from her next line; it’s kept in her character.toml.' },
   'voice-reset': { icon: galley('rerun'), help: 'Back to config.toml’s voice (Apply to use it).' },
+  'char-body': { icon: custom('mesh'), help: 'Show her 2D art or her 3D body on the desktop (remembered).' },
+  'char-wear': { icon: custom('save'), help: 'She wears the outfit selected on the right, and starts in it next time (character.toml).' },
+  'char-form': { icon: custom('boxes'), help: 'Her chibi or serious form, on the desktop.' },
+  'char-preview': { icon: custom('frame'), help: 'Preview this form of the selected outfit here (the desktop doesn’t change).' },
+  'char-frame': { icon: custom('frame'), help: 'Frame her whole height in the 3D view.', shortcut: 'Home' },
+  'char-grid': { icon: custom('boxes'), help: 'Show or hide the floor grid in the 3D view.' },
   'agent-send': { icon: galley('run'), help: 'Send the test turn, as if typed in her panel. Tools still ask on her panel before acting.', shortcut: 'Enter in the line' },
   'agent-refresh': { icon: galley('rerun'), help: 'Ollama’s models are listed when the studio connects.' },
 };

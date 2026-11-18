@@ -70,6 +70,38 @@ pub fn clean_group(g: &str) -> String {
     s.trim().to_lowercase()
 }
 
+/// The clip_sources.cfg in use for a project: the studio's copy in AppData, else the shipped one.
+pub fn cfg_for(project: &Path) -> Option<ClipCfg> {
+    let path = user_cfg().filter(|p| p.is_file()).unwrap_or_else(|| project.join("clip_sources.cfg"));
+    std::fs::read_to_string(path).ok().map(|t| ClipCfg::parse(&t))
+}
+
+/// A slot's takes for a preview: each file that exists (absolute path) with its settings, the slot's
+/// then the file's own (per_file), as raphael.gd reads them; plus whether the slot loops and varies.
+pub fn slot_takes(project: &Path, slot: &str, loops_by_default: bool) -> Value {
+    let Some(cfg) = cfg_for(project) else { return json!({"takes": [], "loop": loops_by_default, "vary": true}) };
+    let per_file = cfg.value(slot, "per_file").unwrap_or(json!({}));
+    let root = project.join("anims").join("mixamo");
+    let takes: Vec<Value> = cfg.files(slot).into_iter().filter_map(|f| {
+        let path = root.join(&f);
+        if !path.is_file() {
+            return None;
+        }
+        let mut o = serde_json::Map::new();
+        for key in ["start", "end", "lift", "keep_height"] {
+            if let Some(v) = cfg.value(slot, key) { o.insert(key.into(), v); }
+        }
+        if let Some(own) = per_file.get(&f).and_then(|x| x.as_object()) {
+            for (k, v) in own { o.insert(k.clone(), v.clone()); }
+        }
+        o.insert("file".into(), json!(f));
+        o.insert("path".into(), json!(path.display().to_string()));
+        o.insert("name".into(), json!(take_name(&f)));
+        Some(Value::Object(o))
+    }).collect();
+    json!({"takes": takes, "loop": cfg.value(slot, "loop").and_then(|v| v.as_bool()).unwrap_or(loops_by_default), "vary": cfg.value(slot, "vary").and_then(|v| v.as_bool()).unwrap_or(true)})
+}
+
 impl AnimTab {
     /// Load (or reload) for an overlay3d project: the user's cfg if there is one, clips.gd's slots,
     /// the take library.
