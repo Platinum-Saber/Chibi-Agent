@@ -7,6 +7,10 @@ import { listen } from '@tauri-apps/api/event';
 import { installCommands } from './commands';
 import { initAppearance, openAppearance, resetWallpaper, setDefaultWallpaper } from './appearance';
 import { ribbon, tabs, TABS, type Tab } from './ribbon';
+import './studio.css';
+import type { Shell, TabUi } from './tabs';
+import { voiceTab } from './voice';
+import { agentTab } from './agent';
 
 type Json = Record<string, any>;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -65,6 +69,17 @@ const metrics = (cards: [string, string, string][]) => {
 };
 
 // --- tabs ----------------------------------------------------------------------------------------
+const shell: Shell = {
+  invoke: (cmd, args) => invoke(cmd, args),
+  view: $('#primary-view'), scene: $('#scene-body'), sceneTitle: $('#scene-title'), props: $('#props-body'),
+  title: (caption, sub) => { $('#camera-label').textContent = caption; $('#object-label').textContent = sub; },
+  metrics: cards => metrics(cards),
+  status: s => status(s),
+  notify: (m, e) => notify(m, e),
+  live: () => live,
+};
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell) };
+
 function selectTab(next: Tab) {
   tab = next;
   document.querySelectorAll<HTMLButtonElement>('.ribbon-tabs [data-tab]').forEach(b => {
@@ -72,11 +87,21 @@ function selectTab(next: Tab) {
   });
   document.querySelectorAll<HTMLElement>('.ribbon-panel').forEach(p => { p.hidden = p.id !== `tools-${next}`; });
   document.querySelectorAll<HTMLButtonElement>('#pipeline-nav [data-nav]').forEach(b => b.classList.toggle('selected', b.dataset.nav === next));
+  // leaving a tab: its panes and handlers go
+  shell.view.innerHTML = ''; shell.scene.innerHTML = ''; shell.props.innerHTML = '';
+  shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = null;
   render();
+  const ui = uis[next];
+  if (ui) {
+    $('#viewer-message').hidden = true;
+    $('#view-title').textContent = TABS.find(([id]) => id === next)![1] === 'Voice' ? 'Her voice: engine, voice, speed and test lines' : 'Her chat model, its settings and test turns';
+    if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
+  }
 }
 
 function render() {
   renderLive();
+  if (uis[tab]) return; // a tab module draws its own panes
   const label = TABS.find(([id]) => id === tab)![1];
   $('#object-label').textContent = label;
   if (tab === 'home') {
@@ -137,6 +162,8 @@ async function connectHub() {
     else if (p.kind === 'down') { live.up = false; live.why = p.why; live.last = {}; status(`Raphael: ${p.why}`); }
     else if (p.kind === 'msg' && p.m?.t) { live.last[p.m.t] = p.m; }
     render();
+    if (p.kind === 'msg' && p.m?.t) uis[tab]?.hub(p.m);
+    else uis[tab]?.hub({ t: 'studio_status' });
   });
   const wp = await invoke<string | null>('windows_wallpaper');
   if (wp) setDefaultWallpaper(convertFileSrc(wp));
@@ -150,7 +177,9 @@ document.addEventListener('click', e => {
   if (tabButton) return selectTab(tabButton.dataset.tab as Tab);
   const nav = t.closest<HTMLButtonElement>('[data-nav]');
   if (nav) return selectTab(nav.dataset.nav as Tab);
-  const action = t.closest<HTMLButtonElement>('[data-action]')?.dataset.action;
+  const el = t.closest<HTMLButtonElement>('[data-action]');
+  const action = el?.dataset.action;
+  if (action && el && uis[tab]?.action(action, el)) return;
   switch (action) {
     case 'appearance': openAppearance(modal, notify); break;
     case 'wallpaper-default': void resetWallpaper().then(() => notify('Windows wallpaper restored')); break;
@@ -180,4 +209,31 @@ requestAnimationFrame(() => {
 });
 
 selectTab(tab);
-void connectHub();
+void connectHub().then(testFlags);
+
+/** Testing flags (the old studio's): --tab <name> opens a tab; --demo-say picks Kokoro and says the line;
+ *  --demo-agent changes two settings and sends a test turn, through the tabs' own controls. */
+async function testFlags() {
+  if (!isTauri()) return;
+  const args = await invoke<string[]>('start_args');
+  const at = args.indexOf('--tab');
+  if (at >= 0 && TABS.some(([id]) => id === args[at + 1])) selectTab(args[at + 1] as Tab);
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise(r => setTimeout(r, 200)); return ok(); };
+  const click = (sel: string) => document.querySelector<HTMLElement>(sel)?.click();
+  if (args.includes('--demo-say') && await until(() => !!live.last['studio_voice'] && !!live.last['studio_status']?.clients?.includes('voice'))) {
+    click('[data-action=voice-engine][data-engine=kokoro]');
+    await new Promise(r => setTimeout(r, 600));
+    click('#tools-voice [data-action=voice-say]');
+    log('demo: Kokoro picked, Say pressed');
+  }
+  if (args.includes('--demo-agent') && await until(() => !!document.querySelector('#props-body [data-key=temperature]'))) {
+    const set = (key: string, value: string) => { const el = document.querySelector<HTMLInputElement | HTMLSelectElement>(`#props-body [data-key=${key}]`)!; el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    set('temperature', '0.55');
+    await new Promise(r => setTimeout(r, 400));
+    set('keep_alive', '10m');
+    await new Promise(r => setTimeout(r, 400));
+    const line = document.querySelector<HTMLInputElement>('#agent-line')!; line.value = "What's on tomorrow?";
+    click('#tools-agent [data-action=agent-send]');
+    log('demo: two settings changed, a test turn sent');
+  }
+}

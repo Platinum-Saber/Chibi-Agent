@@ -33,6 +33,13 @@ impl Tune {
                "speed": (self.speed * 100.0).round() / 100.0, "nfe": self.nfe})
     }
 
+    /// For a UI: the tune as JSON (engine, voice, speed, nfe, label).
+    pub fn to_json(&self) -> Value {
+        let mut m = self.msg();
+        m.as_object_mut().map(|o| { o.remove("t"); o.insert("label".into(), json!(self.label())); });
+        m
+    }
+
     pub fn label(&self) -> String {
         if self.kokoro {
             format!("Kokoro · {}", if self.voice.is_empty() { "bf_emma" } else { &self.voice })
@@ -163,6 +170,32 @@ impl VoiceTab {
         let e = self.edit.clone()?;
         self.current = Some(e.clone());
         Some(e.msg())
+    }
+
+    /// Everything a UI shows for the tab, as JSON.
+    pub fn view(&self) -> Value {
+        let cfg = self.config.as_ref().map(|c| json!({"f5": c.f5, "reference": c.reference, "kokoro_dir": c.kokoro_dir, "speed": c.speed, "nfe": c.nfe,
+            "f5_engine": c.f5_engine, "f5_onnx_ep": c.f5_onnx_ep, "stt_model": c.stt_model}));
+        let in_use = self.current.clone().unwrap_or_else(|| self.config_tune());
+        json!({
+            "config": cfg,
+            "current": in_use.to_json(),
+            "edit": self.edit.clone().unwrap_or_else(|| self.config_tune()).to_json(),
+            "dirty": self.dirty(),
+            "kokoro": self.kokoro.iter().map(|id| json!({"id": id, "group": group_of(id)})).collect::<Vec<_>>(),
+            "refs": self.refs.iter().map(|p| json!({"path": p.display().to_string(), "name": p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                "transcript": p.with_extension("txt").is_file()})).collect::<Vec<_>>(),
+            "line": self.line,
+            "history": self.history.iter().map(|t| json!({"utt": t.utt, "text": t.text, "first_ms": t.first_ms, "total_ms": t.total_ms, "cancelled": t.cancelled, "tune": t.tune})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The edit from a UI's JSON (engine, voice, speed, nfe), clamped like the agent clamps it.
+    pub fn set_edit(&mut self, v: &Value) {
+        let mut t = Tune::from_json(v);
+        t.speed = t.speed.clamp(0.5, 1.6);
+        t.nfe = t.nfe.clamp(4, 32);
+        self.edit = Some(t);
     }
 
     /// Back to config.toml's voice (sent on Apply).

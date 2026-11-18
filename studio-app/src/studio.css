@@ -1,0 +1,30 @@
+/* Raphael Studio's additions to Splat to Model's style.css (kept apart, so style.css stays as Splat's). */
+
+/* a document in the viewport (the Voice and Agent tabs): scrolls under the caption */
+.doc-view{position:absolute;inset:0;overflow:auto;padding:54px 18px 16px;color:#d2dfed;display:flex;flex-direction:column;gap:14px}
+.doc-view .say-row{display:flex;gap:8px;align-items:center}
+.doc-view input.field{flex:1;min-width:0;height:30px;padding:0 10px;border:1px solid #58728c;border-radius:6px;background:#0c1620b8;color:#e6eef7;font-size:13px}
+.doc-view .btn{color:#d2dfed;border-color:#9fc4ee66}
+.doc-view .btn.primary{color:#7db4ff;border-color:#7db4ff}
+.doc-view .btn:hover:not(:disabled){background:#ffffff1f}
+.doc-view table{color:#d2dfed}
+.doc-view th{color:#a9bccd}
+.doc-list{display:flex;flex-direction:column;gap:10px}
+.doc-view .empty{color:#a9bccd;font-size:12px}
+.turn{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid #9ab8d038;border-radius:8px;background:#ffffff0a}
+.turn .asked{font-weight:600;color:#e6eef7}
+.turn .reply{white-space:pre-wrap;line-height:1.45}
+.turn .meta{font-size:10.5px;color:#a9bccd}
+
+/* Properties: a value beside a range, and a full-width button row */
+.prop-row input[type=range]{width:100%;margin:0}
+.range-cell{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;align-items:center}
+.range-cell output{font-size:10.5px;color:var(--muted);text-align:right}
+.seg{display:flex;gap:2px}
+.button-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.button-row .btn{border-color:var(--field-line)}
+.note{font-size:10.5px;color:var(--muted);line-height:1.45}
+.note.good{color:var(--good)}.note.warn{color:var(--warn)}
+.tree-row .meta{margin-left:auto;font-size:10px;color:var(--muted);font-weight:400}
+.tree-row.lit{background:var(--checked);border-color:var(--checked-line)}
+.group-label{font-size:9px;letter-spacing:.6px;color:var(--faint);font-weight:600;margin:6px 6px 2px}

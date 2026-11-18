@@ -13,6 +13,14 @@ const commands: Record<string, Command> = {
   animations: { icon: galley('run'), help: 'Her 3D clip slots and Mixamo takes.' },
   wheel: { icon: custom('boxes'), help: 'The pose wheel’s 8 slots.' },
   agent: { icon: galley('gpu'), help: 'The chat model and its settings.' },
+  'voice-engine': { icon: galley('video'), help: 'Edit this engine’s voice: her F5 clone or a Kokoro preset voice. Apply (or Say) to use it.' },
+  'voice-say': { icon: galley('run'), help: 'She says the line with the voice being edited (applied first when changed); the agent times it.', shortcut: 'Enter in the line' },
+  'voice-replay': { icon: galley('rerun'), help: 'Say the last test line again.' },
+  'voice-clear': { icon: galley('delete'), help: 'Clear the test history (only here).' },
+  'voice-apply': { icon: custom('save'), help: 'Use this voice from her next line; it’s kept in her character.toml.' },
+  'voice-reset': { icon: galley('rerun'), help: 'Back to config.toml’s voice (Apply to use it).' },
+  'agent-send': { icon: galley('run'), help: 'Send the test turn, as if typed in her panel. Tools still ask on her panel before acting.', shortcut: 'Enter in the line' },
+  'agent-refresh': { icon: galley('rerun'), help: 'Ollama’s models are listed when the studio connects.' },
 };
 const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function installCommands() {

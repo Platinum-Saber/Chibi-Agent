@@ -31,8 +31,11 @@ export function ribbon(selected: string) {
   const waiting = (what: string) => group(what, `<p class="ribbon-status">Moving over from the old studio in the next steps of the rebuild.</p>`);
   return panel('home', selected === 'home', home)
     + panel('character', selected === 'character', waiting('Character'))
-    + panel('voice', selected === 'voice', waiting('Voice'))
+    + panel('voice', selected === 'voice', group('Engine', large('F5 clone', 'voice-engine', { 'data-engine': 'f5' }), large('Kokoro', 'voice-engine', { 'data-engine': 'kokoro' }))
+      + group('Test', large('Say line', 'voice-say'), column(small('Replay last', 'voice-replay'), small('Clear history', 'voice-clear')))
+      + group('Apply', large('Apply voice', 'voice-apply'), column(small('Use config.toml’s voice', 'voice-reset'))))
     + panel('animations', selected === 'animations', waiting('Animations'))
     + panel('wheel', selected === 'wheel', waiting('Wheel'))
-    + panel('agent', selected === 'agent', waiting('Agent'));
+    + panel('agent', selected === 'agent', group('Test', large('Send test turn', 'agent-send'))
+      + group('Models', column(small('Refresh from Ollama', 'agent-refresh'))));
 }

@@ -103,6 +103,43 @@ impl AgentTab {
         }
     }
 
+    /// Everything a UI shows for the tab, as JSON.
+    pub fn view(&self) -> Value {
+        let set = |s: &Settings| json!({"model": s.model, "vision_model": s.vision_model, "embed_model": s.embed_model,
+            "temperature": (s.temperature as f64 * 100.0).round() / 100.0, "num_ctx": s.num_ctx, "keep_alive": s.keep_alive,
+            "select": s.select, "families": s.families, "margin": (s.margin as f64 * 1000.0).round() / 1000.0,
+            "min_sim": (s.min_sim as f64 * 1000.0).round() / 1000.0, "sticky_turns": s.sticky_turns,
+            "quick_replies": s.quick_replies, "log_content": s.log_content});
+        json!({
+            "got": self.got.as_ref().map(set),
+            "edit": self.edit.as_ref().map(set),
+            "models": self.models,
+            "family_names": self.family_names,
+            "last_pick": self.turns.iter().rev().find_map(|t| t.picked.clone()).unwrap_or_else(|| self.last_pick.clone()),
+            "turns": self.turns.iter().map(|t| json!({"asked": t.asked, "reply": t.reply, "picked": t.picked, "first_ms": t.first_ms.map(|m| m as u64), "done_ms": t.done_ms.map(|m| m as u64)})).collect::<Vec<_>>(),
+            "note": self.note,
+        })
+    }
+
+    /// The edit from a UI's JSON (any subset of the settings' fields), clamped to the agent's ranges.
+    pub fn set_edit(&mut self, v: &Value) {
+        let Some(e) = self.edit.as_mut() else { return };
+        let f = |k: &str| v.get(k).and_then(|x| x.as_f64());
+        let u = |k: &str| v.get(k).and_then(|x| x.as_u64());
+        let b = |k: &str| v.get(k).and_then(|x| x.as_bool());
+        if let Some(m) = v.get("model").and_then(|x| x.as_str()) { e.model = m.into(); }
+        if let Some(x) = f("temperature") { e.temperature = (x as f32).clamp(0.0, 2.0); }
+        if let Some(x) = u("num_ctx") { e.num_ctx = (x as u32).clamp(1024, 131072); }
+        if let Some(k) = v.get("keep_alive").and_then(|x| x.as_str()) { e.keep_alive = k.into(); }
+        if let Some(x) = b("select") { e.select = x; }
+        if let Some(x) = u("families") { e.families = (x as u32).clamp(1, 14); }
+        if let Some(x) = f("margin") { e.margin = (x as f32).clamp(0.0, 0.2); }
+        if let Some(x) = f("min_sim") { e.min_sim = (x as f32).clamp(0.0, 1.0); }
+        if let Some(x) = u("sticky_turns") { e.sticky_turns = (x as u32).min(6); }
+        if let Some(x) = b("quick_replies") { e.quick_replies = x; }
+        if let Some(x) = b("log_content") { e.log_content = x; }
+    }
+
     /// The config_set message for one setting.
     pub fn set(&self, section: &str, key: &str, value: Value) -> Value {
         json!({"t": "config_set", "section": section, "key": key, "value": value})
