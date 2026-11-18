@@ -28,7 +28,6 @@ export const tabs = (selected: string) => TABS.map(([id, label]) =>
 /** Each tab's ribbon. Commands not wired yet in this rebuild step stay out rather than doing nothing. */
 export function ribbon(selected: string) {
   const home = group('Studio', large('Appearance…', 'appearance'), column(small('Windows wallpaper', 'wallpaper-default'), small('Reload', 'reload')));
-  const waiting = (what: string) => group(what, `<p class="ribbon-status">Moving over from the old studio in the next steps of the rebuild.</p>`);
   return panel('home', selected === 'home', home)
     + panel('character', selected === 'character', group('Body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
       + group('Outfit', column(small('Wear outfit', 'char-wear')))
@@ -40,7 +39,8 @@ export function ribbon(selected: string) {
     + panel('animations', selected === 'animations', group('Library', large('Add Mixamo FBX…', 'anim-fbx'), column(small('Open anims folder', 'anim-folder')))
       + group('Play', large('Play', 'anim-play'))
       + group('Apply', large('Save cfg', 'anim-save')))
-    + panel('wheel', selected === 'wheel', waiting('Wheel'))
+    + panel('wheel', selected === 'wheel', group('Wheel', large('Apply wheel', 'wheel-apply'), column(small('Reset all 8', 'wheel-reset'), small('Revert', 'wheel-revert')))
+      + group('Icon', large('Render icon', 'wheel-render')))
     + panel('agent', selected === 'agent', group('Test', large('Send test turn', 'agent-send'))
       + group('Models', column(small('Refresh from Ollama', 'agent-refresh'))));
 }

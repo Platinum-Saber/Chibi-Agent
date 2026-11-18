@@ -173,6 +173,91 @@ pub fn render_icon(exe: &Path, project: &Path, model: &str, clip: &str, take: &s
     rx
 }
 
+/// The Wheel tab's state: the slots as Raphael has them (character.toml) and as edited here.
+#[derive(Default)]
+pub struct WheelTab {
+    pub saved: Option<Vec<Slot>>,
+    pub edit: Option<Vec<Slot>>,
+    pub selected: usize,
+    pub note: String,
+    pub render: Option<(usize, Receiver<Result<(String, u128), String>>)>,
+    pub render_ms: Option<u128>,
+}
+
+impl WheelTab {
+    /// Follow character_state: the edit follows Raphael's slots while nothing's changed here.
+    pub fn sync(&mut self, character: Option<&Value>) {
+        let saved = character.map(from_character);
+        if saved != self.saved {
+            let clean = self.edit == self.saved;
+            self.saved = saved.clone();
+            if clean || self.edit.is_none() {
+                self.edit = saved;
+            }
+        }
+    }
+
+    pub fn slots(&self) -> Vec<Slot> {
+        self.edit.clone().unwrap_or_else(defaults)
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.saved.is_some() && self.edit != self.saved
+    }
+
+    /// Change slot i from a UI's JSON (label, plays, hold_s, fallback_2d, icon; any subset). A slot
+    /// turned into a built-in pose drops what only clip and take slots have.
+    pub fn set_slot(&mut self, i: usize, v: &Value) {
+        let mut slots = self.slots();
+        let Some(s) = slots.get_mut(i) else { return };
+        if let Some(l) = v.get("label").and_then(|x| x.as_str()) { s.label = l.chars().take(24).collect(); }
+        if let Some(p) = v.get("plays").and_then(|x| x.as_str()).filter(|p| matches!(kind(p).0, "perform" | "clip" | "take") && !kind(p).1.is_empty()) {
+            s.plays = p.into();
+            if kind(p).0 == "perform" { s.hold_s = None; s.fallback_2d.clear(); s.icon.clear(); }
+        }
+        if let Some(h) = v.get("hold_s") { s.hold_s = h.as_f64().map(|h| h.clamp(1.0, 60.0)); }
+        if let Some(f) = v.get("fallback_2d").and_then(|x| x.as_str()) { s.fallback_2d = f.into(); }
+        if let Some(ic) = v.get("icon").and_then(|x| x.as_str()) { s.icon = ic.into(); }
+        self.edit = Some(slots);
+    }
+
+    /// Everything a UI shows, as JSON; `builtin` is overlay/icons/wheel (the perform poses' icons).
+    pub fn view(&self, builtin: Option<&Path>) -> Value {
+        let saved = self.saved.clone();
+        let slots: Vec<Value> = self.slots().iter().enumerate().map(|(i, s)| {
+            let (k, a) = kind(&s.plays);
+            let icon = if !s.icon.is_empty() && Path::new(&s.icon).is_file() { Some(PathBuf::from(&s.icon)) }
+                else if k == "perform" { builtin.map(|b| b.join(format!("{a}.png"))).filter(|p| p.is_file()) } else { None };
+            let stamp = icon.as_ref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+            json!({"label": s.label, "plays": s.plays, "kind": k, "arg": a, "hold_s": s.hold_s, "fallback_2d": s.fallback_2d, "icon": s.icon,
+                   "icon_path": icon.map(|p| p.display().to_string()), "icon_stamp": stamp,
+                   "changed": saved.as_ref().and_then(|v| v.get(i)).map(|o| o != s).unwrap_or(false)})
+        }).collect();
+        json!({"slots": slots, "selected": self.selected, "dirty": self.dirty(), "known": self.saved.is_some(),
+               "rendering": self.render.as_ref().map(|r| r.0), "render_ms": self.render_ms.map(|m| m as u64), "note": self.note})
+    }
+
+    /// The icon render finished: Some(true) when slot's icon was set.
+    pub fn poll_render(&mut self) -> Option<bool> {
+        let (i, rx) = self.render.as_ref()?;
+        let i = *i;
+        let r = rx.try_recv().ok()?;
+        self.render = None;
+        match r {
+            Ok((path, ms)) => {
+                self.render_ms = Some(ms);
+                self.set_slot(i, &json!({"icon": path}));
+                self.note = format!("Slot {}'s icon rendered in {:.1} s: Apply to use it", i + 1, ms as f64 / 1000.0);
+                Some(true)
+            }
+            Err(e) => {
+                self.note = format!("The icon render failed: {e}");
+                Some(false)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +274,22 @@ mod tests {
         assert_eq!(from_character(&json!({"wheel": {"slots": slots}})), s);
         assert_eq!(from_character(&json!({})), defaults());
         assert_eq!(kind("take:emotes/Bow.fbx"), ("take", "emotes/Bow.fbx"));
+    }
+
+    #[test]
+    fn tab_follows_raphael_until_edited() {
+        let mut t = WheelTab::default();
+        t.sync(Some(&json!({})));
+        assert_eq!(t.slots(), defaults());
+        assert!(!t.dirty());
+        t.set_slot(7, &json!({"label": "Bow", "plays": "take:emotes/Bow.fbx", "hold_s": 4.0}));
+        assert!(t.dirty());
+        t.sync(Some(&json!({"wheel": {}}))); // Raphael still has the defaults: the edit stays
+        assert_eq!(t.slots()[7].label, "Bow");
+        t.set_slot(7, &json!({"plays": "perform:wave"}));
+        assert_eq!(t.slots()[7].hold_s, None);
+        let v = t.view(None);
+        assert_eq!(v["slots"][7]["kind"], "perform");
     }
 
     #[test]

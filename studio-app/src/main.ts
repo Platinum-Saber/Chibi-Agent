@@ -13,6 +13,7 @@ import { voiceTab } from './voice';
 import { agentTab } from './agent';
 import { characterTab } from './character';
 import { animsTab } from './anims';
+import { wheelTab } from './wheel';
 
 type Json = Record<string, any>;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -26,7 +27,7 @@ const live = { up: false, why: 'connecting…', last: {} as Record<string, Json>
 $('#app').innerHTML = `
 <svg class="filter-defs" aria-hidden="true"><defs><filter id="refraction"><feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="8" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>
 <header class="glass ribbon-shell">
-  <div class="tab-row"><img class="app-logo" src="/raphael.png" alt="" width="20" height="20"><nav class="ribbon-tabs" role="tablist" aria-label="Ribbon">${tabs(tab)}</nav><span id="title-context">Raphael · Studio</span></div>
+  <div class="tab-row"><img class="app-logo" src="/studio.png" alt="" width="20" height="20"><nav class="ribbon-tabs" role="tablist" aria-label="Ribbon">${tabs(tab)}</nav><span id="title-context">Raphael · Studio</span></div>
   <div class="ribbon" id="ribbon">${ribbon(tab)}</div>
 </header>
 <div class="workspace">
@@ -80,7 +81,7 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
 
 function selectTab(next: Tab) {
   uis[tab]?.leave?.();
@@ -97,7 +98,7 @@ function selectTab(next: Tab) {
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', animations: 'Clip slots, Mixamo takes and keyed clips' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }
@@ -169,6 +170,7 @@ async function connectHub() {
     else uis[tab]?.hub({ t: 'studio_status' });
   });
   await listen('anims', () => uis[tab]?.hub({ t: 'anims' }));
+  await listen('wheel', () => uis[tab]?.hub({ t: 'wheel' }));
   const wp = await invoke<string | null>('windows_wallpaper');
   if (wp) setDefaultWallpaper(convertFileSrc(wp));
   render();
@@ -252,6 +254,21 @@ async function testFlags() {
     await new Promise(r => setTimeout(r, 800));
     click('#props-body [data-action=anim-save]');
     log('demo: Happy.fbx added to Wave, previewed, saved');
+  }
+  // --demo-wheel: slot 8 = one take (Happy.fbx), render its icon, then Apply
+  if (args.includes('--demo-wheel') && await until(() => !!document.querySelector('#props-body [data-kind=take]'))) {
+    click('#scene-body [data-slot="7"]');
+    await until(() => document.querySelector('#props-body small')?.textContent?.includes('SLOT 8') ?? false);
+    click('#props-body [data-kind=take]');
+    await until(() => !!document.querySelector('#w-arg option[value$="Happy.fbx"]'));
+    const arg = document.querySelector<HTMLSelectElement>('#w-arg')!; arg.value = [...arg.options].find(o => o.value.endsWith('Happy.fbx'))!.value; arg.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 500));
+    const label = document.querySelector<HTMLInputElement>('#w-label')!; label.value = 'Happy take'; label.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 500));
+    click('#props-body [data-action=wheel-render]');
+    await until(() => (document.querySelector('#props-body .note.good')?.textContent ?? '').includes('rendered'));
+    click('#props-body [data-action=wheel-apply]');
+    log('demo: slot 8 = Happy.fbx, icon rendered, applied');
   }
   const fbx = args.indexOf('--demo-fbx');
   if (fbx >= 0 && args[fbx + 1]) {

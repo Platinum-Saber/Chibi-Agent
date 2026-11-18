@@ -49,3 +49,18 @@
 
 /* a long Scene list (the clip slots) scrolls, so Properties keeps its room */
 .inspector-column .outliner{max-height:44%;min-height:0}
+
+/* the Wheel tab's ring */
+.wheel-view{position:absolute;inset:44px 0 0;display:flex;align-items:center;justify-content:center}
+.wheel-svg{height:92%;max-width:92%}
+.wheel-seg{cursor:pointer}
+.wheel-seg path{fill:#ffffff1e;stroke:#ffffff5a;stroke-width:1}
+.wheel-seg:hover path{fill:#ffffff30}
+.wheel-seg.selected path{fill:#2fb7a896;stroke:#ffffffd0}
+.seg-label{fill:#e6eef7;font-size:12px}
+.wheel-seg.selected .seg-label{font-weight:600}
+.seg-num{fill:#8197ab;font-size:11px}
+.centre-label{fill:#fff;font-size:17px;font-weight:600}
+.centre-sub{fill:#a9bccd;font-size:10.5px}
+
+.prop-row .seg{flex-wrap:wrap}

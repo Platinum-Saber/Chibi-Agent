@@ -31,6 +31,10 @@ const commands: Record<string, Command> = {
   'anim-save': { icon: custom('save'), help: 'Save your copy of clip_sources.cfg (AppData; a redeploy keeps it) and have her bake the takes again.' },
   'anim-add': { icon: galley('arrow'), help: 'Add the picked take to this slot.' },
   'anim-revert': { icon: galley('rerun'), help: 'Back to the saved clip_sources.cfg.' },
+  'wheel-apply': { icon: custom('save'), help: 'Send the slots to Raphael (saved in her character.toml); right-click her to try them.' },
+  'wheel-reset': { icon: galley('rerun'), help: 'The built-in eight poses (Apply to use them).' },
+  'wheel-revert': { icon: galley('rerun'), help: 'Back to the slots Raphael has.' },
+  'wheel-render': { icon: galley('video'), help: 'Render the selected slot’s icon: her silhouette in that clip, from her 3D body (Godot, off-screen).' },
   'agent-send': { icon: galley('run'), help: 'Send the test turn, as if typed in her panel. Tools still ask on her panel before acting.', shortcut: 'Enter in the line' },
   'agent-refresh': { icon: galley('rerun'), help: 'Ollama’s models are listed when the studio connects.' },
 };

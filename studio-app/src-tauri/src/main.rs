@@ -14,6 +14,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use studio_core::agent::AgentTab;
 use studio_core::anims::AnimTab;
+use studio_core::wheel::WheelTab;
 use studio_core::character::CharacterTab;
 use studio_core::link::{self, Event};
 use studio_core::voice::VoiceTab;
@@ -31,6 +32,7 @@ struct Tabs {
     agent: AgentTab,
     character: CharacterTab,
     anims: AnimTab,
+    wheel: WheelTab,
 }
 
 #[derive(Default)]
@@ -362,6 +364,137 @@ fn anims_add_fbx(app: tauri::AppHandle, hub: tauri::State<Hub>, path: String, gr
     anims_json(&mut hub.tabs.lock().unwrap())
 }
 
+// --- the Wheel tab (studio-core::wheel) ------------------------------------------------------------
+/// overlay/icons/wheel (the built-in poses' silhouettes), beside the rig maps (overlay/rigs/*.toml).
+fn builtin_icons(t: &Tabs) -> Option<std::path::PathBuf> {
+    let (r, _) = t.character.rigs.values().find(|(r, _)| !r.map.is_empty())?;
+    Some(std::path::Path::new(&r.map).parent()?.parent()?.join("icons").join("wheel"))
+}
+
+fn wheel_json(t: &mut Tabs) -> Value {
+    let character = t.character.character.clone();
+    t.wheel.sync(character.as_ref());
+    let anims = anims_json(t); // the clip slots and takes the slots can play
+    let moods: Vec<String> = t.character.rigs.values().find(|(r, _)| r.kind == "sprites")
+        .map(|(r, _)| studio_core::character::read_moods(std::path::Path::new(&r.map)).into_iter().map(|m| m.0).collect()).unwrap_or_default();
+    let mut v = t.wheel.view(builtin_icons(t).as_deref());
+    v["clip_slots"] = json!(anims["slots"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default());
+    v["takes"] = anims["library"].clone();
+    v["moods"] = json!(moods);
+    v["can_render"] = json!(anims["vrm"].is_string() && !t.character.godot_exe.is_empty());
+    v
+}
+
+#[tauri::command]
+fn wheel_view(app: tauri::AppHandle, hub: tauri::State<Hub>) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    let scope = app.asset_protocol_scope();
+    if let Some(b) = builtin_icons(&t) { let _ = scope.allow_directory(b, false); }
+    if let Some(d) = studio_core::wheel::icon_dir() { let _ = std::fs::create_dir_all(&d); let _ = scope.allow_directory(d, false); }
+    wheel_json(&mut t)
+}
+
+#[tauri::command]
+fn wheel_pick(hub: tauri::State<Hub>, slot: usize) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    t.wheel.selected = slot.min(studio_core::wheel::SLOTS - 1);
+    wheel_json(&mut t)
+}
+
+#[tauri::command]
+fn wheel_set(hub: tauri::State<Hub>, slot: usize, edit: Value) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    t.wheel.set_slot(slot, &edit);
+    wheel_json(&mut t)
+}
+
+/// "reset": the built-in eight; "revert": as Raphael has them.
+#[tauri::command]
+fn wheel_reset(hub: tauri::State<Hub>, to: String) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    t.wheel.edit = if to == "reset" { Some(studio_core::wheel::defaults()) } else { t.wheel.saved.clone() };
+    wheel_json(&mut t)
+}
+
+/// Write each take slot's [Wheel<n>] section (that one file) into the clip_sources edit; saved (with
+/// clips_reload) when it changed. False when there's no overlay3d to write to.
+fn wheel_sections(hub: &Hub, t: &mut Tabs) -> bool {
+    let slots = t.wheel.slots();
+    if !slots.iter().any(|s| studio_core::wheel::kind(&s.plays).0 == "take") {
+        return true;
+    }
+    anims_json(t);
+    if t.anims.cfg.is_none() {
+        return false;
+    }
+    for (i, s) in slots.iter().enumerate() {
+        if let ("take", file) = studio_core::wheel::kind(&s.plays) {
+            let sec = format!("Wheel{}", i + 1);
+            if t.anims.files(&sec) != [file.to_string()] {
+                t.anims.set_files(&sec, &[file.to_string()]);
+            }
+        }
+    }
+    if t.anims.dirty() && t.anims.save() {
+        let _ = send_all(hub, vec![AnimTab::reload_msg()]);
+    }
+    true
+}
+
+/// Apply: the slots go to the overlay (character_patch, saved in character.toml); take slots also get
+/// their [Wheel<n>] sections in the studio's clip_sources.cfg.
+#[tauri::command]
+fn wheel_apply(hub: tauri::State<Hub>) -> Result<Value, String> {
+    let mut t = hub.tabs.lock().unwrap();
+    if !wheel_sections(&hub, &mut t) {
+        return Err("no overlay3d project for the take slots (needs a 3D outfit)".into());
+    }
+    let msg = studio_core::wheel::patch(&t.wheel.slots());
+    drop(t);
+    send_all(&hub, vec![msg])?;
+    studio_core::log("wheel: slots applied");
+    let mut t = hub.tabs.lock().unwrap();
+    t.wheel.note = "Sent to Raphael: right-click her to try it".into();
+    Ok(wheel_json(&mut t))
+}
+
+/// Render slot i's icon from her 3D body (Godot's preview mode, off-screen); a `wheel` event says when.
+#[tauri::command]
+fn wheel_render(app: tauri::AppHandle, hub: tauri::State<Hub>, slot: usize) -> Result<Value, String> {
+    let mut t = hub.tabs.lock().unwrap();
+    let s = t.wheel.slots().get(slot).cloned().ok_or("no such slot")?;
+    let (rig, project) = anim_rig(&t).ok_or("rendering an icon needs a 3D outfit")?;
+    if t.character.godot_exe.is_empty() {
+        return Err("no [overlay] godot_exe in config.toml".into());
+    }
+    let clip = match studio_core::wheel::kind(&s.plays) {
+        ("clip", a) => a.to_string(),
+        ("take", _) => {
+            // the take plays through its [Wheel<n>] section: written and saved first
+            if !wheel_sections(&hub, &mut t) { return Err("no overlay3d project for the take".into()); }
+            format!("Wheel{}", slot + 1)
+        }
+        _ => return Err("built-in poses keep their own icons".into()),
+    };
+    let model = std::path::Path::new(&rig).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let at = s.hold_s.unwrap_or(8.0).min(1.5);
+    t.wheel.render = Some((slot, studio_core::wheel::render_icon(std::path::Path::new(&t.character.godot_exe), &project, &model, &clip, "", at, slot + 1)));
+    t.wheel.note = format!("Rendering slot {}'s icon from her 3D body (a few seconds)…", slot + 1);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let hub = app.state::<Hub>();
+        let mut t = hub.tabs.lock().unwrap();
+        if t.wheel.render.is_none() { break; }
+        if let Some(ok) = t.wheel.poll_render() {
+            studio_core::log(&format!("wheel: icon render {} ({} ms)", if ok { "done" } else { "failed" }, t.wheel.render_ms.unwrap_or(0)));
+            drop(t);
+            let _ = app.emit("wheel", json!({"rendered": ok}));
+            break;
+        }
+    });
+    Ok(wheel_json(&mut t))
+}
+
 /// Let the page load what Raphael's outfits use (sprite packs, VRMs, Mixamo takes) through the asset protocol.
 fn allow_rigs(app: &tauri::AppHandle, m: &Value) {
     let scope = app.asset_protocol_scope();
@@ -410,12 +543,12 @@ fn main() {
     studio_core::log("start: Tauri studio");
     let link = link::start(|| {});
     let hub = Hub { send: Mutex::new(link.send.clone()), snap: Mutex::new(Snapshot { why: "connecting…".into(), ..Default::default() }),
-        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default(), anims: AnimTab::default() }) };
+        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default(), anims: AnimTab::default(), wheel: WheelTab::default() }) };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(hub)
         .invoke_handler(tauri::generate_handler![hub_snapshot, send, windows_wallpaper, log, start_args, voice_view, voice_edit, voice_reset, voice_apply,
-            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes, anims_view, anims_pick, anims_set, anims_files, anims_save, anims_revert, anims_add_fbx, anims_folder])
+            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes, anims_view, anims_pick, anims_set, anims_files, anims_save, anims_revert, anims_add_fbx, anims_folder, wheel_view, wheel_pick, wheel_set, wheel_reset, wheel_apply, wheel_render])
         .setup(move |app| {
             studio_core::log(&format!("window set up {} ms after start", t0.elapsed().as_millis()));
             let handle = app.handle().clone();
