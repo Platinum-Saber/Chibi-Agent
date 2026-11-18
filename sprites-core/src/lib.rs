@@ -1,5 +1,5 @@
 //! Sprite-pack image work shared by the overlay's native module (`native/`, PyO3: sprites.py's
-//! decode and walk frames) and Raphael Studio's 2D preview (`studio-rs/`). Pure Rust, no Python:
+//! decode and walk frames) and Raphael Studio's logic (`studio-core/`). Pure Rust, no Python:
 //! decode a pose PNG, find its opaque bounds and hair dome on the alpha channel, blend a walk frame.
 //! Moved out of native/src/sprites.rs unchanged (plan B step 5), so the overlay's results are the same.
 

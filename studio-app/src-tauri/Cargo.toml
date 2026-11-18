@@ -6,7 +6,7 @@ description = "Raphael Studio on Tauri (the egui studio's successor): Splat to M
 publish = false
 
 [[bin]]
-name = "raphael-studio-app"
+name = "raphael-studio"
 path = "src/main.rs"
 
 [workspace]

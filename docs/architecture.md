@@ -89,8 +89,11 @@ Voice ↔ agent:
 Voice → overlay: `lip` `{rms}` at 60 Hz while audio plays. The overlay
 smooths it and maps it to `ParamMouthOpenY` (form-aware gain).
 
-Raphael Studio (`studio-rs/`, `raphael-studio.exe`, plan B) is a third client, `role: "studio"` (Rust
-agent only). It opens on demand and exits when closed.
+Raphael Studio (`studio-app/`, `raphael-studio.exe`, plan B) is a third client, `role: "studio"` (Rust
+agent only). It opens on demand and exits when closed. It's a Tauri 2 / WebView2 app: the page
+(`studio-app/src`, TypeScript) reuses Splat to Model's glass panels, ribbon and icons; the Rust side
+(`studio-app/src-tauri`) holds the hub link and the tabs' logic (`studio-core/`) and hands the page
+each tab's state as JSON.
 
 | type | payload |
 |---|---|
@@ -109,7 +112,7 @@ agent only). It opens on demand and exits when closed.
 | `clips_reload` (studio → agent) | relayed to the overlay as `clips_reload`, which sends it to every running 3D renderer: raphael.gd bakes the takes again from `%APPDATA%\ChibiAgent\clip_sources.cfg` (the studio's copy, kept across deploys) when it exists, else the shipped `overlay3d/clip_sources.cfg` |
 | anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
-The 3D preview doesn't go through the hub: while the Character tab shows a 3D outfit, the studio starts its own Godot (`[overlay] godot_exe`, sent in `studio_character`) on `overlay3d` with `--studio-preview=RRGGBB`, speaks the overlay's renderer link to it (`studio-rs/src/preview3d.rs`), and embeds its window as a child of the viewport, where `overlay3d/studio_view.gd` gives it its own viewport: a perspective camera (left/middle-drag orbit, right-drag pan, wheel zoom, double-click frames her), a floor grid and an axis gizmo, with the studio's MSAA (default 4x). Godot log: `%LOCALAPPDATA%\ChibiAgent\logs\godot-studio.log`.
+The 3D preview doesn't go through the hub or Godot: the page draws her VRM with three.js + three-vrm (Splat's orbit camera, grid and gizmo, a steady 30 fps) and plays a clip slot's Mixamo takes from clip_sources.cfg retargeted onto her humanoid bones (`studio-app/src/viewer3d.ts`); the VRM, takes and sprite images load from disk through Tauri's asset protocol. Godot is used only to import new FBX takes (`--headless --import`) and to render wheel icons (preview mode `--offscreen --screenshot`), both started from `[overlay] godot_exe`.
 
 ## Turn data flow
 

@@ -22,7 +22,7 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage, $Work | Out-Null
 
 # 1. The app: tracked files only (git ls-files), minus what a user doesn't run
-$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude|native|overlay3d/native|agent-rs|cat-rs|design)(/|\.py$)|' +
+$skip = '^(spikes|handoffs|tools/(make_rig_template|prepare_aniya)|launcher|\.claude|native|overlay3d/native|agent-rs|cat-rs|studio-app|studio-core|sprites-core|design)(/|\.py$)|' +
         '(^|/)tests/|^(CLAUDE|DEVIATION)\.md$|^chibi\.py$|^packaging/(build|deploy)\.ps1$|(^|/)\.git'
 Push-Location $Root
 try {
@@ -92,6 +92,20 @@ if (Test-Path $cargo) {
         & $cargo build --release
         if ($LASTEXITCODE -ne 0) { throw "building raphael-cat failed" }
         Copy-Item target\release\raphael-cat.exe "$Stage\bin\raphael-cat.exe"
+    } finally { Pop-Location }
+    # Raphael Studio (studio-app/, Tauri + WebView2): bin\raphael-studio.exe, opened by the cat's double-click.
+    # Its page (TypeScript, Splat to Model's panels) is built with npm first and embedded in the exe.
+    Push-Location (Join-Path $Root "studio-app")
+    try {
+        if (-not (Test-Path node_modules)) { & npm ci --prefer-offline --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw "npm ci for the studio failed" } }
+        & npm run build
+        if ($LASTEXITCODE -ne 0) { throw "building the studio's page failed" }
+        Push-Location src-tauri
+        try {
+            & $cargo build --release --features custom-protocol
+            if ($LASTEXITCODE -ne 0) { throw "building raphael-studio failed" }
+            Copy-Item target\release\raphael-studio.exe "$Stage\bin\raphael-studio.exe"
+        } finally { Pop-Location }
     } finally { Pop-Location }
 } else {
     Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"

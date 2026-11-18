@@ -428,7 +428,7 @@ fn menu(hwnd: HWND) {
 }
 
 /// Where raphael-studio.exe is: `--studio-exe <path>`, else beside this exe (the deployed bin\),
-/// else a dev build in studio-rs\target\release next to cat-rs.
+/// else a dev build in studio-app\src-tauri\target\release next to cat-rs.
 fn studio_exe() -> Option<std::path::PathBuf> {
     let args: Vec<String> = std::env::args().collect();
     if let Some(p) = args.iter().position(|a| a == "--studio-exe").and_then(|i| args.get(i + 1)) {
@@ -436,7 +436,7 @@ fn studio_exe() -> Option<std::path::PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    [dir.join("raphael-studio.exe"), dir.join("../../../studio-rs/target/release/raphael-studio.exe")]
+    [dir.join("raphael-studio.exe"), dir.join("../../../studio-app/src-tauri/target/release/raphael-studio.exe")]
         .into_iter()
         .find(|p| p.is_file())
 }
