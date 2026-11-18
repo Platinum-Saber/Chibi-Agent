@@ -64,3 +64,7 @@
 .centre-sub{fill:#a9bccd;font-size:10.5px}
 
 .prop-row .seg{flex-wrap:wrap}
+
+/* Home: her thinking core fills the viewport; the link status sits under it */
+.core-canvas{position:absolute;inset:0;width:100%;height:100%}
+#viewer-message.home-status{top:auto;bottom:24px;transform:translateX(-50%);background:#1d2d40cc}

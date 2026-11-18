@@ -95,6 +95,13 @@ function fixAlpha(root: THREE.Object3D): string[] {
   return fixed;
 }
 
+/** The 3D preview's MSAA samples (0 = off), kept in this computer's page storage (the Character tab
+ *  sets it; the Animations tab uses it too). */
+export function msaaSetting(): number {
+  try { const n = Number(localStorage.getItem('rs-msaa') ?? '4'); return [0, 2, 4, 8].includes(n) ? n : 4; } catch { return 4; }
+}
+export function saveMsaa(n: number) { try { localStorage.setItem('rs-msaa', String(n)); } catch { /* storage off: this session only */ } }
+
 export class VrmViewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -117,9 +124,17 @@ export class VrmViewer {
   private readonly observer: ResizeObserver;
   /** Every frame (the gizmo follows the camera). */
   onFrame?: () => void;
+  // MSAA: WebGL's own antialias is only on/off, so the scene is drawn into a multisampled target with
+  // the chosen sample count, then copied to the canvas (where the sRGB output conversion happens)
+  private msaa = 0;
+  private target: THREE.WebGLRenderTarget | null = null;
+  private readonly blitScene = new THREE.Scene();
+  private readonly blitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ toneMapped: false, depthTest: false }));
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    this.blitScene.add(this.blitQuad);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x1c2936);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -134,6 +149,7 @@ export class VrmViewer {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
+    this.setMsaa(msaaSetting());
     // a steady 30 fps (Saber, 2026-11-18: the 3D view capped at 30, the page itself stays at full rate;
     // measured 68 % of a core at 60). Frames come from rAF; every other one is skipped, on time.
     let due = 0;
@@ -144,7 +160,14 @@ export class VrmViewer {
       this.mixer?.update(dt);
       this.vrm?.update(dt);
       this.controls.update();
-      this.renderer.render(this.scene, this.camera);
+      if (this.target) {
+        this.renderer.setRenderTarget(this.target);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.blitScene, this.blitCamera);
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
       this.onFrame?.();
     });
   }
@@ -153,6 +176,23 @@ export class VrmViewer {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.target?.setSize(px.x, px.y);
+  }
+
+  /** MSAA samples: 0 (off), 2, 4 or 8 (clamped to what the GPU allows). Returns what's used. */
+  setMsaa(n: number): number {
+    const samples = Math.min(n, this.renderer.capabilities.maxSamples);
+    if (samples === this.msaa && (samples === 0) === !this.target) return samples;
+    this.target?.dispose(); this.target = null;
+    this.msaa = samples;
+    if (samples > 0) {
+      const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.target = new THREE.WebGLRenderTarget(px.x, px.y, { samples, type: THREE.HalfFloatType });
+      (this.blitQuad.material as THREE.MeshBasicMaterial).map = this.target.texture;
+      (this.blitQuad.material as THREE.MeshBasicMaterial).needsUpdate = true;
+    }
+    return samples;
   }
 
   /** Load a VRM (an asset URL); the same URL keeps the loaded one. Resolves to her height in metres. */
@@ -267,6 +307,7 @@ export class VrmViewer {
   }
 
   dispose() {
+    this.target?.dispose();
     this.renderer.setAnimationLoop(null); this.observer.disconnect(); this.unload(); this.controls.dispose();
     this.renderer.dispose(); this.renderer.domElement.remove();
   }

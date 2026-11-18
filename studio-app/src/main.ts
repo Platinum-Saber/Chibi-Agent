@@ -14,6 +14,7 @@ import { agentTab } from './agent';
 import { characterTab } from './character';
 import { animsTab } from './anims';
 import { wheelTab } from './wheel';
+import { CoreCanvas } from './core';
 
 type Json = Record<string, any>;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -83,8 +84,12 @@ const shell: Shell = {
 };
 const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
 
+let core: CoreCanvas | null = null; // her thinking core, idling on the Home page
+
 function selectTab(next: Tab) {
   uis[tab]?.leave?.();
+  core?.dispose(); core = null;
+  $('#viewer-message').classList.remove('home-status');
   tab = next;
   document.querySelectorAll<HTMLButtonElement>('.ribbon-tabs [data-tab]').forEach(b => {
     const on = b.dataset.tab === next; b.classList.toggle('selected', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
@@ -110,7 +115,9 @@ function render() {
   $('#object-label').textContent = label;
   if (tab === 'home') {
     $('#view-title').textContent = 'The studio and Raphael at a glance';
+    if (!core) core = new CoreCanvas(shell.view);
     $('#viewer-message').hidden = false;
+    $('#viewer-message').classList.add('home-status');
     $('#viewer-message').innerHTML = live.up
       ? `<strong>Connected to Raphael</strong><span>${escape(clientsLine())}</span>`
       : `<strong>Not connected</strong><span>${escape(live.why)}</span>`;

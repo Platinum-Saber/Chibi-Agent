@@ -3,7 +3,7 @@
 // three.js for a 3D one, playing the mood's clip. The logic is studio-core::character in the backend.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { busy, escape, range, type Json, type Shell, type TabUi } from './tabs';
-import { VrmViewer, type Take } from './viewer3d';
+import { VrmViewer, msaaSetting, saveMsaa, type Take } from './viewer3d';
 
 export function characterTab(shell: Shell): TabUi {
   let v: Json | null = null;
@@ -107,7 +107,8 @@ export function characterTab(shell: Shell): TabUi {
         <div class="pane-section"><small>OUTFIT · ${escape(v.selected || '—')}</small>
         <div class="prop-row"><span>Preview</span><span class="seg"><button class="btn${v.form !== 'serious' ? ' checked' : ''}" data-action="char-preview" data-form="chibi">Chibi</button><button class="btn${v.form === 'serious' ? ' checked' : ''}" data-action="char-preview" data-form="serious">Serious</button></span></div>
         <div class="prop-row"><label for="c-mood">Mood</label><select id="c-mood" data-key="mood">${opt((v.moods as Json[]).map(m => m.name), v.mood)}</select></div>
-        ${rig.kind === 'godot' ? `<div class="prop-row"><span>Turn</span>${range('yaw', yaw, 0, 359, 1, '°')}</div>` : ''}
+        ${rig.kind === 'godot' ? `<div class="prop-row"><span>Turn</span>${range('yaw', yaw, 0, 359, 1, '°')}</div>
+        <div class="prop-row"><span>Antialias</span><span class="seg">${[[0, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']].map(([n, l]) => `<button class="btn${msaaSetting() === n ? ' checked' : ''}" data-action="char-msaa" data-msaa="${n}">${l}</button>`).join('')}</span></div>` : ''}
         <div class="prop-row"><span>Height</span>${range('height', l.height, 160, 640, 1, ' dip', !has)}</div>
         <div class="prop-row"><span>Walk pace</span>${range('walk', l.walk, 30, 240, 1, ' dip/s', !has)}</div>
         ${rig.kind === 'sprites' ? `<label class="check-row"><input type="checkbox" data-key="sword"${l.sword ? ' checked' : ''}${has ? '' : ' disabled'}> Sheathed sword at her hip</label>` : ''}</div>
@@ -153,6 +154,13 @@ export function characterTab(shell: Shell): TabUi {
         case 'char-form': if (v && v.worn.form !== el.dataset.form) void send({ t: 'form', form: el.dataset.form }); return true;
         case 'char-preview': void pick({ form: el.dataset.form }); return true;
         case 'char-frame': viewer?.frame(); return true;
+        case 'char-msaa': {
+          const n = Number(el.dataset.msaa); saveMsaa(n);
+          const used = viewer?.setMsaa(n) ?? n;
+          el.parentElement?.querySelectorAll('[data-msaa]').forEach(b => b.classList.toggle('checked', b === el));
+          shell.status(used === n ? `Antialias: ${n ? `${n}× MSAA` : 'off'} (the Animations tab uses it too)` : `This GPU allows ${used}× at most`);
+          return true;
+        }
         case 'char-grid': grid = !grid; viewer?.setGrid(grid); el.classList.toggle('checked', grid); return true;
       }
       return false;
