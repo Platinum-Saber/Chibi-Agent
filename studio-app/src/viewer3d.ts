@@ -95,6 +95,49 @@ function fixAlpha(root: THREE.Object3D): string[] {
   return fixed;
 }
 
+/** raphael.gd `_fit_shoulders`: on rigs whose shoulder joints sit in front of the spine (the
+ *  short-sleeved Rimuru, ~4 cm) every clip plays with her shoulders rolled forward and her hands in
+ *  her legs. Each Shoulder turns about the vertical until the UpperArm joint is in line with the Neck,
+ *  and each UpperArm swings ARM_PITCH back; rigs already in line (the VRoid models) get nothing.
+ *  Turns are in the rig's own space (the hips' parent), applied after the mixer each frame. */
+const ARM_PITCH = 6; // degrees, as raphael.gd
+type Turn = { node: THREE.Object3D; turn: THREE.Quaternion; base: THREE.Quaternion; applied: THREE.Quaternion };
+function fitShoulders(vrm: VRM): { root: THREE.Object3D; turns: Turn[] } | null {
+  const h = vrm.humanoid, hips = h.getNormalizedBoneNode('hips'), neck = h.getNormalizedBoneNode('neck');
+  const root = hips?.parent;
+  if (!root || !neck) return null;
+  root.updateWorldMatrix(true, true);
+  const at = (o: THREE.Object3D) => root.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+  const neckZ = at(neck).z, turns: Turn[] = [];
+  for (const side of ['left', 'right'] as const) {
+    const sh = h.getNormalizedBoneNode(`${side}Shoulder`), arm = h.getNormalizedBoneNode(`${side}UpperArm`);
+    if (!sh || !arm) continue;
+    const s = at(sh), v = at(arm).sub(s), r = Math.hypot(v.x, v.z), zt = neckZ - s.z;
+    if (r < 0.01 || Math.abs(zt) >= r) continue;
+    // rotating (x, z) by a about +Y gives z' = r sin(psi - a)
+    const psi = Math.atan2(v.z, v.x), target = v.x > 0 ? Math.asin(zt / r) : Math.PI - Math.asin(zt / r);
+    let a = THREE.MathUtils.euclideanModulo(psi - target + Math.PI, 2 * Math.PI) - Math.PI;
+    if (Math.abs(a) < THREE.MathUtils.degToRad(2)) continue;
+    a = THREE.MathUtils.clamp(a, -THREE.MathUtils.degToRad(25), THREE.MathUtils.degToRad(25));
+    const fwd = Math.sign(s.z - neckZ);
+    const mk = (node: THREE.Object3D, turn: THREE.Quaternion): Turn => ({ node, turn, base: node.quaternion.clone(), applied: new THREE.Quaternion(NaN, NaN, NaN, NaN) });
+    turns.push(mk(sh, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a)));
+    turns.push(mk(arm, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), fwd * THREE.MathUtils.degToRad(ARM_PITCH))));
+  }
+  return turns.length ? { root, turns } : null;
+}
+const _rootQ = new THREE.Quaternion(), _parentQ = new THREE.Quaternion();
+function applyShoulders(fit: { root: THREE.Object3D; turns: Turn[] }) {
+  fit.root.getWorldQuaternion(_rootQ).invert();
+  for (const t of fit.turns) { // parents first (shoulder, then its arm)
+    // a bone no clip drives keeps last frame's corrected value: start again from its own
+    if (t.node.quaternion.equals(t.applied)) t.node.quaternion.copy(t.base); else t.base.copy(t.node.quaternion);
+    t.node.parent!.getWorldQuaternion(_parentQ).premultiply(_rootQ); // parent in rig space
+    t.node.quaternion.premultiply(t.turn.clone().premultiply(_parentQ.clone().invert()).multiply(_parentQ));
+    t.applied.copy(t.node.quaternion);
+  }
+}
+
 /** The 3D preview's MSAA samples (0 = off), kept in this computer's page storage (the Character tab
  *  sets it; the Animations tab uses it too). */
 export function msaaSetting(): number {
@@ -109,6 +152,7 @@ export class VrmViewer {
   readonly controls: OrbitControls;
   readonly grid = new THREE.GridHelper(8, 32, 0x738da2, 0x34495b);
   private vrm: VRM | null = null;
+  private shoulders: ReturnType<typeof fitShoulders> = null;
   /** Materials fixAlpha rebuilt in the loaded model (logged by the caller). */
   fixed: string[] = [];
   private url = '';
@@ -158,6 +202,7 @@ export class VrmViewer {
       due = now + FRAME_MS;
       const dt = Math.min(this.clock.getDelta(), 0.1);
       this.mixer?.update(dt);
+      if (this.shoulders) applyShoulders(this.shoulders);
       this.vrm?.update(dt);
       this.controls.update();
       if (this.target) {
@@ -210,6 +255,7 @@ export class VrmViewer {
     this.fixed = fixAlpha(vrm.scene);
     this.unload();
     this.vrm = vrm; this.url = url;
+    this.shoulders = fitShoulders(vrm);
     vrm.scene.traverse(o => { o.frustumCulled = false; });
     this.scene.add(vrm.scene);
     this.setYaw(this.yaw);
@@ -220,7 +266,7 @@ export class VrmViewer {
   private unload() {
     this.mixer?.stopAllAction(); this.mixer = null; this.clips = []; this.playing = -1;
     if (this.vrm) { this.scene.remove(this.vrm.scene); VRMUtils.deepDispose(this.vrm.scene); }
-    this.vrm = null; this.url = '';
+    this.vrm = null; this.url = ''; this.shoulders = null;
   }
 
   height(): number {

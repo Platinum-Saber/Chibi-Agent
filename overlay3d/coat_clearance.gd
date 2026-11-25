@@ -19,18 +19,27 @@ func setup(sk: Skeleton3D, model: Node3D) -> bool:
 		for suffix in ["UpperArm", "LowerArm", "Hand", "MiddleProximal"]:
 			if sk.find_bone(side + suffix) < 0:
 				return false
-	for name in ["Hips", "Spine", "Chest", "UpperChest"]:
+	for name in ["Hips", "Spine", "Chest"]:  # UpperChest is optional (the short-sleeved rig has none)
 		if sk.find_bone(name)<0:return false
 	var shoulder := sk.get_bone_global_rest(sk.find_bone("LeftUpperArm")).origin
 	var elbow := sk.get_bone_global_rest(sk.find_bone("LeftLowerArm")).origin
 	_scale = shoulder.distance_to(elbow) / 0.1765752
 	if _scale<0.01 or not is_finite(_scale):return false
 	var points: Array[Vector3] = []
+	# Pants count only above this height (the upper thighs her resting hands hang beside):
+	# lower down the legs swing away from the Hips-following volume.
+	var leg_floor := -INF
+	if sk.find_bone("LeftLowerLeg") >= 0 and sk.find_bone("LeftUpperLeg") >= 0:
+		leg_floor = lerpf(sk.get_bone_global_rest(sk.find_bone("LeftLowerLeg")).origin.y,
+			sk.get_bone_global_rest(sk.find_bone("LeftUpperLeg")).origin.y, 0.3)
 	for item in model.find_children("*", "MeshInstance3D", true, false):
 		var mesh := item as MeshInstance3D
 		for surface in mesh.mesh.get_surface_count():
 			var mat := mesh.mesh.surface_get_material(surface)
-			if mat == null or not "Tops_01_CLOTH_01" in mat.resource_name:
+			if mat == null:
+				continue
+			var kind := _cloth_kind(mat.resource_name)
+			if kind == "":
 				continue
 			var arrays := mesh.mesh.surface_get_arrays(surface)
 			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -47,7 +56,7 @@ func setup(sk: Skeleton3D, model: Node3D) -> bool:
 						if "Arm" in bn or "Hand" in bn or "Shoulder" in bn:
 							arm_weight += weights[vi*stride+k]
 				var p := transform * vertices[vi]
-				if arm_weight < 0.35 and absf(p.x) < 0.26 * _scale:
+				if arm_weight < 0.35 and absf(p.x) < 0.26 * _scale and (kind == "top" or p.y >= leg_floor):
 					points.append(p)
 	if points.size() < 30:
 		return false
@@ -71,7 +80,7 @@ func setup(sk: Skeleton3D, model: Node3D) -> bool:
 	_nodes=Node3D.new();_nodes.name="CoatArmClearance";sk.add_child(_nodes)
 	var spine_y := sk.get_bone_global_rest(sk.find_bone("Spine")).origin.y
 	var chest_y := sk.get_bone_global_rest(sk.find_bone("Chest")).origin.y
-	var bands := [["Hips", low, spine_y+0.015*_scale], ["Spine", spine_y-0.015*_scale,chest_y+0.015*_scale], ["UpperChest",chest_y-0.015*_scale,top]]
+	var bands := [["Hips", low, spine_y+0.015*_scale], ["Spine", spine_y-0.015*_scale,chest_y+0.015*_scale], ["UpperChest" if sk.find_bone("UpperChest")>=0 else "Chest",chest_y-0.015*_scale,top]]
 	for band in bands:
 		var index := sk.find_bone(band[0])
 		if index < 0:continue
@@ -125,6 +134,15 @@ var _native: RefCounted = null
 var parity := false
 var parity_max := 0.0
 const KINDS := {"forearm": 0, "bone": 1, "palm": 2, "tip": 3}
+
+## Which clothing a material is: "top" (the VRoid coat, or the short-sleeved model's shirt),
+## "legs" (the short-sleeved model's baggy pants), else "".
+static func _cloth_kind(material_name: String) -> String:
+	if "Tops_01_CLOTH_01" in material_name or material_name.ends_with(".Shirt"):
+		return "top"
+	if material_name.ends_with(".Pants"):
+		return "legs"
+	return ""
 
 func _setup_native() -> void:
 	if not ClassDB.class_exists(&"CoatQuery"):

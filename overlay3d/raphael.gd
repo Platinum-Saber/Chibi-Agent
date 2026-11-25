@@ -76,6 +76,7 @@ func attach(m: Node3D, keyed := false, clearance_enabled := true) -> void:
 		if _bone.has(profile.get_bone_name(k)):
 			_profile.append(profile.get_bone_name(k))
 	_hips_rest = skeleton.get_bone_rest(_bone["Hips"]).origin
+	_fit_shoulders()
 	_read_expressions(m)
 	_fix_alpha(m)
 	load_sources(keyed)
@@ -87,6 +88,40 @@ func attach(m: Node3D, keyed := false, clearance_enabled := true) -> void:
 		coat_clearance.enabled = false
 	_pose(0.0)
 	process_priority = -10  # pose before the spring bones read it
+
+
+## Rigs whose shoulder joints sit in front of the spine (the short-sleeved Rimuru: ~4 cm) play
+## every clip with her shoulders rolled forward, and her hands hang into her legs. Turn each
+## Shoulder about the vertical so the UpperArm joint comes back in line with the Neck; a rig
+## whose shoulders are already in line (the VRoid models) gets 0.
+var _shoulder_turn := {}  # bone index -> Quaternion, skeleton space
+const ARM_PITCH := 6.0  # degrees the UpperArm swings back on such rigs
+
+func _fit_shoulders() -> void:
+	if not (_bone.has("Neck") and _bone.has("LeftShoulder") and _bone.has("RightShoulder")):
+		return
+	var neck_z := skeleton.get_bone_global_rest(_bone["Neck"]).origin.z
+	for side in ["Left", "Right"]:
+		if not _bone.has(side + "UpperArm"):
+			continue
+		var s := skeleton.get_bone_global_rest(_bone[side + "Shoulder"]).origin
+		var v := skeleton.get_bone_global_rest(_bone[side + "UpperArm"]).origin - s
+		var r := Vector2(v.x, v.z).length()
+		var zt := neck_z - s.z
+		if r < 0.01 or absf(zt) >= r:
+			continue
+		# rotating (x, z) by a about +Y gives z' = r sin(psi - a)
+		var psi := atan2(v.z, v.x)
+		var target := asin(zt / r) if v.x > 0.0 else PI - asin(zt / r)
+		var a := wrapf(psi - target, -PI, PI)
+		if absf(a) < deg_to_rad(2.0):
+			continue
+		a = clampf(a, -deg_to_rad(25.0), deg_to_rad(25.0))
+		_shoulder_turn[_bone[side + "Shoulder"]] = Quaternion(Vector3.UP, a)
+		# and the arm hangs back under the shoulder (Mixamo idles hold it forward, which a coat hides)
+		var fwd := signf(s.z - neck_z)
+		_shoulder_turn[_bone[side + "UpperArm"]] = Quaternion(Vector3.RIGHT, fwd * deg_to_rad(ARM_PITCH))
+		print("RAPHAEL3D shoulders: %s turned back %.1f deg, arm %.0f deg" % [side, rad_to_deg(absf(a)), ARM_PITCH])
 
 
 ## The scarf's Blender shader is unlit (texture -> emission, alpha from the texture). glTF
@@ -409,6 +444,9 @@ func _pose(delta: float) -> void:
 		var q: Quaternion = p.get(bone, _rest[i])
 		if lay.has(bone):
 			q = q * _turn(i, lay[bone])
+		if _shoulder_turn.has(i):  # in skeleton space: local' = parent^-1 * turn * parent * local
+			var pg := skeleton.get_bone_global_pose(skeleton.get_bone_parent(i)).basis.get_rotation_quaternion()
+			q = (pg.inverse() * _shoulder_turn[i] * pg * q).normalized()
 		skeleton.set_bone_pose_rotation(i, q)
 	skeleton.set_bone_pose_position(_bone["Hips"], _hips_rest - Vector3(0, p.get("_drop", 0.0), 0))
 	# Last humanoid layer: preserve Mixamo/keyed motion while keeping hands outside the coat.
