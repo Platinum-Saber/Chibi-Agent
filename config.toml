@@ -97,6 +97,20 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#raphael.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.rimuru-shortsleevs]
+# Rimuru in the short-sleeved casual outfit (overlay3d\models\rimuru-shortsleevs.vrm; not shipped).
+chibi_rig = 'godot:overlay3d#rimuru-shortsleevs.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#rimuru-shortsleevs.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.raphael-casual]
+# The short-sleeved outfit with her red eyes (overlay3d\models\raphael-casual.vrm; not shipped).
+chibi_rig = 'godot:overlay3d#raphael-casual.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#raphael-casual.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [memory_relief]
 # When physical RAM stays at or above `threshold` % (two samples in a row), she gives memory
 # back, cheapest first: F5 if it is loaded and she has been quiet, her Ollama model, working-set
