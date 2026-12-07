@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 param(
     # Saber's sprite pack (the chibi): the pack folder; its sibling walk and dance sets come too
-    [string]$SpritePack = "D:\Character Design\output\assets\chibi\casual-coat\v01",
+    [string]$SpritePack = "D:\Projects\Chibi-Agent-Project\Character Design\output\assets\chibi\casual-coat\v01",
     # Godot 4.7.2 (MIT) runs the 3D body when a VRM is added
     [string]$Godot = "X:\Godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64.exe",
     [string]$Iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

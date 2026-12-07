@@ -61,7 +61,7 @@ Rules every outfit follows, so outfits stay swappable:
 - Realistic proportions (about 7 heads), **full body** with bare legs and feet (decided 2026-10-17), about **600–700 px tall** on screen, floating beside her chibi spot.
   - That makes her head about 90–100 px, big enough for the face to read.
   - The whole figure must fit within the work area of the 1080p screen, above the taskbar.
-  - The design master is `D:\Character Design\output\masters\serious-robe-front-v2.png`.
+  - The design master is `D:\Projects\Chibi-Agent-Project\Character Design\output\masters\serious-robe-front-v2.png`.
 - Composed face, glowing eyes, the halo large and bright, with a translucent HUD panel beside her for task progress, briefing items and confirmations.
 
 ### Transform (about 0.6 s)
@@ -91,7 +91,7 @@ make our own.
 ### Art pipeline (both forms)
 1. **Concept sheet:** front view, ¾ view and expressions for each form. It can be drawn by Kryo, commissioned, or **AI-generated**.
 2. **Layered PSD:** each moving part on its own layer, with the hidden parts painted underneath (for example, the hair behind the face).
-   - The layers can be AI-generated too, but not as separate parts glued together (output v1 showed why). Cut them from the approved master, then complete what each part hides (`D:\Character Design\output\improvements.md`).
+   - The layers can be AI-generated too, but not as separate parts glued together (output v1 showed why). Cut them from the approved master, then complete what each part hides (`D:\Projects\Chibi-Agent-Project\Character Design\output\improvements.md`).
    - Chibi: about 40–60 layers.
    - Serious: about 80–120 layers.
    - Standard names (`face`, `eye_L_white`, `eye_L_iris`, `brow_L`, `mouth_upper`, `hair_front_1`, …) so the rigging stays predictable.
