@@ -21,6 +21,22 @@ temperature = 0.4        # qwen3.5 defaults to 1.0, which made tool choice errat
 keep_alive = "120s"
 # embed_keep_alive = "120s"  # the embedding runner (408 MB); default: keep_alive (it was a fixed 30 min)
 
+[ollama.remote]
+# A second Ollama on another machine (packaging/homeserver/setup.sh): everyday turns and embeddings go
+# there while it answers, the laptop's Ollama when it doesn't. The agent keeps an SSH tunnel to it
+# (ssh.exe, key login, BatchMode) from 127.0.0.1:local_port to its 127.0.0.1:remote_port.
+enabled = false
+hosts = []                # tried in order, e.g. a direct cable's address first, then the Wi-Fi one
+user = ""
+host_key_alias = ""       # the known_hosts name to check the server's key against, whichever address
+remote_port = 11435
+local_port = 11436
+keep_alive = "-1"         # the server keeps its models loaded: they cost the laptop nothing
+# num_gpu = 99            # every layer on the server's GPU, when Ollama's estimate is too careful
+embed = true              # embeddings there too (same model, so memory.db's vectors still match)
+vision_on = "local"       # "remote": screen reading there too
+probe_s = 5               # how often the agent checks it answers
+
 [voice]
 hf_home = '%LOCALAPPDATA%\ChibiAgent\hf'
 # Kokoro (CPU, preset voices; tray -> Customize Raphael -> Voice) is the shipped voice:
