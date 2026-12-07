@@ -56,11 +56,48 @@ struct Child {
     /// after this many quick exits in a row, restarts are logged once and then quietly (a server
     /// that's off for the night isn't news every 10 s)
     quiet_after: u32,
+    /// while running one of `alts`, the first command line's address (host, port) is tried every
+    /// `prefer_every`; once it answers, the child is restarted on the first line (the cable is back)
+    prefer: Option<(String, u16)>,
+    prefer_every: Duration,
 }
 
 impl Child {
     fn new(name: &str, argv: Vec<String>, env: Vec<(String, String)>, cwd: Option<PathBuf>, flags: u32) -> Child {
-        Child { name: name.into(), argv, alts: vec![], env, cwd, flags, stays_down_on_exit_0: false, max_delay: 30.0, quiet_after: u32::MAX }
+        Child { name: name.into(), argv, alts: vec![], env, cwd, flags, stays_down_on_exit_0: false, max_delay: 30.0,
+                quiet_after: u32::MAX, prefer: None, prefer_every: Duration::from_secs(30) }
+    }
+}
+
+/// The tunnel child: one command line per host, back to the first host (the Ethernet cable) when
+/// its SSH port answers again.
+fn tunnel_child(r: &crate::llm::RemoteCfg) -> Child {
+    let mut argvs = tunnel_argvs(r);
+    let first = argvs.remove(0);
+    let mut c = Child::new("tunnel", first, vec![], None, NO_WINDOW);
+    c.alts = argvs;
+    c.max_delay = 10.0;
+    c.quiet_after = 3;
+    if !c.alts.is_empty() {
+        c.prefer = r.hosts.first().map(|h| (h.clone(), 22));
+    }
+    c
+}
+
+/// Does `host:port` take a TCP connection within `wait`?
+async fn reachable(host: &str, port: u16, wait: Duration) -> bool {
+    matches!(tokio::time::timeout(wait, tokio::net::TcpStream::connect((host, port))).await, Ok(Ok(_)))
+}
+
+/// Resolves once `prefer` answers while nothing is in flight to the home server (checked every
+/// `every`); never, when there's nothing to prefer.
+async fn preferred_back(prefer: Option<&(String, u16)>, every: Duration, idle: impl Fn() -> bool) {
+    let Some((host, port)) = prefer else { return std::future::pending().await };
+    loop {
+        tokio::time::sleep(every).await;
+        if idle() && reachable(host, *port, Duration::from_secs(2)).await && idle() {
+            return;
+        }
     }
 }
 
@@ -112,12 +149,7 @@ impl Supervisor {
         // the home server's Ollama through SSH (llm.rs routes to it while it answers); unlike Ollama
         // the tunnel is ours, so it goes with the agent
         if let Some(r) = crate::llm::remote_cfg(cfg) {
-            let mut argvs = tunnel_argvs(&r);
-            let first = argvs.remove(0);
-            let mut c = Child::new("tunnel", first, vec![], None, NO_WINDOW);
-            c.alts = argvs;
-            c.max_delay = 10.0;
-            c.quiet_after = 3;
+            let c = tunnel_child(&r);
             info!("supervisor", "tunnel to the home server's Ollama via {} on 127.0.0.1:{}", r.hosts.join(", then "), r.local_port);
             plan.push(c);
         }
@@ -228,7 +260,20 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
             let to = if argvs.len() > 1 { format!(" -> {}", argv.last().map(String::as_str).unwrap_or("")) } else { String::new() };
             info!("supervisor", "started {}{to} (pid {pid})", c.name);
         }
-        let code = child.wait().await.ok().and_then(|s| s.code());
+        let prefer = if which != 0 { c.prefer.as_ref() } else { None };
+        let code = tokio::select! {
+            s = child.wait() => s.ok().and_then(|s| s.code()),
+            _ = preferred_back(prefer, c.prefer_every, crate::llm::remote_idle) => {
+                let _ = child.kill().await;
+                procs.lock().unwrap().retain(|(_, p)| *p != pid);
+                if stopping.load(Ordering::SeqCst) {
+                    return;
+                }
+                info!("supervisor", "{} answers again: moving {} back to it", argvs[0].last().map(String::as_str).unwrap_or(""), c.name);
+                (which, delay, quick_exits) = (0, 1.0, 0);
+                continue;
+            }
+        };
         procs.lock().unwrap().retain(|(_, p)| *p != pid);
         if stopping.load(Ordering::SeqCst) {
             return;
@@ -256,8 +301,35 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
 
 #[cfg(test)]
 mod tests {
-    use super::{cat_on, next_argv, tunnel_argvs};
+    use super::{cat_on, next_argv, preferred_back, reachable, tunnel_argvs, tunnel_child};
     use serde_json::json;
+    use std::time::Duration;
+
+    #[test]
+    fn the_tunnel_prefers_its_first_host() {
+        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["169.254.10.1", "192.168.1.10"], "user": "hanzo"}}});
+        let c = tunnel_child(&crate::llm::remote_cfg(&cfg).unwrap());
+        assert_eq!(c.prefer, Some(("169.254.10.1".to_string(), 22)));
+        assert_eq!(c.alts.len(), 1);
+        let one = json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.168.1.10"]}}});
+        assert_eq!(tunnel_child(&crate::llm::remote_cfg(&one).unwrap()).prefer, None, "nothing to go back to");
+    }
+
+    #[tokio::test]
+    async fn the_preferred_host_is_noticed_once_it_answers() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(reachable("127.0.0.1", port, Duration::from_secs(1)).await);
+        let to = ("127.0.0.1".to_string(), port);
+        let busy = tokio::time::timeout(Duration::from_millis(300), preferred_back(Some(&to), Duration::from_millis(50), || false)).await;
+        assert!(busy.is_err(), "not while she's answering from the home server");
+        let back = tokio::time::timeout(Duration::from_secs(2), preferred_back(Some(&to), Duration::from_millis(50), || true)).await;
+        assert!(back.is_ok());
+        drop(l);
+        assert!(!reachable("127.0.0.1", port, Duration::from_secs(1)).await, "nothing listens now");
+        let never = tokio::time::timeout(Duration::from_millis(200), preferred_back(None, Duration::from_millis(10), || true)).await;
+        assert!(never.is_err());
+    }
 
     #[test]
     fn quick_exits_move_on_to_the_next_host() {

@@ -7,7 +7,7 @@
 //! kind of request to the server while it answers and holds that kind's model; a request the server
 //! fails before answering goes to the laptop instead, never one that has started streaming.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -118,7 +118,36 @@ pub fn seconds(s: &str) -> f64 {
     num.trim().parse::<f64>().map(|n| n * mult).unwrap_or(120.0)
 }
 
+/// Requests to the home server still in flight, streams included: the tunnel only moves between
+/// hosts when there are none (it would cut her off mid-sentence).
+static REMOTE_BUSY: AtomicUsize = AtomicUsize::new(0);
+
+pub fn remote_idle() -> bool {
+    REMOTE_BUSY.load(Ordering::SeqCst) == 0
+}
+
+/// Counts as a request to the home server while alive.
+struct Busy(bool);
+
+impl Busy {
+    fn new(remote: bool) -> Busy {
+        if remote {
+            REMOTE_BUSY.fetch_add(1, Ordering::SeqCst);
+        }
+        Busy(remote)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if self.0 {
+            REMOTE_BUSY.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 pub struct ChatStream {
+    _busy: Busy,
     resp: reqwest::Response,
     buf: Vec<u8>,
     done: bool,
@@ -407,6 +436,7 @@ impl Ollama {
 
     pub async fn chat(&self, messages: &[Value], tools: Option<&Value>) -> anyhow::Result<ChatStream> {
         let (model, host) = self.pick(messages).await;
+        let busy = Busy::new(host == Host::Remote);
         let body = |h: Host| {
             let mut b = json!({"model": model, "messages": messages, "stream": true, "think": false,
                                "keep_alive": self.ka(h), "options": self.opts(h)});
@@ -416,7 +446,7 @@ impl Ollama {
             b
         };
         let resp = self.post_with_fallback("chat", host, "/api/chat", body).await?;
-        Ok(ChatStream { resp, buf: Vec::new(), done: false })
+        Ok(ChatStream { _busy: busy, resp, buf: Vec::new(), done: false })
     }
 
     /// Load the chat model where the next turn will go (push-to-talk down, startup).
@@ -441,6 +471,7 @@ impl Ollama {
     /// llm.complete_json: one non-streamed answer shaped by a JSON schema (mail labels, memory mining).
     pub async fn complete_json(&self, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
         let (model, host) = self.pick(&[]).await;
+        let _busy = Busy::new(host == Host::Remote);
         let body = |h: Host| {
             let mut options = self.opts(h);
             options["temperature"] = json!(0.2);
@@ -497,6 +528,7 @@ impl Ollama {
         let prefix = if query { "search_query: " } else { "search_document: " };
         let input: Vec<String> = texts.iter().map(|t| format!("{prefix}{t}")).collect();
         let host = self.host(Kind::Embed);
+        let _busy = Busy::new(host == Host::Remote);
         let body = |h: Host| {
             let ka = if h == Host::Remote { self.ka(h) } else { ka_json(&self.embed_keep_alive) };
             json!({"model": self.embed_model, "input": input, "keep_alive": ka, "options": self.embed_options})
