@@ -71,11 +71,23 @@ struct Remote {
     up: AtomicBool,
 }
 
-/// A request that failed before the server answered (refused, timed out, 5xx): safe to send again.
+/// A request that failed before the server answered (refused, timed out, any error status): safe to
+/// send again, nothing was streamed. A 4xx too: a model or setting the server doesn't take shouldn't
+/// leave her mute while the laptop could answer.
 fn before_answer(e: &anyhow::Error) -> bool {
     match e.downcast_ref::<reqwest::Error>() {
         Some(re) => re.is_connect() || re.is_timeout() || re.is_request(),
-        None => e.to_string().starts_with("Ollama 5"),
+        None => e.to_string().starts_with("Ollama "),
+    }
+}
+
+/// keep_alive as Ollama takes it: "-1" / "0" / "300" are numbers (seconds, -1 = forever); a string
+/// without a unit is refused ("time: missing unit in duration").
+fn ka_json(s: &str) -> Value {
+    match s.trim().parse::<f64>() {
+        Ok(n) if n.fract() == 0.0 => json!(n as i64),
+        Ok(n) => json!(n),
+        Err(_) => json!(s.trim()),
     }
 }
 
@@ -199,10 +211,10 @@ impl Ollama {
 
     /// The home server holds its models for as long as it's told (`[ollama.remote] keep_alive`);
     /// the laptop's are freed after `keep_alive`.
-    fn ka(&self, host: Host) -> String {
+    fn ka(&self, host: Host) -> Value {
         match (host, &self.remote) {
-            (Host::Remote, Some(r)) => r.keep_alive.clone(),
-            _ => self.keep_alive(),
+            (Host::Remote, Some(r)) => ka_json(&r.keep_alive),
+            _ => ka_json(&self.keep_alive()),
         }
     }
 
@@ -268,7 +280,7 @@ impl Ollama {
         }
         if routes.embed {
             let _ = self.http.post(format!("{}/api/embed", r.url))
-                .json(&json!({"model": self.embed_model, "input": [], "keep_alive": r.keep_alive, "options": self.embed_options})).send().await;
+                .json(&json!({"model": self.embed_model, "input": [], "keep_alive": ka_json(&r.keep_alive), "options": self.embed_options})).send().await;
             self.unload_embed().await;
         }
         // what moved off the laptop leaves its memory now, not after keep_alive
@@ -486,7 +498,7 @@ impl Ollama {
         let input: Vec<String> = texts.iter().map(|t| format!("{prefix}{t}")).collect();
         let host = self.host(Kind::Embed);
         let body = |h: Host| {
-            let ka = if h == Host::Remote { self.ka(h) } else { self.embed_keep_alive.clone() };
+            let ka = if h == Host::Remote { self.ka(h) } else { ka_json(&self.embed_keep_alive) };
             json!({"model": self.embed_model, "input": input, "keep_alive": ka, "options": self.embed_options})
         };
         let v: Value = self.post_with_fallback("embedding", host, "/api/embed", body).await?.json().await?;
@@ -642,6 +654,26 @@ mod tests {
         let o = client(local, remote);
         assert_eq!(first_text(&o).await.unwrap(), "Answer.");
         assert_eq!((remote_hits.load(Ordering::SeqCst), local_hits.load(Ordering::SeqCst)), (1, 0));
+    }
+
+    #[test]
+    fn keep_alive_as_ollama_takes_it() {
+        assert_eq!(ka_json("-1"), json!(-1));
+        assert_eq!(ka_json("0"), json!(0));
+        assert_eq!(ka_json("300"), json!(300));
+        assert_eq!(ka_json("120s"), json!("120s"));
+        assert_eq!(ka_json("5m"), json!("5m"));
+    }
+
+    const BAD: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+
+    #[tokio::test]
+    async fn a_request_the_server_refuses_goes_to_the_laptop() {
+        let (local, local_hits) = stub(OK).await;
+        let (remote, _) = stub(BAD).await;
+        let o = client(local, remote);
+        assert_eq!(first_text(&o).await.unwrap(), "Answer.");
+        assert_eq!(local_hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]
