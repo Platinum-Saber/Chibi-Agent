@@ -134,7 +134,7 @@ function render() {
   metrics([
     ['RAPHAEL', live.up ? 'Connected' : 'Offline', live.up ? `agent pid ${s?.agent_pid ?? '—'}` : live.why],
     ['CLIENTS', String(s?.clients?.length ?? 0), (s?.clients ?? []).join(', ') || 'none yet'],
-    ['MODEL', s?.model ? String(s.model).split(':').pop()!.toUpperCase() : '—', s?.model ?? 'from the agent'],
+    ['MODEL', s?.model ? String(s.model).split(':').pop()!.toUpperCase() : '—', s?.model ? `${s.model}${s.llm_host ? ` · on the ${s.llm_host}` : ''}` : 'from the agent'],
     ['STUDIO', `${Math.round(firstPaint)} ms`, 'to first paint'],
   ]);
 }
@@ -154,7 +154,8 @@ function renderLive() {
     ['overlay', has('overlay'), has('overlay') ? `connected${pid('overlay') ? ` · pid ${pid('overlay')}` : ''}` : 'not connected'],
     ['raphael-voice', has('voice'), has('voice') ? `connected${pid('voice') ? ` · pid ${pid('voice')}` : ''}` : 'not connected'],
     ['raphael-cat', !!pid('cat'), pid('cat') ? `running · pid ${pid('cat')}` : 'not running'],
-    ['Ollama', !!s.ollama, s.ollama ? (s.model ?? 'up') : 'not answering'],
+    ['Ollama', !!s.ollama, s.ollama ? `${s.model ?? 'up'}${s.llm_host ? ` · ${s.llm_host}` : ''}` : 'not answering'],
+    ...(pid('tunnel') ? [['home server tunnel', true, `ssh · pid ${pid('tunnel')}`] as [string, boolean, string]] : []),
   ];
   $('#live-procs').innerHTML = rows.map(([n, on, d]) => `<div class="tree-row"><span class="stage-number" style="color:${on ? 'var(--good)' : 'var(--warn)'}">●</span><span class="stage-label">${escape(n)}</span><span class="stage-meta">${escape(d)}</span></div>`).join('');
   $('#project-line').textContent = live.up ? 'Connected to her agent' : live.why;

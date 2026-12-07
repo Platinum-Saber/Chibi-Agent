@@ -1,4 +1,4 @@
-//! `raphael-agent.exe --bench-llm <ollama | http://127.0.0.1:PORT> [--runs N]`: the plan's step 4 spike.
+//! `raphael-agent.exe --bench-llm <ollama | remote | http://127.0.0.1:PORT> [--runs N]`: the plan's step 4 spike.
 //! Replays tool turns as the orchestrator builds them (its system prompt for the picked tools, a short
 //! history, the context line, the user's words, the tools' schemas) and times both calls of each turn:
 //! the first (the model picks a tool) and the second (the model phrases the tool's result).
@@ -47,11 +47,11 @@ fn ms(t: Instant) -> f64 {
     (t.elapsed().as_secs_f64() * 1e4).round() / 10.0
 }
 
-async fn ollama_call(http: &reqwest::Client, model: &str, messages: &[Value], tools: &Value, temp: f64) -> anyhow::Result<Call> {
+async fn ollama_call(http: &reqwest::Client, url: &str, model: &str, messages: &[Value], tools: &Value, options: &Value) -> anyhow::Result<Call> {
     let body = json!({"model": model, "messages": messages, "stream": true, "think": false, "keep_alive": "10m",
-                      "options": {"num_ctx": 8192, "temperature": temp}, "tools": tools});
+                      "options": options, "tools": tools});
     let t0 = Instant::now();
-    let resp = http.post("http://127.0.0.1:11434/api/chat").json(&body).send().await?.error_for_status()?;
+    let resp = http.post(format!("{url}/api/chat")).json(&body).send().await?.error_for_status()?;
     let mut s = resp.bytes_stream();
     let (mut buf, mut ttft, mut text, mut tool) = (Vec::new(), None, String::new(), None);
     let (mut prompt_n, mut prompt_ms) = (0, 0.0);
@@ -156,11 +156,27 @@ pub async fn run(cfg: &Value, target: &str, runs: usize) -> anyhow::Result<()> {
     let http = reqwest::Client::new();
     let model = crate::util::cfg_str(cfg, "ollama", "model", "qwen3.5-text:4b").to_string();
     let temp = cfg.get("ollama").and_then(|o| o.get("temperature")).and_then(|v| v.as_f64()).unwrap_or(0.4);
+    // `ollama`: the laptop's; `remote`: the home server's through the tunnel the running agent keeps
+    // ([ollama.remote]), with its options; anything else: a llama-server URL
+    let mut options = json!({"num_ctx": 8192, "temperature": temp});
+    let ollama_url = match target {
+        "ollama" => Some(crate::util::cfg_str(cfg, "ollama", "url", "http://127.0.0.1:11434").to_string()),
+        "remote" => {
+            let r = crate::llm::remote_cfg(cfg).ok_or_else(|| anyhow::anyhow!("[ollama.remote] isn't enabled"))?;
+            if let Some(n) = r.num_gpu {
+                options["num_gpu"] = json!(n);
+            }
+            Some(format!("http://127.0.0.1:{}", r.local_port))
+        }
+        _ => None,
+    };
     let call = |messages: Vec<Value>, schemas: Value| {
-        let (http, model, target) = (http.clone(), model.clone(), target.to_string());
+        let (http, model, target, url, options) = (http.clone(), model.clone(), target.to_string(), ollama_url.clone(), options.clone());
         async move {
-            if target == "ollama" { ollama_call(&http, &model, &messages, &schemas, temp).await }
-            else { llama_call(&http, &target, &messages, &schemas, temp).await }
+            match url {
+                Some(u) => ollama_call(&http, &u, &model, &messages, &schemas, &options).await,
+                None => llama_call(&http, &target, &messages, &schemas, temp).await,
+            }
         }
     };
     for run in 0..=runs { // run 0 warms the server (model load, first kernels) and is not reported

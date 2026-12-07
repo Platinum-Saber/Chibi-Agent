@@ -12,6 +12,13 @@ use crate::orch::Agent;
 use crate::{info, warn};
 
 pub const TURN_NEEDS_MB: u64 = 4800; // qwen3.5:4b at 8k (~3.95 GB) + F5 (~0.95 GB), spike 3
+/// A turn whose chat model runs on the home server needs only F5 here.
+pub const TTS_NEEDS_MB: u64 = 1000;
+
+/// What a turn needs in free VRAM, given where its chat model runs.
+fn turn_needs_mb(chat_remote: bool) -> u64 {
+    if chat_remote { TTS_NEEDS_MB } else { TURN_NEEDS_MB }
+}
 
 /// A fullscreen app has to stay in front, or stay away, this long before gaming mode follows.
 /// Saber working on one monitor with a film fullscreen on the other moved the focus between them
@@ -113,8 +120,12 @@ pub fn free_vram_mb() -> Option<u64> {
     }
 }
 
-fn fits() -> bool {
-    free_vram_mb().is_none_or(|f| f >= TURN_NEEDS_MB)
+fn needs(agent: &Agent) -> u64 {
+    turn_needs_mb(agent.llm.host(crate::llm::Kind::Text) == crate::llm::Host::Remote)
+}
+
+fn fits(agent: &Agent) -> bool {
+    free_vram_mb().is_none_or(|f| f >= needs(agent))
 }
 
 pub async fn set_fullscreen(agent: &Arc<Agent>, exe: String) {
@@ -177,7 +188,7 @@ async fn update(agent: &Arc<Agent>) {
 
 /// PTT went down: in gaming mode, reload the models while Saber speaks (if a turn fits).
 pub async fn on_ptt(agent: &Arc<Agent>) {
-    if !freed(agent) || agent.vram.lock().unwrap().preloaded || !fits() {
+    if !freed(agent) || agent.vram.lock().unwrap().preloaded || !fits(agent) {
         return; // a turn that doesn't fit is refused in before_turn
     }
     agent.vram.lock().unwrap().preloaded = true;
@@ -190,8 +201,8 @@ pub async fn before_turn(agent: &Arc<Agent>) -> bool {
     if !freed(agent) || agent.vram.lock().unwrap().preloaded {
         return true;
     }
-    if !fits() {
-        warn!("vram", "gaming mode: only {:?} MB free, need {TURN_NEEDS_MB}; skipping the turn", free_vram_mb());
+    if !fits(agent) {
+        warn!("vram", "gaming mode: only {:?} MB free, need {}; skipping the turn", free_vram_mb(), needs(agent));
         return false;
     }
     agent.vram.lock().unwrap().preloaded = true;
@@ -210,7 +221,13 @@ pub async fn after_speech(agent: &Arc<Agent>) {
 
 #[cfg(test)]
 mod tests {
-    use super::Vram;
+    use super::{turn_needs_mb, Vram, TTS_NEEDS_MB, TURN_NEEDS_MB};
+
+    #[test]
+    fn a_turn_on_the_home_server_needs_only_the_voice_here() {
+        assert_eq!(turn_needs_mb(false), TURN_NEEDS_MB);
+        assert_eq!(turn_needs_mb(true), TTS_NEEDS_MB);
+    }
 
     #[test]
     fn gaming_mode_waits_for_the_focus_to_settle() {

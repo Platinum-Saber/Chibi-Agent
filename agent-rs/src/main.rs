@@ -155,9 +155,20 @@ async fn main() -> anyhow::Result<()> {
     let hub = Hub::start(inbox_tx).await?;
     let sup = supervisor::Supervisor::start(&cfg, &root).await;
     let llm = Arc::new(llm::Ollama::new(&cfg));
+    let cfg_probe = cfg.clone();
     {
         let llm = llm.clone();
         tokio::spawn(async move {
+            // the home server first: when it answers, the laptop doesn't load a model at all
+            if llm.has_remote() {
+                for _ in 0..3 {
+                    llm.probe().await;
+                    if llm.host(llm::Kind::Text) == llm::Host::Remote { break; }
+                    tokio::time::sleep(Duration::from_secs(2)).await; // the tunnel may still be connecting
+                }
+                let every = llm::remote_cfg(&cfg_probe).map(|r| r.probe_s).unwrap_or(5.0);
+                tokio::spawn(llm.clone().probe_loop(Duration::from_secs_f64(every.max(1.0))));
+            }
             llm.warm().await;
             let wanted = llm.models();
             for _ in 0..30 {

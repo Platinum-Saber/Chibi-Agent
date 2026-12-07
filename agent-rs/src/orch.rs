@@ -457,7 +457,8 @@ impl Agent {
             (st.muted, st.gaming)
         };
         msg("studio_status", json!({"clients": self.hub.roles(), "procs": procs, "ollama": ollama_up,
-                                    "model": self.llm.model(), "muted": muted, "gaming": gaming,
+                                    "model": self.llm.model(), "llm_host": self.llm.host(crate::llm::Kind::Text).name(),
+                                    "muted": muted, "gaming": gaming,
                                     "agent": "rust", "agent_pid": std::process::id()}))
     }
 

@@ -219,11 +219,6 @@ impl Ollama {
         self.base(self.host(Kind::Text))
     }
 
-    /// The laptop's Ollama (the supervisor starts it; the fallback).
-    pub fn local_url(&self) -> &str {
-        &self.url
-    }
-
     /// True when the home server is configured.
     pub fn has_remote(&self) -> bool {
         self.remote.is_some()
