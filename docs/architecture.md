@@ -179,6 +179,7 @@ sequenceDiagram
   - Errors surface with Ollama's own message.
   - Two models (2026-11-08): `[ollama] model` = `qwen3.5-text:4b` (qwen3.5:4b without its vision projector; setup creates it) answers everyday turns: 5.4 s cold load, 3.1 GB VRAM. A turn carrying an image switches to `vision_model` = `qwen3.5:4b` (~7 s, 4.0 GB), unloading the text model first, and stays on it for its keep-alive so follow-ups don't reload. A missing text model: the vision model answers everything.
   - The orchestrator warms the chat model on push-to-talk down (outside gaming mode), so a cold load runs while Saber speaks: 11.35 → 5.86 s to her first word after an unload.
+  - Home server (2026-12-08, Rust agent): with `[ollama.remote] enabled`, `llm.rs` routes everyday turns, `complete_json` and embeddings to a second Ollama (`packaging/homeserver/setup.sh`) through an SSH tunnel the supervisor keeps (`hosts` tried in order). The server holds its models loaded (`keep_alive -1`). Vision stays local by default (`vision_on`): on a 4 GB card it would evict the text model. A probe every `probe_s` switches hosts; a request the server fails before answering goes to the laptop, never one that has started streaming. Laptop-side unloads (gaming mode, memory relief, quit) touch only the laptop's Ollama, and gaming mode then needs only F5's VRAM for a turn. Measurements: `D:\HomeLab\server_info\09-raphael-ollama.md`.
 - `tools/`: the registry. Each tool has:
 
   ```python
