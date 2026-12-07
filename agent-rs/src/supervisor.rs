@@ -89,13 +89,19 @@ async fn reachable(host: &str, port: u16, wait: Duration) -> bool {
     matches!(tokio::time::timeout(wait, tokio::net::TcpStream::connect((host, port))).await, Ok(Ok(_)))
 }
 
-/// Resolves once `prefer` answers while nothing is in flight to the home server (checked every
-/// `every`); never, when there's nothing to prefer.
+/// Resolves once `prefer` answers twice, `every / 3` apart (a cable just plugged in drops the
+/// first connections while the adapter settles), with nothing in flight to the home server
+/// (checked every `every`); never, when there's nothing to prefer.
 async fn preferred_back(prefer: Option<&(String, u16)>, every: Duration, idle: impl Fn() -> bool) {
     let Some((host, port)) = prefer else { return std::future::pending().await };
+    let wait = Duration::from_secs(2);
     loop {
         tokio::time::sleep(every).await;
-        if idle() && reachable(host, *port, Duration::from_secs(2)).await && idle() {
+        if !reachable(host, *port, wait).await {
+            continue;
+        }
+        tokio::time::sleep(every / 3).await;
+        if idle() && reachable(host, *port, wait).await && idle() {
             return;
         }
     }
