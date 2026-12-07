@@ -138,6 +138,7 @@ pub fn sys_exe(name: &str) -> PathBuf {
     let root = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
     let p = match name {
         "powershell" => root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        "ssh" => root.join(r"System32\OpenSSH\ssh.exe"),
         "explorer" => root.join("explorer.exe"),
         n => root.join("System32").join(format!("{n}.exe")),
     };

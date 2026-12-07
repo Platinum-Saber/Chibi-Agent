@@ -44,11 +44,40 @@ pub fn kill_on_exit_job() {
 struct Child {
     name: String,
     argv: Vec<String>,
+    /// further command lines to try in turn when one exits within a minute (the tunnel's other hosts)
+    alts: Vec<Vec<String>>,
     env: Vec<(String, String)>,
     cwd: Option<PathBuf>,
     flags: u32,
     /// exit code 0 means "leave me down" (the cat's "Hide cat" menu item), not a crash to restart
     stays_down_on_exit_0: bool,
+    /// the longest wait between restarts
+    max_delay: f64,
+    /// after this many quick exits in a row, restarts are logged once and then quietly (a server
+    /// that's off for the night isn't news every 10 s)
+    quiet_after: u32,
+}
+
+impl Child {
+    fn new(name: &str, argv: Vec<String>, env: Vec<(String, String)>, cwd: Option<PathBuf>, flags: u32) -> Child {
+        Child { name: name.into(), argv, alts: vec![], env, cwd, flags, stays_down_on_exit_0: false, max_delay: 30.0, quiet_after: u32::MAX }
+    }
+}
+
+/// `ssh -N -L` to the home server's Ollama, one command line per host in `[ollama.remote] hosts`.
+fn tunnel_argvs(r: &crate::llm::RemoteCfg) -> Vec<Vec<String>> {
+    r.hosts.iter().map(|h| {
+        let mut a: Vec<String> = vec![crate::util::sys_exe("ssh").display().to_string(), "-N".into()];
+        for o in ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=2", "ConnectTimeout=5"] {
+            a.extend(["-o".into(), o.into()]);
+        }
+        if !r.host_key_alias.is_empty() {
+            a.extend(["-o".into(), format!("HostKeyAlias={}", r.host_key_alias)]);
+        }
+        a.extend(["-L".into(), format!("127.0.0.1:{}:127.0.0.1:{}", r.local_port, r.remote_port)]);
+        a.push(if r.user.is_empty() { h.clone() } else { format!("{}@{h}", r.user) });
+        a
+    }).collect()
 }
 
 pub struct Supervisor {
@@ -76,9 +105,21 @@ impl Supervisor {
                 if !md.is_empty() {
                     env.push(("OLLAMA_MODELS".into(), md));
                 }
-                plan.push(Child { name: "ollama".into(), argv: vec![expand_vars(cfg_str(cfg, "ollama", "exe", "ollama")), "serve".into()],
-                                  env, cwd: None, flags: NO_WINDOW | BREAKAWAY, stays_down_on_exit_0: false });
+                plan.push(Child::new("ollama", vec![expand_vars(cfg_str(cfg, "ollama", "exe", "ollama")), "serve".into()],
+                                     env, None, NO_WINDOW | BREAKAWAY));
             }
+        }
+        // the home server's Ollama through SSH (llm.rs routes to it while it answers); unlike Ollama
+        // the tunnel is ours, so it goes with the agent
+        if let Some(r) = crate::llm::remote_cfg(cfg) {
+            let mut argvs = tunnel_argvs(&r);
+            let first = argvs.remove(0);
+            let mut c = Child::new("tunnel", first, vec![], None, NO_WINDOW);
+            c.alts = argvs;
+            c.max_delay = 10.0;
+            c.quiet_after = 3;
+            info!("supervisor", "tunnel to the home server's Ollama via {} on 127.0.0.1:{}", r.hosts.join(", then "), r.local_port);
+            plan.push(c);
         }
         for name in ["overlay", "voice"] {
             let setting = cfg.get("processes").and_then(|p| p.get(name));
@@ -90,8 +131,8 @@ impl Supervisor {
             if name == "voice" && setting.and_then(|v| v.as_str()) == Some("rust") {
                 let exe = root.join("bin").join("raphael-voice.exe");
                 if exe.exists() {
-                    plan.push(Child { name: name.into(), argv: vec![exe.display().to_string(), "--root".into(), root.display().to_string()],
-                                      env: vec![], cwd: Some(root.join("voice")), flags: NO_WINDOW, stays_down_on_exit_0: false });
+                    plan.push(Child::new(name, vec![exe.display().to_string(), "--root".into(), root.display().to_string()],
+                                         vec![], Some(root.join("voice")), NO_WINDOW));
                     continue;
                 }
                 warn!("supervisor", "voice: [processes] voice = \"rust\" but {} is missing; starting the Python voice", exe.display());
@@ -102,15 +143,15 @@ impl Supervisor {
                 warn!("supervisor", "{name}: no venv at {}; skipping", py.display());
                 continue;
             }
-            plan.push(Child { name: name.into(), argv: vec![py.display().to_string(), "-m".into(), format!("chibi_{name}")],
-                              env: vec![], cwd: Some(pkg), flags: NO_WINDOW, stays_down_on_exit_0: false });
+            plan.push(Child::new(name, vec![py.display().to_string(), "-m".into(), format!("chibi_{name}")], vec![], Some(pkg), NO_WINDOW));
         }
         // the desktop cat (cat-rs/, bin\raphael-cat.exe): on unless [processes] cat = false
         if cat_on(cfg) {
             let exe = root.join("bin").join("raphael-cat.exe");
             if exe.exists() {
-                plan.push(Child { name: "cat".into(), argv: vec![exe.display().to_string()], env: vec![], cwd: None,
-                                  flags: NO_WINDOW, stays_down_on_exit_0: true });
+                let mut c = Child::new("cat", vec![exe.display().to_string()], vec![], None, NO_WINDOW);
+                c.stays_down_on_exit_0 = true;
+                plan.push(c);
             } else {
                 info!("supervisor", "cat: {} isn't built; no cat", exe.display());
             }
@@ -148,15 +189,24 @@ fn cat_on(cfg: &Value) -> bool {
     }
 }
 
+/// Which command line to run next: a run that lasted a minute keeps its line, a quick exit moves on
+/// to the next one (the next host), wrapping around.
+fn next_argv(i: usize, count: usize, ran_long: bool) -> usize {
+    if ran_long || count == 0 { i } else { (i + 1) % count }
+}
+
 async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(String, u32)>>>) {
     let mut delay = 1.0f64;
+    let argvs: Vec<&Vec<String>> = std::iter::once(&c.argv).chain(c.alts.iter()).collect();
+    let (mut which, mut quick_exits) = (0usize, 0u32);
     while !stopping.load(Ordering::SeqCst) {
         let started = Instant::now();
+        let argv = argvs[which];
         let log_path = logs_dir().join(format!("{}.log", c.name));
         crate::util::rotate_log(&log_path);
         let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path);
-        let mut cmd = tokio::process::Command::new(&c.argv[0]);
-        cmd.args(&c.argv[1..]).creation_flags(c.flags).envs(c.env.iter().cloned());
+        let mut cmd = tokio::process::Command::new(&argv[0]);
+        cmd.args(&argv[1..]).creation_flags(c.flags).envs(c.env.iter().cloned());
         if let Some(d) = &c.cwd {
             cmd.current_dir(d);
         }
@@ -174,7 +224,10 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
         };
         let pid = child.id().unwrap_or(0);
         procs.lock().unwrap().push((c.name.clone(), pid));
-        info!("supervisor", "started {} (pid {pid})", c.name);
+        if quick_exits < c.quiet_after {
+            let to = if argvs.len() > 1 { format!(" -> {}", argv.last().map(String::as_str).unwrap_or("")) } else { String::new() };
+            info!("supervisor", "started {}{to} (pid {pid})", c.name);
+        }
         let code = child.wait().await.ok().and_then(|s| s.code());
         procs.lock().unwrap().retain(|(_, p)| *p != pid);
         if stopping.load(Ordering::SeqCst) {
@@ -184,19 +237,49 @@ async fn keep_alive(c: Child, stopping: Arc<AtomicBool>, procs: Arc<Mutex<Vec<(S
             info!("supervisor", "{} closed itself (exit 0); not restarting it", c.name);
             return;
         }
-        if started.elapsed() > Duration::from_secs(60) {
+        let ran_long = started.elapsed() > Duration::from_secs(60);
+        if ran_long {
             delay = 1.0;
+            quick_exits = 0;
+        } else {
+            quick_exits = quick_exits.saturating_add(1);
         }
-        warn!("supervisor", "{} exited with {code:?}; restarting in {delay:.0}s", c.name);
+        which = next_argv(which, argvs.len(), ran_long);
+        if quick_exits <= c.quiet_after {
+            warn!("supervisor", "{} exited with {code:?}; restarting in {delay:.0}s{}", c.name,
+                  if quick_exits == c.quiet_after { " (and quietly from now on, until it stays up)" } else { "" });
+        }
         tokio::time::sleep(Duration::from_secs_f64(delay)).await;
-        delay = (delay * 2.0).min(30.0);
+        delay = (delay * 2.0).min(c.max_delay);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::cat_on;
+    use super::{cat_on, next_argv, tunnel_argvs};
     use serde_json::json;
+
+    #[test]
+    fn quick_exits_move_on_to_the_next_host() {
+        assert_eq!(next_argv(0, 2, false), 1);
+        assert_eq!(next_argv(1, 2, false), 0, "wraps around");
+        assert_eq!(next_argv(1, 2, true), 1, "a run that lasted keeps its host");
+        assert_eq!(next_argv(0, 1, false), 0);
+    }
+
+    #[test]
+    fn tunnel_command_lines() {
+        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["169.254.10.1", "192.168.1.10"], "user": "hanzo",
+                                               "host_key_alias": "192.168.1.10"}}});
+        let a = tunnel_argvs(&crate::llm::remote_cfg(&cfg).unwrap());
+        assert_eq!(a.len(), 2);
+        assert!(a[0][0].ends_with(r"OpenSSH\ssh.exe"));
+        assert_eq!(a[0].last().unwrap(), "hanzo@169.254.10.1");
+        assert_eq!(a[1].last().unwrap(), "hanzo@192.168.1.10");
+        for want in ["-N", "BatchMode=yes", "ExitOnForwardFailure=yes", "HostKeyAlias=192.168.1.10", "127.0.0.1:11436:127.0.0.1:11435"] {
+            assert!(a[0].iter().any(|x| x == want), "{want}");
+        }
+    }
 
     #[test]
     fn cat_setting() {
