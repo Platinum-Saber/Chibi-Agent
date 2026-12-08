@@ -38,11 +38,11 @@ pub fn load(project: &Path) -> Vec<Avatar> {
     }).collect()
 }
 
-/// An avatar's own idle takes (FBX files), as anims::slot_takes lists takes.
+/// An avatar's own idle takes (Mixamo-named GLB files), as anims::slot_takes lists takes.
 pub fn idle_takes(project: &Path, id: &str) -> Vec<Value> {
     let dir = project.join("anims").join("mixamo").join("avatars").join(id);
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("fbx")).unwrap_or(false)).collect();
+        .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("glb")).unwrap_or(false)).collect();
     files.sort();
     files.iter().map(|p| {
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -117,7 +117,7 @@ mod tests {
             {\"id\": \"pc_b01_hd\", \"family\": \"pc_b\", \"character\": \"Kartia\", \"persona\": \"Persona 1\"}]}").unwrap();
         let idles = p.join("anims").join("mixamo").join("avatars").join("pc_a01_hd");
         std::fs::create_dir_all(&idles).unwrap();
-        std::fs::write(idles.join("idle_02.fbx"), b"x").unwrap();
+        std::fs::write(idles.join("idle_02.glb"), b"x").unwrap();
         p
     }
 
@@ -139,7 +139,7 @@ mod tests {
         let p = project();
         let v = takes(&p, "pc_a01_hd", "Idle", true);
         assert_eq!(v["own"], true);
-        assert_eq!(v["takes"][0]["file"], "avatars/pc_a01_hd/idle_02.fbx");
+        assert_eq!(v["takes"][0]["file"], "avatars/pc_a01_hd/idle_02.glb");
         assert_eq!(takes(&p, "pc_b01_hd", "Idle", true)["own"], false);
     }
 }

@@ -44,19 +44,66 @@ for s, side in (("L", "Left"), ("R", "Right")):
 
 
 def export_idles() -> list[str]:
-    """Each `idle*` clip of the GLB as a Mixamo-named FBX (armature only, T-pose rest)."""
+    """Each `idle*` clip of the GLB as a Mixamo-named GLB (armature + a bind triangle, T-pose rest)."""
     def fresh():
         bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.context.scene.render.fps = 30  # the importer keys in frames at this rate; mixamo.gd bakes at 30
         bpy.ops.import_scene.gltf(filepath=glb)
         arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
         for o in [o for o in bpy.data.objects if o.type != "ARMATURE"]:
             bpy.data.objects.remove(o)
+        # The game GLB's root node is turned 90 deg; mixamo.gd wants an upright skeleton with no
+        # rotated parent (like Mixamo's files), so bake the object's rotation into the bones.
+        bpy.ops.object.select_all(action="DESELECT")
+        arm.select_set(True)
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
         return arm
+
+    def fcurves(action):
+        if hasattr(action, "fcurves") and not getattr(action, "layers", None):
+            return action.fcurves, action.fcurves
+        bags = [cb for layer in action.layers for strip in layer.strips for cb in strip.channelbags]
+        return [f for cb in bags for f in cb.fcurves], bags
+
+    def hips_to_root(arm, action, lo: int, hi: int):
+        """Mixamo takes have the hips as the root, and mixamo.gd / three-vrm read the hips' own
+        position track as her height. Here the pelvis hangs under `Bip001`: key its armature-space
+        motion (root + pelvis) on a parentless hips instead."""
+        pb = arm.pose.bones.get("mixamorig:Hips")
+        if pb is None or pb.parent is None:
+            return
+        sc = bpy.context.scene
+        mats = {}
+        for f in range(lo, hi + 1):
+            sc.frame_set(f)
+            mats[f] = pb.matrix.copy()
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        arm.data.edit_bones["mixamorig:Hips"].parent = None
+        bpy.ops.object.mode_set(mode="POSE")
+        path = 'pose.bones["mixamorig:Hips"]'
+        curves, bags = fcurves(action)
+        for fc in [f for f in curves if f.data_path.startswith(path)]:
+            for cb in (bags if isinstance(bags, list) else [bags]):
+                try:
+                    cb.fcurves.remove(fc)
+                    break
+                except (RuntimeError, ReferenceError, ValueError):
+                    continue
+        pb.rotation_mode = "QUATERNION"
+        for f in range(lo, hi + 1):
+            sc.frame_set(f)
+            pb.matrix = mats[f]
+            bpy.context.view_layer.update()
+            pb.keyframe_insert("location", frame=f)
+            pb.keyframe_insert("rotation_quaternion", frame=f)
+        bpy.ops.object.mode_set(mode="OBJECT")
 
     arm = fresh()
     idles = [a.name for a in bpy.data.actions if a.name.lower().split("_pc")[0].startswith("idle")]
     idle_dir.mkdir(parents=True, exist_ok=True)
-    for f in idle_dir.glob("*.fbx"):
+    for f in [*idle_dir.glob("*.fbx"), *idle_dir.glob("*.glb"), *idle_dir.glob("*.import")]:
         f.unlink()
     done = []
     for name in idles:
@@ -78,8 +125,9 @@ def export_idles() -> list[str]:
         for old, new in MIXAMO_NAMES.items():
             if old.lower() in names:
                 arm.data.bones[names[old.lower()]].name = f"mixamorig:{new}"
-        # A tiny triangle skinned to every bone: without a skinned mesh the FBX has no bind pose,
-        # and Godot then takes the skeleton's rest from the first frame (the T-pose is lost).
+        lo, hi = a.frame_range
+        hips_to_root(arm, a, int(lo), int(round(hi)))
+        # A tiny triangle skinned to every bone: Godot makes a Skeleton3D only for a skin's joints.
         me = bpy.data.meshes.new("bind")
         me.from_pydata([(0, 0, 0), (0.001, 0, 0), (0, 0.001, 0)], [], [(0, 1, 2)])
         bind = bpy.data.objects.new("bind", me)
@@ -94,11 +142,15 @@ def export_idles() -> list[str]:
         arm.select_set(True)
         bind.select_set(True)
         bpy.context.view_layer.objects.active = arm
-        path = idle_dir / f"{clip}.fbx"
-        bpy.ops.export_scene.fbx(filepath=str(path), use_selection=True, object_types={"ARMATURE", "MESH"},
-                                 add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=False,
-                                 bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True,
-                                 bake_anim_simplify_factor=0.0)
+        for other in [x for x in bpy.data.actions if x != a]:  # one clip per file
+            bpy.data.actions.remove(other)
+        # glTF, not FBX: Blender's FBX comes into Godot scaled x100 with the skeleton's rest taken
+        # from the clip, which breaks mixamo.gd's rest-to-pose deltas. glTF keeps the T-pose rest.
+        path = idle_dir / f"{clip}.glb"
+        bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True,
+                                  export_animations=True, export_animation_mode="ACTIVE_ACTIONS",
+                                  export_force_sampling=True, export_frame_range=True, export_def_bones=False,
+                                  export_materials="NONE", export_morph=False, export_yup=True)
         done.append(path.name)
     print(f"AVATAR idles {pid}: {', '.join(done) or 'none'} -> {idle_dir}")
     return done
@@ -253,7 +305,70 @@ for side in ("left", "right"):
         if hb[k] and parent and eb[hb[k]].parent and eb[hb[k]].parent.name != parent:
             print(f"AVATAR reparent {hb[k]}: {eb[hb[k]].parent.name} -> {parent}")
             eb[hb[k]].parent = eb[parent]
+
+# Deform helpers that are siblings of the joint they follow (Biped twist bones, elbow points):
+# Raphael's clips pose only the humanoid joints, so a ForeTwist left under the UpperArm would stay
+# behind when the elbow bends. Each helper chain's top bone goes under its driver, as the Ines
+# Godot sandbox drives them (X:\Game Dev\outputs\Ines-Godot-Import-and-Animation-Reference.md §7).
+HELPERS = (  # (pattern on the name without "Bip001 ", spaces and underscores; driver humanoid bone)
+    (r"foretwist$|foretwistf$|pointelbow|^acelbow|^elbow", "lower_arm"),
+    (r"uparmtwist|armtwist|upperarmtwist|^upperarm.?twist", "upper_arm"),
+    (r"calftwist$|calfsub", "lower_leg"),
+    (r"thightwist", "upper_leg"),
+)
+helpers = {}
+for b in eb:
+    key = re.sub(r"[\s_]", "", b.name.lower().removeprefix("bip001 ").removeprefix("bip001_"))
+    for pat, part in HELPERS:
+        m = re.search(pat, key.replace("left", "").replace("right", ""))
+        if not m:
+            continue
+        n = b.name.removeprefix("Bip001 ")
+        side = "left" if re.search(r"(^|[\s_])L($|[\s_A-Z])|^L[A-Z]|_L", n) else \
+            "right" if re.search(r"(^|[\s_])R($|[\s_A-Z])|^R[A-Z]|_R", n) else None
+        if side and hb.get(f"{side}_{part}"):
+            helpers[b.name] = hb[f"{side}_{part}"]
+        break
+for name, driver in helpers.items():
+    b = eb[name]
+    if b.parent and b.parent.name != driver and b.parent.name not in helpers:
+        print(f"AVATAR helper {name}: {b.parent.name} -> {driver}")
+        b.parent = eb[driver]
 bpy.ops.object.mode_set(mode="OBJECT")
+
+# Weapons (studio.json weaponNodes): her clips hold nothing, and their prop bones follow no hand.
+for o in [o for o in bpy.data.objects if o.type == "MESH" and o.name in set(info.get("weaponNodes") or [])]:
+    print(f"AVATAR dropped weapon {o.name}")
+    bpy.data.objects.remove(o)
+
+# Props inside the body mesh (a lollipop on `Bip001 Prop2_lollipop`): their bones hang off the root,
+# not a hand, so with her clips they'd float at her feet. Drop the vertices they carry.
+hands = {hb.get("left_hand"), hb.get("right_hand")} - {None}
+def under_hand(b):
+    while b is not None:
+        if b.name in hands:
+            return True
+        b = b.parent
+    return False
+props = {b.name for b in arm.data.bones if re.search(r"prop", b.name, re.I) and not under_hand(b)}
+props |= {c.name for b in arm.data.bones if b.name in props for c in b.children_recursive}
+for o in [o for o in bpy.data.objects if o.type == "MESH"]:
+    gi = {g.index for g in o.vertex_groups if g.name in props}
+    if not gi:
+        continue
+    drop = [v.index for v in o.data.vertices if v.groups and max(v.groups, key=lambda g: g.weight).group in gi]
+    if not drop:
+        continue
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for i in drop:
+        o.data.vertices[i].select = True
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.delete(type="VERT")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print(f"AVATAR dropped {len(drop)} prop vertices from {o.name}")
 
 ext = arm.data.vrm_addon_extension
 ext.spec_version = "1.0"

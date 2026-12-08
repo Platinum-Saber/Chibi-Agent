@@ -34,11 +34,20 @@ const MIXAMO: Record<string, string> = {
   mixamorigRightUpLeg: 'rightUpperLeg', mixamorigRightLeg: 'rightLowerLeg', mixamorigRightFoot: 'rightFoot', mixamorigRightToeBase: 'rightToes',
 };
 
-/** A Mixamo FBX take as a clip on this VRM's normalized bones, trimmed and with raphael.gd's settings. */
-async function retarget(take: Take, vrm: VRM): Promise<THREE.AnimationClip> {
-  const asset = await new FBXLoader().loadAsync(take.url);
-  const source = THREE.AnimationClip.findByName(asset.animations, 'mixamo.com') ?? asset.animations[0];
-  if (!source) throw Error(`${take.name}: no animation in the FBX`);
+/** A Mixamo take (FBX, or an avatar's own idle as a Mixamo-named GLB) as a clip on this VRM's
+ *  normalized bones, trimmed and with raphael.gd's settings. `align`: mixamo.gd's avatar calibration. */
+async function retarget(take: Take, vrm: VRM, align = false): Promise<THREE.AnimationClip> {
+  let asset: THREE.Object3D, animations: THREE.AnimationClip[];
+  if (/\.glb$/i.test(take.path ?? take.url)) {
+    const gltf = await new GLTFLoader().loadAsync(take.url);
+    asset = gltf.scene; animations = gltf.animations;
+    asset.updateMatrixWorld(true);
+  } else {
+    const fbx = await new FBXLoader().loadAsync(take.url);
+    asset = fbx; animations = fbx.animations;
+  }
+  const source = THREE.AnimationClip.findByName(animations, 'mixamo.com') ?? animations[0];
+  if (!source) throw Error(`${take.name}: no animation in the file`);
   const tracks: THREE.KeyframeTrack[] = [];
   const restInverse = new THREE.Quaternion(), parentRest = new THREE.Quaternion(), q = new THREE.Quaternion(), v = new THREE.Vector3();
   const motionHips = asset.getObjectByName('mixamorigHips')?.position.y ?? 1;
@@ -65,12 +74,66 @@ async function retarget(take: Take, vrm: VRM): Promise<THREE.AnimationClip> {
       tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.${prop}`, track.times, values));
     }
   }
-  let clip = new THREE.AnimationClip(take.name, source.duration, tracks);
+  let clip = new THREE.AnimationClip(take.name, source.duration, align ? calibrate(tracks, asset, vrm) : tracks);
   const start = take.start ?? 0, end = take.end ?? 0;
   if (start > 0 || end > 0) {
     clip = THREE.AnimationUtils.subclip(clip, take.name, Math.round(start * FPS), Math.round((end > 0 ? end : clip.duration) * FPS), FPS);
   }
   return clip;
+}
+
+/** mixamo.gd's `align` for avatars: the game rigs' T-pose isn't Mixamo's (forearms and hands ~15°
+ *  forward), which bent-elbow takes magnify. Each normalized bone's world rotation becomes the take's
+ *  world change times the turn from her rest direction to the take's rest direction; the per-bone
+ *  tracks are resampled at the take's frames and turned back into normalized local rotations. */
+function calibrate(tracks: THREE.KeyframeTrack[], asset: THREE.Object3D, vrm: VRM): THREE.KeyframeTrack[] {
+  const h = vrm.humanoid;
+  h.resetNormalizedPose(); vrm.scene.updateMatrixWorld(true);
+  const toRig: Record<string, string> = Object.fromEntries(Object.entries(MIXAMO).map(([k, v]) => [v, k]));
+  const nodeBone = new Map<string, string>(); // normalized node name -> humanoid bone
+  for (const bone of Object.values(MIXAMO)) { const n = h.getNormalizedBoneNode(bone as any); if (n) nodeBone.set(n.name, bone); }
+  const quats = new Map<string, THREE.QuaternionKeyframeTrack>(); // bone -> its local-delta track
+  const rest: THREE.KeyframeTrack[] = [];
+  for (const t of tracks) {
+    const [node, prop] = t.name.split('.'); const bone = nodeBone.get(node);
+    if (bone && prop === 'quaternion' && t instanceof THREE.QuaternionKeyframeTrack) quats.set(bone, t); else rest.push(t);
+  }
+  if (!quats.size) return tracks;
+  let times: ArrayLike<number> = new Float32Array();
+  for (const t of quats.values()) if (t.times.length > times.length) times = t.times;
+  // mapped parent (humanoid) and the child that sets each bone's direction, as mixamo.gd chooses it
+  const parentOf = (bone: string) => { let n = h.getNormalizedBoneNode(bone as any)?.parent; while (n && !nodeBone.has(n.name)) n = n.parent; return n ? nodeBone.get(n.name)! : null; };
+  const bones = [...quats.keys()];
+  const depth = (b: string) => { let d = 0, p = parentOf(b); while (p) { d++; p = parentOf(p); } return d; };
+  bones.sort((a, b) => depth(a) - depth(b));
+  const rank = (b: string) => /MiddleProximal/.test(b) ? 0 : /^spine$/.test(b) ? 1 : /neck/.test(b) ? 2 : 3;
+  const calib = new Map<string, THREE.Quaternion>(), a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
+  for (const bone of bones) {
+    const child = bones.filter(x => parentOf(x) === bone).sort((x, y) => rank(x) - rank(y))[0];
+    const src = asset.getObjectByName(toRig[bone]), srcChild = child && asset.getObjectByName(toRig[child]);
+    if (!child || !src || !srcChild) continue;
+    h.getNormalizedBoneNode(bone as any)!.getWorldPosition(a); h.getNormalizedBoneNode(child as any)!.getWorldPosition(b2);
+    src.getWorldPosition(c); srcChild.getWorldPosition(d);
+    const her = b2.sub(a), theirs = d.sub(c);
+    if (her.lengthSq() < 1e-10 || theirs.lengthSq() < 1e-10) continue;
+    calib.set(bone, new THREE.Quaternion().setFromUnitVectors(her.normalize(), theirs.normalize()));
+  }
+  const interp = new Map([...quats].map(([k, t]) => [k, new THREE.QuaternionLinearInterpolant(t.times, t.values, 4, new Float32Array(4))]));
+  const out = new Map(bones.map(bn => [bn, new Float32Array(times.length * 4)]));
+  const delta = new Map<string, THREE.Quaternion>(), world = new Map<string, THREE.Quaternion>(), q = new THREE.Quaternion();
+  Array.from(times).forEach((t, f) => {
+    for (const bone of bones) {
+      const local = q.fromArray(interp.get(bone)!.evaluate(t) as ArrayLike<number> as number[]).clone();
+      const p = parentOf(bone);
+      const D = p && delta.has(p) ? delta.get(p)!.clone().multiply(local) : local; // the take's world change
+      delta.set(bone, D);
+      const W = D.clone().multiply(calib.get(bone) ?? new THREE.Quaternion());
+      world.set(bone, W);
+      const L = p && world.has(p) ? world.get(p)!.clone().invert().multiply(W) : W;
+      L.normalize().toArray(out.get(bone)!, f * 4);
+    }
+  });
+  return [...rest, ...bones.map(bn => new THREE.QuaternionKeyframeTrack(`${h.getNormalizedBoneNode(bn as any)!.name}.quaternion`, Array.from(times), Array.from(out.get(bn)!)))];
 }
 
 /** The scarf fix from raphael.gd `_fix_alpha`: its Blender shader is unlit (texture -> emission, alpha
@@ -241,7 +304,9 @@ export class VrmViewer {
   }
 
   /** Load a VRM (an asset URL); the same URL keeps the loaded one. Resolves to her height in metres. */
-  async load(url: string): Promise<number> {
+  /** `avatar`: a game rig (models/avatars): no shoulder fit, and takes play calibrated (mixamo.gd `align`). */
+  private avatar = false;
+  async load(url: string, avatar = false): Promise<number> {
     if (url === this.url && this.vrm) return this.height();
     const gen = ++this.generation;
     const loader = new GLTFLoader();
@@ -255,7 +320,8 @@ export class VrmViewer {
     this.fixed = fixAlpha(vrm.scene);
     this.unload();
     this.vrm = vrm; this.url = url;
-    this.shoulders = fitShoulders(vrm);
+    this.avatar = avatar;
+    this.shoulders = avatar ? null : fitShoulders(vrm);
     vrm.scene.traverse(o => { o.frustumCulled = false; });
     this.scene.add(vrm.scene);
     this.setYaw(this.yaw);
@@ -281,7 +347,7 @@ export class VrmViewer {
     const failed: string[] = [];
     const clips: THREE.AnimationClip[] = [], lifts: number[] = [];
     for (const t of takes) {
-      try { clips.push(await retarget(t, vrm)); lifts.push(t.lift ?? 0); }
+      try { clips.push(await retarget(t, vrm, this.avatar)); lifts.push(t.lift ?? 0); }
       catch (e) { failed.push(`${t.name}: ${String(e)}`); }
     }
     if (gen !== this.generation || vrm !== this.vrm) return failed;

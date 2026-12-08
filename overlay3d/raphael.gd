@@ -29,7 +29,8 @@ const FADE := 8.0  # expression weight change per second
 
 var model: Node3D
 ## An avatar (res://models/avatars/<id>.vrm, overlay3d/tools/import_avatars.ps1): its own idle clips,
-## exported Mixamo-named into anims/mixamo/avatars/<id>/, replace the Idle slot's takes.
+## exported Mixamo-named as anims/mixamo/avatars/<id>/*.glb, replace the Idle slot's takes, and the
+## Mixamo takes play without her shoulder fit (_fit_shoulders is for Raphael's rigs).
 var avatar := ""
 const AVATAR_TAKES := "res://anims/mixamo/avatars/%s"
 var skeleton: Skeleton3D
@@ -102,6 +103,8 @@ var _shoulder_turn := {}  # bone index -> Quaternion, skeleton space
 const ARM_PITCH := 6.0  # degrees the UpperArm swings back on such rigs
 
 func _fit_shoulders() -> void:
+	if avatar != "":  # a game rig: the Mixamo takes play as they are (Saber, 2026-12-08)
+		return
 	if not (_bone.has("Neck") and _bone.has("LeftShoulder") and _bone.has("RightShoulder")):
 		return
 	var neck_z := skeleton.get_bone_global_rest(_bone["Neck"]).origin.z
@@ -241,7 +244,7 @@ func load_sources(keyed := false) -> void:
 					o[key] = cfg.get_value(slot, key)
 			o.merge(per_file.get(f, {}), true)
 			var b := Mixamo.bake(path, skeleton, o.get("start", 0.0), o.get("end", 0.0),
-					o.get("lift", 0.0), o.get("keep_height", false))
+					o.get("lift", 0.0), o.get("keep_height", false), avatar != "")
 			if b:
 				b.meta = o
 				takes.append(b)
@@ -267,7 +270,7 @@ func _avatar_idles(cfg: ConfigFile) -> void:
 	var dir := AVATAR_TAKES % avatar
 	var files := []
 	for f in ResourceLoader.list_directory(dir) if ResourceLoader.has_method("list_directory") else DirAccess.get_files_at(dir):
-		if f.to_lower().ends_with(".fbx"):
+		if f.to_lower().ends_with(".glb"):
 			files.append("avatars/%s/%s" % [avatar, f])
 	if files.is_empty():
 		return

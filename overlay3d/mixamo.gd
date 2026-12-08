@@ -69,7 +69,7 @@ static func profile_name(mixamo: String) -> String:
 ## (end <= 0: to the end); `lift` raises the take by metres; `keep_height` ignores the take's
 ## own hip height (her hips stay at standing height, minus `lift`). Null if the file has no skeleton or animation.
 static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, lift := 0.0,
-		keep_height := false) -> Baked:
+		keep_height := false, align := false) -> Baked:
 	var res = load(path)
 	if not res is PackedScene:
 		push_warning("mixamo: can't load %s" % path)
@@ -121,6 +121,22 @@ static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, l
 		driven[drives[i]] = i
 	var order := _parents_first(skeleton, driven.keys())
 
+	# `align` (avatars, the game rigs): their T-pose isn't Mixamo's (the forearms and hands point
+	# ~15 deg forward), and a bent-elbow take like Pointing magnifies that until the hand lands at
+	# the throat. Turn each of her bones so it points the way the take's rest bone does before the
+	# take's change is applied (the T-pose calibration of the Ines Godot sandbox, reference doc §6).
+	var calib := {}  # her index -> rotation from her rest direction to the take's
+	if align:
+		for i in drives:
+			var k := _driven_child(src, i, drives)
+			if k < 0:
+				continue
+			var d_src := src.get_bone_global_rest(k).origin - src.get_bone_global_rest(i).origin
+			var d_her := skeleton.get_bone_global_rest(drives[k]).origin - skeleton.get_bone_global_rest(drives[i]).origin
+			if d_src.length() < 1e-5 or d_her.length() < 1e-5:
+				continue
+			calib[drives[i]] = Quaternion(d_her.normalized(), d_src.normalized())
+
 	var t0 := clampf(start, 0.0, anim.length)
 	var t1 := anim.length if end <= 0.0 else clampf(end, t0, anim.length)
 	var out := Baked.new()
@@ -143,7 +159,7 @@ static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, l
 		var her_global := {}  # her index -> global pose rotation, filled parents first
 		for j in order:
 			var i: int = driven[j]
-			var target: Quaternion = (g_pose[i] * rest_global[i].inverse()) * her_rest_global[j]
+			var target: Quaternion = (g_pose[i] * rest_global[i].inverse()) * calib.get(j, Quaternion.IDENTITY) * her_rest_global[j]
 			var pg := _her_parent_global(skeleton, j, her_global, her_rest_local)
 			var local := (pg.inverse() * target).normalized()
 			her_global[j] = target
@@ -177,6 +193,22 @@ static func _parents_first(skeleton: Skeleton3D, bones: Array) -> Array:
 
 ## The global pose rotation of her bone j's parent: driven ancestors from this frame,
 ## undriven ones at rest.
+## The bone of theirs that sets bone i's direction: the child that drives one of hers (the middle
+## finger for a hand, the forearm for an upper arm). -1 for a tip.
+static func _driven_child(src: Skeleton3D, i: int, drives: Dictionary) -> int:
+	var best := -1
+	var rank := 99
+	for c in src.get_bone_children(i):
+		if not drives.has(c):
+			continue
+		var n := src.get_bone_name(c)
+		var r := 0 if n.contains("Middle1") else 1 if n.ends_with("Spine") else 2 if n.ends_with("Neck") else 3
+		if r < rank:
+			best = c
+			rank = r
+	return best
+
+
 static func _her_parent_global(skeleton: Skeleton3D, j: int, her_global: Dictionary, rest_local: Array) -> Quaternion:
 	var chain: Array[int] = []
 	var p := skeleton.get_bone_parent(j)

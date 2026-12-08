@@ -37,7 +37,7 @@ export function avatarsTab(shell: Shell): TabUi {
     note.hidden = false; note.classList.remove('note-corner'); note.textContent = `Loading ${a.persona}…`;
     const t0 = performance.now();
     try {
-      await viewer.load(convertFileSrc(a.vrm));
+      await viewer.load(convertFileSrc(a.vrm), true);
       if (shown !== want) return; // picked another meanwhile
       const s = await shell.invoke<Json>('avatars_takes');
       const takes: Take[] = (s.takes as Json[]).map(t => ({ ...t, url: convertFileSrc(t.path) } as Take));
