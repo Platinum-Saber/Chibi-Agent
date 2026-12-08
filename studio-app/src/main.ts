@@ -11,6 +11,7 @@ import './studio.css';
 import type { Shell, TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
+import { visionTab } from './vision';
 import { characterTab } from './character';
 import { avatarsTab } from './avatars';
 import { animsTab } from './anims';
@@ -83,7 +84,7 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell), vision: visionTab(shell) };
 
 let core: CoreCanvas | null = null; // her thinking core, idling on the Home page
 
