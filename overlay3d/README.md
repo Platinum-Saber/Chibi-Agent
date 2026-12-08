@@ -110,9 +110,13 @@ powershell -ExecutionPolicy Bypass -File overlay3d\tools\import_avatars.ps1   # 
 - **Motion:**
   - Idle plays the avatar's own idles (`raphael.gd` `_avatar_idles`).
   - Every other slot plays her original Mixamo takes. They skip Raphael's shoulder fit and get a T-pose calibration instead (`mixamo.gd` `align`), because the game rigs rest with their forearms about 15° forward. The studio preview does the same (`viewer3d.ts` `calibrate`).
+- **Shading:** GAA's skin and hair shaders, ported from Game Asset Analysis:
+  - skin: pre-integrated LUT, with curvature in the ORM alpha, fresnel translucency and pore detail;
+  - hair: Kajiya-Kay dual lobe.
+
+  `import_avatars.ps1` writes `models/avatars/<id>.shading.json` from the persona's studio.json, and copies the shared LUT, shift and detail maps to `models/avatars/tex/`. `-ShadingOnly` rewrites them without Blender. Godot applies them in `avatar_shading.gd` (`shaders/avatar_*.gdshader`) and adds GAA's fill and rim lights, a soft ambient and AgX (`main.gd` `_avatar_lights`). The studio preview does the same in `viewer3d.ts` `gaaShading`. Raphael's own models are unchanged.
 - **Limits:**
   - no blinks or expressions: the faces are bone-driven, with no blend shapes;
-  - skin and hair are plain PBR;
   - weapons are dropped.
 
 ## Run it on its own (preview)
