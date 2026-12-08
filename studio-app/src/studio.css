@@ -68,3 +68,14 @@
 /* Home: her thinking core fills the viewport; the link status sits under it */
 .core-canvas{position:absolute;inset:0;width:100%;height:100%}
 #viewer-message.home-status{top:auto;bottom:24px;transform:translateX(-50%);background:#1d2d40cc}
+
+/* the Avatars tab: portrait cards by family */
+.avatar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;margin-bottom:6px}
+.avatar-card{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:3px;border:1px solid var(--field-line);border-radius:6px;background:#ffffff0a;color:var(--ink);cursor:pointer;font-size:10px}
+.avatar-card img,.avatar-card .avatar-blank{width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;background:#0c1620}
+.avatar-card:hover{background:#ffffff1a}
+.avatar-card.selected{border-color:var(--checked-line);background:var(--checked)}
+.avatar-card.wearing{box-shadow:0 0 0 1px var(--good) inset}
+.avatar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.avatar-badge{position:absolute;top:5px;left:5px;padding:0 4px;border-radius:3px;background:#1d2d40e0;color:var(--good);font-size:9px}
+.avatar-portrait{display:block;width:100%;max-width:180px;aspect-ratio:1;object-fit:cover;border-radius:6px;margin:4px 0 8px}

@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod anims;
+pub mod avatars;
 pub mod character;
 pub mod clipcfg;
 pub mod link;

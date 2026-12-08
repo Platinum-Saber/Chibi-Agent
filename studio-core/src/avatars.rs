@@ -1,0 +1,145 @@
+//! The Avatars tab ("Avatar selection"): the extra 3D bodies in `<overlay3d>/models/avatars/`
+//! (avatars.json, written by overlay3d/tools/import_avatars.ps1). Each one is an outfit
+//! `avatar-<id>` on the overlay's side (outfits.py), so wearing one is the usual `outfit` message.
+//! They play Raphael's clip slots, except Idle: their own idle clips in anims/mixamo/avatars/<id>/.
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const OUTFIT_PREFIX: &str = "avatar-";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Avatar {
+    pub id: String,
+    pub family: String,
+    pub character: String,
+    pub persona: String,
+    pub vrm: PathBuf,
+    pub portrait: Option<PathBuf>,
+    pub height_m: Option<f64>,
+}
+
+impl Avatar {
+    pub fn outfit(&self) -> String { format!("{OUTFIT_PREFIX}{}", self.id) }
+}
+
+/// The 3D project's avatars, in manifest order (families, then each family's personas).
+pub fn load(project: &Path) -> Vec<Avatar> {
+    let dir = project.join("models").join("avatars");
+    let Ok(text) = std::fs::read_to_string(dir.join("avatars.json")) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return Vec::new() };
+    let s = |a: &Value, k: &str| a[k].as_str().unwrap_or("").to_string();
+    v["avatars"].as_array().into_iter().flatten().filter_map(|a| {
+        let id = s(a, "id");
+        if id.is_empty() { return None; }
+        let vrm = dir.join(a["vrm"].as_str().map(String::from).unwrap_or_else(|| format!("{id}.vrm")));
+        let portrait = a["portrait"].as_str().map(|p| dir.join(p)).filter(|p| p.is_file());
+        Some(Avatar { family: s(a, "family"), character: s(a, "character"), persona: s(a, "persona"), vrm, portrait,
+                      height_m: a["height_m"].as_f64(), id })
+    }).collect()
+}
+
+/// An avatar's own idle takes (FBX files), as anims::slot_takes lists takes.
+pub fn idle_takes(project: &Path, id: &str) -> Vec<Value> {
+    let dir = project.join("anims").join("mixamo").join("avatars").join(id);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("fbx")).unwrap_or(false)).collect();
+    files.sort();
+    files.iter().map(|p| {
+        let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        json!({"file": format!("avatars/{id}/{}", p.file_name().unwrap().to_string_lossy()), "path": p.display().to_string(), "name": name})
+    }).collect()
+}
+
+/// The takes an avatar plays in `slot`: its own idles for Idle (when it has some), else Raphael's.
+pub fn takes(project: &Path, id: &str, slot: &str, loops_by_default: bool) -> Value {
+    let own = if slot == "Idle" { idle_takes(project, id) } else { Vec::new() };
+    if own.is_empty() {
+        let mut v = crate::anims::slot_takes(project, slot, loops_by_default);
+        v["own"] = json!(false);
+        return v;
+    }
+    json!({"takes": own, "loop": true, "vary": true, "own": true})
+}
+
+#[derive(Default)]
+pub struct AvatarTab {
+    pub project: Option<PathBuf>,
+    pub avatars: Vec<Avatar>,
+    pub selected: String,
+    pub slot: String,
+    pub filter: String,
+}
+
+impl AvatarTab {
+    pub fn load(&mut self, project: &Path) {
+        self.project = Some(project.to_path_buf());
+        self.avatars = load(project);
+        if !self.avatars.iter().any(|a| a.id == self.selected) {
+            self.selected = self.avatars.first().map(|a| a.id.clone()).unwrap_or_default();
+        }
+        if self.slot.is_empty() { self.slot = "Idle".into(); }
+    }
+
+    pub fn selected(&self) -> Option<&Avatar> { self.avatars.iter().find(|a| a.id == self.selected) }
+
+    /// Everything the tab shows. `worn` is the outfit she wears, `slots` the clip slots to offer.
+    pub fn view(&self, worn: &str, slots: &[String]) -> Value {
+        let wearing = worn.strip_prefix(OUTFIT_PREFIX).unwrap_or("");
+        let mut families: Vec<(String, String, Vec<Value>)> = Vec::new();
+        for a in &self.avatars {
+            let card = json!({"id": a.id, "persona": a.persona, "character": a.character, "outfit": a.outfit(),
+                "vrm": a.vrm.display().to_string(), "portrait": a.portrait.as_ref().map(|p| p.display().to_string()),
+                "height_m": a.height_m, "wearing": a.id == wearing, "selected": a.id == self.selected});
+            match families.iter_mut().find(|f| f.0 == a.family) {
+                Some(f) => f.2.push(card),
+                None => families.push((a.family.clone(), a.character.clone(), vec![card])),
+            }
+        }
+        json!({
+            "project": self.project.as_ref().map(|p| p.display().to_string()),
+            "families": families.into_iter().map(|(f, c, a)| json!({"family": f, "character": c, "avatars": a})).collect::<Vec<_>>(),
+            "count": self.avatars.len(),
+            "selected": self.selected, "slot": self.slot, "slots": slots, "filter": self.filter,
+            "worn": worn, "wearing": wearing,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> PathBuf {
+        let p = std::env::temp_dir().join(format!("studio-avatars-{}", std::process::id()));
+        let d = p.join("models").join("avatars");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("avatars.json"), "\u{feff}{\"avatars\": [{\"id\": \"pc_a01_hd\", \"family\": \"pc_a\", \"character\": \"Ines\", \"persona\": \"Scholar\", \"vrm\": \"pc_a01_hd.vrm\", \"height_m\": 1.7},
+            {\"id\": \"pc_b01_hd\", \"family\": \"pc_b\", \"character\": \"Kartia\", \"persona\": \"Persona 1\"}]}").unwrap();
+        let idles = p.join("anims").join("mixamo").join("avatars").join("pc_a01_hd");
+        std::fs::create_dir_all(&idles).unwrap();
+        std::fs::write(idles.join("idle_02.fbx"), b"x").unwrap();
+        p
+    }
+
+    #[test]
+    fn lists_families_and_marks_the_worn_one() {
+        let p = project();
+        let mut t = AvatarTab::default();
+        t.load(&p);
+        assert_eq!(t.selected, "pc_a01_hd");
+        let v = t.view("avatar-pc_b01_hd", &["Idle".into(), "Talk".into()]);
+        assert_eq!(v["count"], 2);
+        assert_eq!(v["families"][0]["character"], "Ines");
+        assert_eq!(v["families"][1]["avatars"][0]["wearing"], true);
+        assert_eq!(v["families"][0]["avatars"][0]["outfit"], "avatar-pc_a01_hd");
+    }
+
+    #[test]
+    fn idle_is_the_avatars_own() {
+        let p = project();
+        let v = takes(&p, "pc_a01_hd", "Idle", true);
+        assert_eq!(v["own"], true);
+        assert_eq!(v["takes"][0]["file"], "avatars/pc_a01_hd/idle_02.fbx");
+        assert_eq!(takes(&p, "pc_b01_hd", "Idle", true)["own"], false);
+    }
+}

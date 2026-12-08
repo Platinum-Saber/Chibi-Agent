@@ -20,8 +20,8 @@ export const panel = (id: string, selected: boolean, content: string) =>
   `<div id="tools-${id}" class="ribbon-panel" role="tabpanel" aria-labelledby="tab-${id}"${selected ? '' : ' hidden'}>${content}</div>`;
 
 /** The studio's tabs in display order (plan B). */
-export const TABS: [id: string, label: string][] = [['home', 'Home'], ['character', 'Character'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
-export type Tab = 'home' | 'character' | 'voice' | 'animations' | 'wheel' | 'agent';
+export const TABS: [id: string, label: string][] = [['home', 'Home'], ['character', 'Character'], ['avatars', 'Avatars'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
+export type Tab = 'home' | 'character' | 'avatars' | 'voice' | 'animations' | 'wheel' | 'agent';
 export const tabs = (selected: string) => TABS.map(([id, label]) =>
   `<button id="tab-${id}" role="tab" data-tab="${id}" aria-controls="tools-${id}" aria-selected="${id === selected}" tabindex="${id === selected ? 0 : -1}" class="${id === selected ? 'selected' : ''}">${label}</button>`).join('');
 
@@ -33,6 +33,8 @@ export function ribbon(selected: string) {
       + group('Outfit', column(small('Wear outfit', 'char-wear')))
       + group('Form', large('Chibi', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
       + group('Preview', large('Frame her', 'char-frame'), column(small('Floor grid', 'char-grid', { class: 'checked' }))))
+    + panel('avatars', selected === 'avatars', group('Avatar', large('Wear avatar', 'avatar-wear'), column(small('Back to Raphael', 'avatar-back'), small('Rescan avatars', 'avatar-reload')))
+      + group('Preview', large('Frame her', 'avatar-frame'), column(small('Floor grid', 'avatar-grid', { class: 'checked' }))))
     + panel('voice', selected === 'voice', group('Engine', large('F5 clone', 'voice-engine', { 'data-engine': 'f5' }), large('Kokoro', 'voice-engine', { 'data-engine': 'kokoro' }))
       + group('Test', large('Say line', 'voice-say'), column(small('Replay last', 'voice-replay'), small('Clear history', 'voice-clear')))
       + group('Apply', large('Apply voice', 'voice-apply'), column(small('Use config.toml’s voice', 'voice-reset'))))

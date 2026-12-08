@@ -33,6 +33,7 @@ struct Tabs {
     character: CharacterTab,
     anims: AnimTab,
     wheel: WheelTab,
+    avatars: studio_core::avatars::AvatarTab,
 }
 
 #[derive(Default)]
@@ -214,9 +215,12 @@ fn character_look(hub: tauri::State<Hub>, look: Value) -> Result<Value, String> 
     Ok(hub.tabs.lock().unwrap().character.view())
 }
 
-/// A 3D rig's overlay3d project: godot rigs are <project>/models/<file>.vrm.
+/// A 3D rig's overlay3d project: godot rigs are <project>/models/<file>.vrm, avatars
+/// <project>/models/avatars/<id>.vrm (the nearest folder up with a project.godot).
 fn project_of(vrm: &str) -> Option<std::path::PathBuf> {
-    std::path::Path::new(vrm).parent()?.parent().map(|p| p.to_path_buf())
+    let p = std::path::Path::new(vrm);
+    p.ancestors().skip(1).find(|d| d.join("project.godot").is_file()).map(|d| d.to_path_buf())
+        .or_else(|| p.parent()?.parent().map(|d| d.to_path_buf()))
 }
 
 /// The takes that play a clip slot on the selected 3D rig (for the page's three.js preview).
@@ -227,6 +231,45 @@ fn character_takes(hub: tauri::State<Hub>, slot: String) -> Value {
     let loops = std::fs::read_to_string(project.join("clips.gd")).ok()
         .and_then(|t| studio_core::clipcfg::looping_slots(&t).into_iter().find(|s| s.0 == slot).map(|s| s.1)).unwrap_or(true);
     studio_core::anims::slot_takes(&project, &slot, loops)
+}
+
+// --- the Avatars tab (studio-core::avatars) ----------------------------------------------------------
+fn avatars_json(t: &mut Tabs) -> Value {
+    let Some((_, project)) = anim_rig(t) else {
+        return json!({"families": [], "count": 0, "note": "No 3D outfit: the avatars live in the 3D project (overlay3d)"});
+    };
+    if t.anims.project.as_ref() != Some(&project) { t.anims.load(&project); }
+    if t.avatars.project.as_ref() != Some(&project) || t.avatars.avatars.is_empty() {
+        t.avatars.load(&project);
+        studio_core::log(&format!("avatars: {} in {}", t.avatars.avatars.len(), project.display()));
+    }
+    let slots: Vec<String> = t.anims.slots.iter().map(|s| s.0.clone()).collect();
+    let worn = t.character.worn.as_ref().map(|w| w.outfit.clone()).unwrap_or_default();
+    t.avatars.view(&worn, &slots)
+}
+
+#[tauri::command]
+fn avatars_view(hub: tauri::State<Hub>) -> Value {
+    avatars_json(&mut hub.tabs.lock().unwrap())
+}
+
+/// Pick the avatar the tab previews (id) and the clip slot it plays.
+#[tauri::command]
+fn avatars_pick(hub: tauri::State<Hub>, pick: Value) -> Value {
+    let mut t = hub.tabs.lock().unwrap();
+    if let Some(id) = pick.get("id").and_then(|x| x.as_str()) { t.avatars.selected = id.into(); }
+    if let Some(s) = pick.get("slot").and_then(|x| x.as_str()) { t.avatars.slot = s.into(); }
+    if pick.get("reload").and_then(|x| x.as_bool()).unwrap_or(false) { t.avatars.avatars.clear(); }
+    avatars_json(&mut t)
+}
+
+/// The takes the selected avatar plays in its slot: its own idles for Idle, else Raphael's takes.
+#[tauri::command]
+fn avatars_takes(hub: tauri::State<Hub>) -> Value {
+    let t = hub.tabs.lock().unwrap();
+    let Some(project) = t.avatars.project.clone() else { return json!({"takes": []}) };
+    let loops = t.anims.slots.iter().find(|s| s.0 == t.avatars.slot).map(|s| s.1).unwrap_or(true);
+    studio_core::avatars::takes(&project, &t.avatars.selected, &t.avatars.slot, loops)
 }
 
 // --- the Animations tab (studio-core::anims) -------------------------------------------------------
@@ -543,12 +586,12 @@ fn main() {
     studio_core::log("start: Tauri studio");
     let link = link::start(|| {});
     let hub = Hub { send: Mutex::new(link.send.clone()), snap: Mutex::new(Snapshot { why: "connecting…".into(), ..Default::default() }),
-        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default(), anims: AnimTab::default(), wheel: WheelTab::default() }) };
+        tabs: Mutex::new(Tabs { voice: VoiceTab::new(), agent: AgentTab::default(), character: CharacterTab::default(), anims: AnimTab::default(), wheel: WheelTab::default(), avatars: Default::default() }) };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(hub)
         .invoke_handler(tauri::generate_handler![hub_snapshot, send, windows_wallpaper, log, start_args, voice_view, voice_edit, voice_reset, voice_apply,
-            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes, anims_view, anims_pick, anims_set, anims_files, anims_save, anims_revert, anims_add_fbx, anims_folder, wheel_view, wheel_pick, wheel_set, wheel_reset, wheel_apply, wheel_render])
+            voice_say, voice_clear, agent_view, agent_edit, agent_turn, character_view, character_pick, character_look, character_takes, avatars_view, avatars_pick, avatars_takes, anims_view, anims_pick, anims_set, anims_files, anims_save, anims_revert, anims_add_fbx, anims_folder, wheel_view, wheel_pick, wheel_set, wheel_reset, wheel_apply, wheel_render])
         .setup(move |app| {
             studio_core::log(&format!("window set up {} ms after start", t0.elapsed().as_millis()));
             let handle = app.handle().clone();

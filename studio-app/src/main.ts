@@ -12,6 +12,7 @@ import type { Shell, TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
 import { characterTab } from './character';
+import { avatarsTab } from './avatars';
 import { animsTab } from './anims';
 import { wheelTab } from './wheel';
 import { CoreCanvas } from './core';
@@ -82,7 +83,7 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
 
 let core: CoreCanvas | null = null; // her thinking core, idling on the Home page
 
@@ -103,7 +104,7 @@ function selectTab(next: Tab) {
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', avatars: 'Avatar selection · extra 3D bodies that move with her clips', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }

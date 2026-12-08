@@ -96,7 +96,7 @@ export function characterTab(shell: Shell): TabUi {
     void preview();
     // Scene: the outfits
     shell.sceneTitle.textContent = 'Outfits';
-    shell.scene.innerHTML = `<div class="pane-section">${(v.outfits as Json[]).map(o => `<button class="tree-row${o.name === v!.selected ? ' selected' : ''}" data-outfit="${escape(o.name)}"><span class="label">${escape(o.name)}</span><span class="meta">${escape(o.kind)}${o.wearing ? ' · wearing' : ''}</span></button>`).join('') || `<p>${shell.live().up ? 'Waiting for the overlay…' : 'Not connected to Raphael'}</p>`}
+    shell.scene.innerHTML = `<div class="pane-section">${(v.outfits as Json[]).filter(o => !String(o.name).startsWith('avatar-') || o.wearing).map(o => `<button class="tree-row${o.name === v!.selected ? ' selected' : ''}" data-outfit="${escape(o.name)}"><span class="label">${escape(o.name)}</span><span class="meta">${escape(o.kind)}${o.wearing ? ' · wearing' : ''}</span></button>`).join('') || `<p>${shell.live().up ? 'Waiting for the overlay…' : 'Not connected to Raphael'}</p>`}
       <div class="button-row"><button class="btn primary" data-action="char-wear"${v.selected && v.selected !== w.outfit && shell.live().up ? '' : ' disabled'}>Wear</button><span class="note">and keep it (character.toml)</span></div></div>`;
     if (force || !busy(shell.props)) {
       const opt = (vals: string[], cur: string) => vals.map(x => `<option value="${escape(x)}"${x === cur ? ' selected' : ''}>${escape(x)}</option>`).join('');
