@@ -11,7 +11,7 @@ SAMPLES = [
     p.Bubble(text="Answer.", stream=True, done=False), p.Hud(title="Report", items=["a"], progress=0.5),
     p.Confirm(call_id="c1", tool="run_shell", summary="Run a command", detail="Get-Process"),
     p.Cloud(items=["Reminder"]), p.Visibility(hidden=True, reason="fullscreen"),
-    p.Hand(x=10.0, y=20.0, pinch=True, id=1), p.Pose(name="wave"),
+    p.Hand(x=10.0, y=20.0, pinch=True, hand=1), p.Pose(name="wave"),
     p.MoodAck(req_id="r", accepted=False), p.ConfirmResult(call_id="c1", ok=True),
     p.Touch(t="poke", x=1, y=2), p.Touch(t="drop", x=1, y=2, speed=900), p.React(event="poke", picked=False),
     p.TextInput(text="hi"), p.FileDrop(paths=["C:/a.txt"]), p.Fullscreen(active=True, exe="game.exe"),
@@ -45,3 +45,18 @@ def test_unknown_type_rejected():
 def test_extra_fields_rejected():
     with pytest.raises(ValidationError):
         p.decode('{"t": "stop", "id": "x", "ts": 0, "evil": 1}')
+
+
+def test_hand_gone_from_the_agent_decodes():
+    # the agent's hand-gone message has no hand id; its own string `id` must not land in one
+    m = p.decode('{"id": "4fdb731da02644e1a47db98f5631963e", "ts": 1, "t": "hand", "visible": false}')
+    assert isinstance(m, p.Hand) and not m.visible and m.hand == 0
+    m = p.decode('{"id": "ab", "ts": 1, "t": "hand", "hand": 3, "x": 5, "y": 6, "pinch": true, "visible": true}')
+    assert m.hand == 3 and m.pinch
+
+
+def test_a_validation_error_is_a_value_error():
+    # wsclient skips unreadable messages by catching ValueError
+    import pytest
+    with pytest.raises(ValueError):
+        p.decode('{"id": "ab", "ts": 1, "t": "hand", "hand": "x"}')

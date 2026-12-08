@@ -499,7 +499,7 @@ impl Gestures {
             Action::Hand { id, x, y, pinch } => {
                 self.hand_shown.store(true, Relaxed);
                 let (sx, sy, sw, sh) = window::screen();
-                agent.overlay("hand", json!({"id": id, "x": sx + x * sw, "y": sy + y * sh, "pinch": pinch, "visible": true}));
+                agent.overlay("hand", json!({"hand": id, "x": sx + x * sw, "y": sy + y * sh, "pinch": pinch, "visible": true}));
             }
             Action::HandGone => {
                 self.hand_shown.store(false, Relaxed);

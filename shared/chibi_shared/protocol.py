@@ -141,7 +141,7 @@ class Hand(Msg):
     x: float = 0.0
     y: float = 0.0
     pinch: bool = False
-    id: int = 0
+    hand: int = 0  # the tracked hand (not `id`: every message's own id is a string)
 
 
 class Pose(Msg):
