@@ -243,6 +243,13 @@ fn avatars_json(t: &mut Tabs) -> Value {
         t.avatars.load(&project);
         studio_core::log(&format!("avatars: {} in {}", t.avatars.avatars.len(), project.display()));
     }
+    // her own 3D bodies (Raphael, Rimuru) head the list
+    let c = &t.character;
+    let own: Vec<(String, std::path::PathBuf)> = c.order.iter()
+        .filter(|n| !n.starts_with(studio_core::avatars::OUTFIT_PREFIX))
+        .filter_map(|n| c.rigs.get(n).map(|(a, _)| a).filter(|r| r.kind == "godot").map(|r| (n.clone(), r.path.clone().into())))
+        .collect();
+    t.avatars.set_own(studio_core::avatars::own_bodies(&own));
     let slots: Vec<String> = t.anims.slots.iter().map(|s| s.0.clone()).collect();
     let worn = t.character.worn.as_ref().map(|w| w.outfit.clone()).unwrap_or_default();
     t.avatars.view(&worn, &slots)

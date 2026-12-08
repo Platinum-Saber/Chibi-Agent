@@ -1,7 +1,7 @@
 // The Avatars tab ("Avatar selection"): the extra 3D bodies converted from Rise of Eros personas
 // (overlay3d/tools/import_avatars.ps1 → models/avatars/avatars.json). Scene lists them by family with
 // the game's icons; the viewport previews the picked one in three.js playing a clip slot (Idle is the
-// avatar's own idle, the rest are Raphael's takes); Wear sends `outfit avatar-<id>` (keep), which the
+// avatar's own idle, the rest are Raphael's takes). Her own 3D bodies (Raphael, Rimuru) head the list; Wear sends `outfit avatar-<id>` (keep), which the
 // overlay knows from the same manifest. The logic is studio-core::avatars in the backend.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { escape, type Json, type Shell, type TabUi } from './tabs';
@@ -37,7 +37,7 @@ export function avatarsTab(shell: Shell): TabUi {
     note.hidden = false; note.classList.remove('note-corner'); note.textContent = `Loading ${a.persona}…`;
     const t0 = performance.now();
     try {
-      await viewer.load(convertFileSrc(a.vrm), true);
+      await viewer.load(convertFileSrc(a.vrm), !a.own); // her own bodies keep the shoulder fit, no calibration
       if (shown !== want) return; // picked another meanwhile
       const s = await shell.invoke<Json>('avatars_takes');
       const takes: Take[] = (s.takes as Json[]).map(t => ({ ...t, url: convertFileSrc(t.path) } as Take));
@@ -65,7 +65,7 @@ export function avatarsTab(shell: Shell): TabUi {
     const q = filter.trim().toLowerCase();
     const fams = ((v?.families ?? []) as Json[]).map((f): Json => ({ ...f, avatars: (f.avatars as Json[]).filter(a => !q || `${f.character} ${a.persona} ${a.id}`.toLowerCase().includes(q)) })).filter(f => f.avatars.length);
     shell.sceneTitle.textContent = `Avatar selection · ${v?.count ?? 0}`;
-    const list = fams.map(f => `<div class="group-label">${escape((f.character || f.family).toUpperCase())} · ${escape(f.family)}</div><div class="avatar-grid">${f.avatars.map(card).join('')}</div>`).join('')
+    const list = fams.map(f => `<div class="group-label">${f.family === 'raphael' ? 'RAPHAEL · her own bodies' : `${escape((f.character || f.family).toUpperCase())} · ${escape(f.family)}`}</div><div class="avatar-grid">${f.avatars.map(card).join('')}</div>`).join('')
       || `<p class="note">${v?.count ? 'No avatar matches the filter' : escape(v?.note || 'No avatars yet: run overlay3d\\tools\\import_avatars.ps1')}</p>`;
     const keep = document.activeElement?.id === 'avatar-filter';
     shell.scene.innerHTML = `<div class="pane-section"><input id="avatar-filter" class="field-sm" placeholder="Filter by name…" value="${escape(filter)}"></div><div class="pane-section">${list}</div>`;
@@ -75,29 +75,29 @@ export function avatarsTab(shell: Shell): TabUi {
   function props() {
     const a = selected();
     const up = shell.live().up;
-    const opt = (vals: string[], cur: string) => vals.map(x => `<option value="${escape(x)}"${x === cur ? ' selected' : ''}>${escape(x)}${x === 'Idle' ? ' (her own)' : ''}</option>`).join('');
+    const opt = (vals: string[], cur: string) => vals.map(x => `<option value="${escape(x)}"${x === cur ? ' selected' : ''}>${escape(x)}${x === 'Idle' && !a?.own ? ' (her own)' : ''}</option>`).join('');
     shell.props.innerHTML = a ? `<div class="pane-section"><small>AVATAR</small>
         ${a.portrait ? `<img class="avatar-portrait" src="${convertFileSrc(a.portrait)}" alt="">` : ''}
         <div class="prop-row"><span>Character</span><span class="prop-value">${escape(a.character)}</span></div>
         <div class="prop-row"><span>Persona</span><span class="prop-value">${escape(a.persona)}</span></div>
-        <div class="prop-row"><span>Model</span><span class="prop-value">${escape(a.id)}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}</span></div>
+        <div class="prop-row"><span>Model</span><span class="prop-value">${escape(a.own ? String(a.vrm).split(/[\\/]/).pop() : a.id)}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}</span></div>
         <div class="prop-row"><label for="av-slot">Preview clip</label><select id="av-slot" data-key="slot">${opt(v!.slots?.length ? v!.slots : ['Idle'], v!.slot)}</select></div>
         <div class="button-row"><button class="btn primary" data-action="avatar-wear"${up && !a.wearing ? '' : ' disabled'}>${a.wearing ? 'Wearing' : 'Wear'}</button>
-        <button class="btn" data-action="avatar-back"${up && v!.wearing ? '' : ' disabled'}>Back to Raphael</button></div>
-        <p class="note">Wear switches her desktop body to this avatar (about 3 s) and keeps it next time. She idles with the avatar’s own clip and plays Raphael’s takes for everything else.${up ? '' : ' Not connected to Raphael.'}</p></div>`
+        <button class="btn" data-action="avatar-back"${up && v!.wearing !== 'raphael' ? '' : ' disabled'}>Back to Raphael</button></div>
+        <p class="note">${a.own ? `Wear switches her desktop body to ${escape(a.persona)} (about 3 s) and keeps it next time. Its outfits and forms are in the Character tab.` : 'Wear switches her desktop body to this avatar (about 3 s) and keeps it next time. She idles with the avatar’s own clip and plays Raphael’s takes for everything else.'}${up ? '' : ' Not connected to Raphael.'}</p></div>`
       : `<div class="pane-section"><p class="note">Pick an avatar on the left.</p></div>`;
   }
 
   function render() {
     if (!v) return;
     const a = selected();
-    shell.title(a ? `${a.character} · ${a.persona}` : 'Avatars', a ? `${a.id} · ${v.slot}${v.slot === 'Idle' ? ' (own idle)' : ''}` : 'Avatar selection');
+    shell.title(a ? `${a.character} · ${a.persona}` : 'Avatars', a ? `${a.id} · ${v.slot}${v.slot === 'Idle' && !a.own ? ' (own idle)' : ''}` : 'Avatar selection');
     scene(); props(); void preview();
     shell.metrics([
       ['AVATARS', String(v.count ?? 0), `${(v.families ?? []).length} families`],
-      ['WEARING', v.wearing ? (all().find(x => x.wearing)?.persona ?? v.wearing) : (v.worn || '—'), v.wearing ? 'an avatar' : 'Raphael'],
+      ['WEARING', v.wearing ? (all().find(x => x.wearing)?.persona ?? v.wearing) : (v.worn || '—'), v.wearing ? (all().find(x => x.wearing)?.own ? 'her own body' : 'an avatar') : ''],
       ['SELECTED', a?.persona ?? '—', a?.character ?? ''],
-      ['CLIP', v.slot ?? 'Idle', v.slot === 'Idle' ? 'the avatar’s own idle' : 'Raphael’s takes'],
+      ['CLIP', v.slot ?? 'Idle', v.slot === 'Idle' && !a?.own ? 'the avatar’s own idle' : 'Raphael’s takes'],
     ]);
   }
 
@@ -112,7 +112,7 @@ export function avatarsTab(shell: Shell): TabUi {
     async enter() {
       shown = '';
       shell.scene.onclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-avatar]'); if (b) void pick({ id: b.dataset.avatar }); };
-      shell.scene.ondblclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-avatar]'); if (b && shell.live().up) void send({ t: 'outfit', outfit: `avatar-${b.dataset.avatar}`, keep: true }); };
+      shell.scene.ondblclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-avatar]'); const o = b && all().find(x => x.id === b.dataset.avatar)?.outfit; if (o && shell.live().up) void send({ t: 'outfit', outfit: o, keep: true }); };
       shell.scene.oninput = ev => { const i = ev.target as HTMLInputElement; if (i.id === 'avatar-filter') { filter = i.value; scene(); } };
       shell.props.onchange = ev => { const el = ev.target as HTMLSelectElement; if (el.dataset.key === 'slot') void pick({ slot: el.value }); };
       await load();

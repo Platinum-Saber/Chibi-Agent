@@ -104,7 +104,7 @@ function selectTab(next: Tab) {
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', avatars: 'Avatar selection · extra 3D bodies that move with her clips', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', avatars: 'Avatar selection · her 3D bodies: Raphael, Rimuru and the extra avatars', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }

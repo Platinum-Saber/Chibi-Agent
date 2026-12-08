@@ -2,6 +2,8 @@
 //! (avatars.json, written by overlay3d/tools/import_avatars.ps1). Each one is an outfit
 //! `avatar-<id>` on the overlay's side (outfits.py), so wearing one is the usual `outfit` message.
 //! They play Raphael's clip slots, except Idle: their own idle clips in anims/mixamo/avatars/<id>/.
+//! Her own 3D bodies (Raphael, Rimuru: the 3D outfits without a `-variant` suffix) head the list as
+//! the family "Raphael"; wearing one sends its outfit name, and its variants stay in the Character tab.
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -18,10 +20,27 @@ pub struct Avatar {
     /// The game's roster icon (icon.png), shown on the cards
     pub icon: Option<PathBuf>,
     pub height_m: Option<f64>,
+    /// One of her own bodies: the outfit is `id` itself and it plays her takes as they are
+    pub own: bool,
 }
 
 impl Avatar {
-    pub fn outfit(&self) -> String { format!("{OUTFIT_PREFIX}{}", self.id) }
+    pub fn outfit(&self) -> String { if self.own { self.id.clone() } else { format!("{OUTFIT_PREFIX}{}", self.id) } }
+}
+
+pub const OWN_FAMILY: &str = "raphael";
+
+/// Her own 3D bodies from her outfits (name, VRM path), in config order: the base ones only
+/// (`raphael`, `rimuru`), not `raphael-casual` style variants or `avatar-*`. A `<model>.png` beside
+/// the VRM is the card's icon.
+pub fn own_bodies(outfits: &[(String, PathBuf)]) -> Vec<Avatar> {
+    outfits.iter().filter(|(n, _)| !n.contains('-')).map(|(n, vrm)| {
+        let icon = Some(vrm.with_extension("png")).filter(|p| p.is_file());
+        let mut c = n.chars();
+        let title = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        Avatar { id: n.clone(), family: OWN_FAMILY.into(), character: "Raphael".into(), persona: title, vrm: vrm.clone(),
+                 portrait: icon.clone(), icon, height_m: None, own: true }
+    }).collect()
 }
 
 /// The 3D project's avatars, in manifest order (families, then each family's personas).
@@ -37,7 +56,7 @@ pub fn load(project: &Path) -> Vec<Avatar> {
         let portrait = a["portrait"].as_str().map(|p| dir.join(p)).filter(|p| p.is_file());
         let icon = a["icon"].as_str().map(|p| dir.join(p)).filter(|p| p.is_file());
         Some(Avatar { family: s(a, "family"), character: s(a, "character"), persona: s(a, "persona"), vrm, portrait, icon,
-                      height_m: a["height_m"].as_f64(), id })
+                      height_m: a["height_m"].as_f64(), id, own: false })
     }).collect()
 }
 
@@ -71,28 +90,43 @@ pub struct AvatarTab {
     pub selected: String,
     pub slot: String,
     pub filter: String,
+    /// Her own bodies (own_bodies), listed first; refreshed with every view
+    pub own: Vec<Avatar>,
 }
 
 impl AvatarTab {
     pub fn load(&mut self, project: &Path) {
         self.project = Some(project.to_path_buf());
         self.avatars = load(project);
-        if !self.avatars.iter().any(|a| a.id == self.selected) {
-            self.selected = self.avatars.first().map(|a| a.id.clone()).unwrap_or_default();
-        }
+        self.fix_selection();
         if self.slot.is_empty() { self.slot = "Idle".into(); }
     }
 
-    pub fn selected(&self) -> Option<&Avatar> { self.avatars.iter().find(|a| a.id == self.selected) }
+    pub fn all(&self) -> impl Iterator<Item = &Avatar> { self.own.iter().chain(self.avatars.iter()) }
+
+    pub fn set_own(&mut self, own: Vec<Avatar>) { self.own = own; self.fix_selection(); }
+
+    fn fix_selection(&mut self) {
+        if !self.all().any(|a| a.id == self.selected) {
+            let first = self.all().next().map(|a| a.id.clone()).unwrap_or_default();
+            self.selected = first;
+        }
+    }
+
+    pub fn selected(&self) -> Option<&Avatar> { self.all().find(|a| a.id == self.selected) }
 
     /// Everything the tab shows. `worn` is the outfit she wears, `slots` the clip slots to offer.
     pub fn view(&self, worn: &str, slots: &[String]) -> Value {
-        let wearing = worn.strip_prefix(OUTFIT_PREFIX).unwrap_or("");
+        // an avatar-<id> outfit, or one of her own bodies (also while she wears one of its variants)
+        let wearing = worn.strip_prefix(OUTFIT_PREFIX).map(String::from).unwrap_or_else(|| {
+            let base = worn.split('-').next().unwrap_or("");
+            self.own.iter().find(|a| a.id == base).map(|a| a.id.clone()).unwrap_or_default()
+        });
         let mut families: Vec<(String, String, Vec<Value>)> = Vec::new();
-        for a in &self.avatars {
+        for a in self.all() {
             let card = json!({"id": a.id, "persona": a.persona, "character": a.character, "outfit": a.outfit(),
                 "vrm": a.vrm.display().to_string(), "portrait": a.portrait.as_ref().map(|p| p.display().to_string()), "icon": a.icon.as_ref().map(|p| p.display().to_string()),
-                "height_m": a.height_m, "wearing": a.id == wearing, "selected": a.id == self.selected});
+                "height_m": a.height_m, "own": a.own, "wearing": a.id == wearing, "selected": a.id == self.selected});
             match families.iter_mut().find(|f| f.0 == a.family) {
                 Some(f) => f.2.push(card),
                 None => families.push((a.family.clone(), a.character.clone(), vec![card])),
@@ -101,7 +135,7 @@ impl AvatarTab {
         json!({
             "project": self.project.as_ref().map(|p| p.display().to_string()),
             "families": families.into_iter().map(|(f, c, a)| json!({"family": f, "character": c, "avatars": a})).collect::<Vec<_>>(),
-            "count": self.avatars.len(),
+            "count": self.own.len() + self.avatars.len(),
             "selected": self.selected, "slot": self.slot, "slots": slots, "filter": self.filter,
             "worn": worn, "wearing": wearing,
         })
@@ -122,6 +156,26 @@ mod tests {
         std::fs::create_dir_all(&idles).unwrap();
         std::fs::write(idles.join("idle_02.glb"), b"x").unwrap();
         p
+    }
+
+    #[test]
+    fn her_own_bodies_come_first() {
+        let p = project();
+        let mut t = AvatarTab::default();
+        t.load(&p);
+        let m = p.join("models");
+        t.set_own(own_bodies(&[("raphael".into(), m.join("raphael.vrm")), ("raphael-casual".into(), m.join("raphael-casual.vrm")),
+                               ("rimuru".into(), m.join("rimuru.vrm"))]));
+        assert_eq!(t.selected, "pc_a01_hd"); // kept: it's still listed
+        let v = t.view("raphael-casual", &[]);
+        assert_eq!(v["count"], 4);
+        let own = &v["families"][0];
+        assert_eq!(own["family"], OWN_FAMILY);
+        assert_eq!(own["avatars"].as_array().unwrap().len(), 2);
+        assert_eq!(own["avatars"][0]["outfit"], "raphael");
+        assert_eq!(own["avatars"][0]["wearing"], true); // her casual variant is still Raphael
+        assert_eq!(own["avatars"][1]["persona"], "Rimuru");
+        assert_eq!(v["families"][1]["character"], "Ines");
     }
 
     #[test]

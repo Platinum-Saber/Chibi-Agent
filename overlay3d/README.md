@@ -105,6 +105,7 @@ powershell -ExecutionPolicy Bypass -File overlay3d\tools\import_avatars.ps1   # 
   - exports the game's own idle clips as Mixamo-named GLBs into `anims/mixamo/avatars/<id>/`.
 
   Logs are in `models/avatars/logs/`. Each ends with an `AVATAR check` line.
+- **Studio:** Avatars is the first pipeline step. Her own 3D bodies (the 3D outfits without a `-variant` suffix: Raphael, Rimuru) head the list, with icons `models/<name>.png` rendered from the VRMs; their variants and forms are in Character.
 - **Outfits:** `models/avatars/avatars.json` lists them. The overlay turns each entry into an outfit `avatar-<id>` (`outfits.py`), and Raphael Studio → Avatars wears one.
 - **Motion:**
   - Idle plays the avatar's own idles (`raphael.gd` `_avatar_idles`).

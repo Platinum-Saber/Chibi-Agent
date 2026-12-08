@@ -20,7 +20,7 @@ export const panel = (id: string, selected: boolean, content: string) =>
   `<div id="tools-${id}" class="ribbon-panel" role="tabpanel" aria-labelledby="tab-${id}"${selected ? '' : ' hidden'}>${content}</div>`;
 
 /** The studio's tabs in display order (plan B). */
-export const TABS: [id: string, label: string][] = [['home', 'Home'], ['character', 'Character'], ['avatars', 'Avatars'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
+export const TABS: [id: string, label: string][] = [['home', 'Home'], ['avatars', 'Avatars'], ['character', 'Character'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
 export type Tab = 'home' | 'character' | 'avatars' | 'voice' | 'animations' | 'wheel' | 'agent';
 export const tabs = (selected: string) => TABS.map(([id, label]) =>
   `<button id="tab-${id}" role="tab" data-tab="${id}" aria-controls="tools-${id}" aria-selected="${id === selected}" tabindex="${id === selected ? 0 : -1}" class="${id === selected ? 'selected' : ''}">${label}</button>`).join('');

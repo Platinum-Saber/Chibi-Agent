@@ -39,6 +39,8 @@ foreach ($m in "raphael.vrm", "rimuru.vrm") {
     $src = Join-Path $Models $m
     if (-not (Test-Path $src)) { throw "missing $src" }
     Copy-Item $src "$Dest\overlay3d\models\$m" -Force
+    $icon = [IO.Path]::ChangeExtension($src, ".png")  # her card in Studio → Avatars
+    if (Test-Path $icon) { Copy-Item $icon "$Dest\overlay3d\models\" -Force }
 }
 robocopy $Anims "$Dest\overlay3d\anims" /E /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "copying the motions failed" }
