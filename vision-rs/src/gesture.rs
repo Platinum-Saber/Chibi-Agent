@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Serialize;
 
-use crate::classify::{keypoint_features, pinch_ratio, rules, Mlp};
+use crate::classify::{keypoint_features, pinch_ratio, rules, Mlp, SIGNS};
 use crate::landmark::Hand;
 use crate::motion::{point_history_features, MotionDetector, HISTORY};
 
@@ -79,7 +79,8 @@ impl Gestures {
                     self.sign_probs = m.labels.iter().cloned().zip(p.iter().cloned()).collect();
                 }
                 let (i, pr) = p.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, p)| (i, *p)).unwrap();
-                if pr >= CUSTOM_MIN && m.labels[i] != "none" {
+                // built-in names in the training set only teach the MLP what isn't custom
+                if pr >= CUSTOM_MIN && !SIGNS.contains(&m.labels[i].as_str()) {
                     sign = m.labels[i].clone();
                 }
             }

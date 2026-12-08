@@ -5,7 +5,7 @@
 //!   --info                      the models' inputs and outputs
 //!   --image IN [--out OUT.png]  palm + landmarks on a still, JSON to stdout, drawing to OUT
 //!   --bench [--seconds N]       webcam → tracker: ms per stage, fps, RAM
-//! Common: --models DIR, --ep cpu|cuda, --threads N, --ort DLL, --cuda-dirs A;B, --camera I
+//! Common: --data DIR (ChibiAgent\vision), --models DIR, --ep cpu|cuda, --threads N, --ort DLL, --cuda-dirs A;B, --camera I
 
 mod capture;
 mod classify;
@@ -16,6 +16,7 @@ mod geom;
 mod landmark;
 mod palm;
 mod track;
+mod train;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -136,6 +137,9 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    if let Some(which) = opt(&args, "--train") {
+        return train_cmd(&data_dir(&args), &which);
+    }
     if has("--bench") {
         return bench(&args);
     }
@@ -188,5 +192,34 @@ fn bench(args: &[String]) -> anyhow::Result<()> {
         "private_mb": {"start": mb0, "models": mb_models, "end": private_mb()},
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+pub fn data_dir(args: &[String]) -> PathBuf {
+    opt(args, "--data").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"D:\Projects\Chibi-Agent-Project\ChibiAgent\vision"))
+}
+
+/// (samples, labels, weights, feature width, spec) for "sign" or "motion".
+pub fn dataset(dir: &Path, which: &str) -> anyhow::Result<(PathBuf, PathBuf, PathBuf, usize, train::Spec)> {
+    Ok(match which {
+        "sign" => (dir.join("keypoint.csv"), dir.join("keypoint_labels.csv"), dir.join("sign_mlp.json"), 42, train::Spec::sign()),
+        "motion" => (dir.join("point_history.csv"), dir.join("point_history_labels.csv"), dir.join("motion_mlp.json"), 32, train::Spec::motion()),
+        _ => anyhow::bail!("--train sign|motion"),
+    })
+}
+
+fn train_cmd(dir: &Path, which: &str) -> anyhow::Result<()> {
+    let (csv, labels, out, width, spec) = dataset(dir, which)?;
+    let d = train::read_csv(&csv, &labels, width)?;
+    let t0 = Instant::now();
+    let (m, r) = train::train(&d, &spec)?;
+    m.save(&out)?;
+    let mut counts = vec![0usize; d.labels.len()];
+    d.y.iter().for_each(|&c| counts[c] += 1);
+    println!("{}", serde_json::to_string_pretty(&json!({
+        "model": out, "classes": d.labels.iter().zip(&counts).map(|(l, n)| format!("{l}: {n}")).collect::<Vec<_>>(),
+        "train": r.train, "val": r.val, "epochs": r.epochs, "val_loss": r.val_loss, "val_acc": r.val_acc,
+        "seconds": t0.elapsed().as_secs_f32(),
+    }))?);
     Ok(())
 }
