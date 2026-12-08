@@ -118,6 +118,7 @@ func _ready() -> void:
 	# first see, and arms swung down through hanging hair would trap it outside the arm colliders.
 	body = Body.new()
 	body.name = "Body"
+	body.avatar = Body.avatar_of(path)  # an avatar idles with its own clips
 	body.attach(model, args.get("source", "") == "keyed", args.get("coat-clearance", "on") != "off")
 	add_child(model)
 	add_child(body)

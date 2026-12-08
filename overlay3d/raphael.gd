@@ -28,6 +28,10 @@ const CROSSFADE := 0.25  # s between clips
 const FADE := 8.0  # expression weight change per second
 
 var model: Node3D
+## An avatar (res://models/avatars/<id>.vrm, overlay3d/tools/import_avatars.ps1): its own idle clips,
+## exported Mixamo-named into anims/mixamo/avatars/<id>/, replace the Idle slot's takes.
+var avatar := ""
+const AVATAR_TAKES := "res://anims/mixamo/avatars/%s"
 var skeleton: Skeleton3D
 var coat_clearance: CoatClearance
 var talking := false  # fake lip sync (standalone key M)
@@ -215,6 +219,7 @@ func load_sources(keyed := false) -> void:
 		return
 	if src != SOURCES:
 		print("RAPHAEL3D clips: reading the studio's %s" % src)
+	_avatar_idles(cfg)
 	var t0 := Time.get_ticks_msec()
 	var cache := BAKE_CACHE % _bake_key(cfg)
 	if _load_baked(cache):
@@ -248,6 +253,29 @@ func load_sources(keyed := false) -> void:
 		", ".join(used), Time.get_ticks_msec() - t0])
 	_save_baked(cache)
 	_src = _take(_clip)
+
+
+## "pc_a01_hd" for res://models/avatars/pc_a01_hd.vrm, else "" (Raphael's own models).
+static func avatar_of(model_path: String) -> String:
+	return model_path.get_file().get_basename() if model_path.get_base_dir().ends_with("/avatars") else ""
+
+
+## An avatar plays its own idles in the Idle slot (the game's clips, not Raphael's takes).
+func _avatar_idles(cfg: ConfigFile) -> void:
+	if avatar == "":
+		return
+	var dir := AVATAR_TAKES % avatar
+	var files := []
+	for f in ResourceLoader.list_directory(dir) if ResourceLoader.has_method("list_directory") else DirAccess.get_files_at(dir):
+		if f.to_lower().ends_with(".fbx"):
+			files.append("avatars/%s/%s" % [avatar, f])
+	if files.is_empty():
+		return
+	for key in ["start", "end", "lift", "keep_height", "per_file"]:
+		if cfg.has_section_key("Idle", key):
+			cfg.erase_section_key("Idle", key)
+	cfg.set_value("Idle", "files", files)
+	print("RAPHAEL3D clips: avatar %s idles with its own %s" % [avatar, ", ".join(files)])
 
 
 ## What the bake reads: the take list and settings, each take file (size, time), the bake code and
