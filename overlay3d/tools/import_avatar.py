@@ -186,7 +186,29 @@ def image(rel: str, color: bool):
     return img
 
 
+FALLBACK = {  # GAA's naming, for entries whose map is null though the file was extracted (pc_g)
+    "map": ("_rgbx_Albedo__albedo_a.png", "_rgbx_Albedo__albedo.png", "__eye.png"),
+    "normalMap": ("_rgbx_Normal__normal.png",),
+    "ormMap": ("__eye_orm.png", "__orm.png"),
+}
+
+
+def fill_missing(d: dict) -> dict:
+    d = dict(d)
+    unity = d.get("unity")
+    for key, suffixes in FALLBACK.items():
+        if d.get(key) or not unity:
+            continue
+        for s in suffixes:
+            if (src / "tex" / f"{unity}{s}").exists():
+                d[key] = f"tex/{unity}{s}"
+                print(f"AVATAR fallback {unity} {key} -> {d[key]}")
+                break
+    return d
+
+
 def build(mat, d: dict):
+    d = fill_missing(d)
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
