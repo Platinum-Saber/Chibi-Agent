@@ -69,6 +69,13 @@ pub struct Tracker {
     pub min_cutoff: f32,
     pub beta: f32,
     slots: Vec<Slot>,
+    /// hands whose track just broke, with frames since: a palm found near one takes its id back,
+    /// so a one-frame dropout doesn't look like a new hand downstream
+    lost: Vec<(Hand, u32)>,
+    pub lost_frames: u32,
+    /// counters for the stats line: tracks broken, and of those taken back by a palm
+    pub losses: u64,
+    pub regained: u64,
     since_detect: u32,
     next_id: u32,
     /// the last palm detections (for drawing)
@@ -87,6 +94,10 @@ impl Tracker {
             min_cutoff: 1.5,
             beta: 0.02,
             slots: Vec::new(),
+            lost: Vec::new(),
+            lost_frames: 15,
+            losses: 0,
+            regained: 0,
             since_detect: u32::MAX,
             next_id: 1,
             palms: Vec::new(),
@@ -103,13 +114,21 @@ impl Tracker {
             if let Some(mut h) = self.lm.infer(frame, s.hand.next_roi(), self.keep_score)? {
                 h.id = s.hand.id;
                 kept.push(Slot { hand: h, filt: s.filt });
+            } else {
+                self.losses += 1;
+                self.lost.push((s.hand, 0));
             }
         }
+        for l in self.lost.iter_mut() {
+            l.1 += 1;
+        }
+        let max_age = self.lost_frames;
+        self.lost.retain(|l| l.1 <= max_age);
         tm.landmarks = t0.elapsed().as_secs_f32() * 1e3;
         // 2. look for new hands while short of max_hands
         self.since_detect = self.since_detect.saturating_add(1);
         // no hand: every frame; one of two: every `redetect` frames (the palm model is the cost)
-        if kept.len() < self.max_hands && (kept.is_empty() || self.since_detect >= self.redetect) {
+        if kept.len() < self.max_hands && (kept.is_empty() || !self.lost.is_empty() || self.since_detect >= self.redetect) {
             self.since_detect = 0;
             tm.detected = true;
             let t1 = Instant::now();
@@ -125,10 +144,20 @@ impl Tracker {
                     continue;
                 }
                 if let Some(mut h) = self.lm.infer(frame, p.roi(), self.start_score)? {
-                    h.id = self.next_id;
                     if kept.iter().all(|s| iou(&hand_box(&s.hand), &hand_box(&h)) < 0.5) {
+                        let hb = hand_box(&h);
+                        let back = self.lost.iter().position(|(l, _)| {
+                            let lb = hand_box(l);
+                            iou(&lb, &hb) > 0.1 || contains(&lb, &hb)
+                        });
+                        if let Some(i) = back {
+                            h.id = self.lost.swap_remove(i).0.id;
+                            self.regained += 1;
+                        } else {
+                            h.id = self.next_id;
+                            self.next_id += 1;
+                        }
                         let filt = vec![OneEuro::new(self.min_cutoff, self.beta); 63];
-                        self.next_id += 1;
                         kept.push(Slot { hand: h, filt });
                     }
                 }
