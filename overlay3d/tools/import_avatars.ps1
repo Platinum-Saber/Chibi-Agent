@@ -10,7 +10,8 @@ param(
     [string[]]$Only = @(),
     [int]$Parallel = 3,
     [string]$Blender = "X:\Blender\blender.exe",
-    [switch]$Force
+    [switch]$Force,
+    [switch]$ShadingOnly    # only rewrite the <id>.shading.json sidecars (GAA's skin and hair shaders), no Blender
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -38,7 +39,7 @@ Write-Host "== $(@($convert).Count) of $($picked.Count) avatars from $Library" -
 
 # Convert (Blender, $Parallel at a time); an existing VRM is kept unless -Force.
 $running = @()
-foreach ($p in $convert) {
+foreach ($p in $(if ($ShadingOnly) { @() } else { $convert })) {
     $vrm = Join-Path $Out "$($p.id).vrm"
     if ((Test-Path $vrm) -and -not $Force) { continue }
     while (($running | Where-Object { -not $_.HasExited }).Count -ge $Parallel) { Start-Sleep -Milliseconds 500 }
@@ -62,6 +63,28 @@ foreach ($p in $picked) {
         $src = Join-Path $Library "$($p.id)\$($pair[0])"
         if (Test-Path $src) { Copy-Item $src (Join-Path $Out "$($p.id).$($pair[1])") -Force }
     }
+    # GAA's skin (LUT) and hair (Kajiya-Kay) shaders: their studio.json entries, for avatar_shading.gd and
+    # the studio's viewer3d.ts. The VRM holds albedo, normal and ORM; the LUT, shift and pore-detail maps
+    # (shared pc_common_* files) go to models\avatars\tex\.
+    $studio = Get-Content (Join-Path $Library "$($p.id)\studio.json") -Raw | ConvertFrom-Json
+    $mats = if ($studio.materials) { $studio.materials } else { $studio }
+    $shading = [ordered]@{}
+    foreach ($prop in $mats.PSObject.Properties) {
+        $d = $prop.Value
+        if ($d.recipe -notin "skin", "hair") { continue }
+        foreach ($ref in @(@($d, "detailNormalMap"), @($d.skinLut, "lutMap"), @($d.kajiya, "shiftMap"))) {
+            $o = $ref[0]; $k = $ref[1]
+            if (-not $o -or -not $o.$k) { continue }
+            $src = Join-Path $Library "$($p.id)\$($o.$k)"
+            if (-not (Test-Path $src)) { $o.$k = $null; continue }
+            $name = Split-Path $src -Leaf
+            New-Item -ItemType Directory -Force (Join-Path $Out "tex") | Out-Null
+            Copy-Item $src (Join-Path $Out "tex\$name") -Force
+            $o.$k = "tex/$name"
+        }
+        $shading[$prop.Name] = $d
+    }
+    $shading | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Out "$($p.id).shading.json") -Encoding utf8
     $avatars += [ordered]@{
         id = $p.id; family = $p.family; character = $p.character; persona = $p.persona; order = $p.order
         vrm = "$($p.id).vrm"; portrait = "$($p.id).jpg"; icon = "$($p.id).png"; height_m = $height
