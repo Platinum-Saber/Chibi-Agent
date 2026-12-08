@@ -14,6 +14,9 @@ const BASE := {  # Mixamo -> Godot humanoid profile (godot-vrm renamed her bones
 	"Hips": "Hips", "Spine": "Spine", "Spine1": "Chest", "Spine2": "UpperChest",
 	"Neck": "Neck", "Head": "Head",
 }
+## Bones the avatars' spring bones own (import_avatar.py SPRING and SOFT) or that are unnamed: their
+## idles' keys for these are left out, so the springs (hair, skirts, soft body) move them.
+const SPRUNG := "(?i)hair|bangs|skirt|skrit|tassel|ribbon|tail|braid|ponytail|earring|chest_|breast|butt|thigh fatty|belly|^Bone[0-9]"
 const SIDED := {
 	"Shoulder": "Shoulder", "Arm": "UpperArm", "ForeArm": "LowerArm", "Hand": "Hand",
 	"UpLeg": "UpperLeg", "Leg": "LowerLeg", "Foot": "Foot", "ToeBase": "Toes",
@@ -34,6 +37,9 @@ class Baked:
 	var length := 0.0
 	var bones := {}
 	var drop := PackedFloat32Array()
+	## Avatars' own idles: their face and chest bones (not humanoid), played as they are. Bone name ->
+	## 7 floats a frame: local rotation (x, y, z, w) then local position (x, y, z).
+	var extra := {}
 
 	## Her local rotations and hip drop at time t (looping wraps, else holds the last frame).
 	func sample(t: float, loop: bool) -> Dictionary:
@@ -52,11 +58,26 @@ class Baked:
 			var q1 := Quaternion(a[j * 4], a[j * 4 + 1], a[j * 4 + 2], a[j * 4 + 3])
 			out[b] = q0.slerp(q1, w)
 		out["_drop"] = lerpf(drop[i], drop[j], w)
+		if not extra.is_empty():
+			var ex := {}
+			for b in extra:
+				var e: PackedFloat32Array = extra[b]
+				var q0 := Quaternion(e[i * 7], e[i * 7 + 1], e[i * 7 + 2], e[i * 7 + 3])
+				var q1 := Quaternion(e[j * 7], e[j * 7 + 1], e[j * 7 + 2], e[j * 7 + 3])
+				var p0 := Vector3(e[i * 7 + 4], e[i * 7 + 5], e[i * 7 + 6])
+				var p1 := Vector3(e[j * 7 + 4], e[j * 7 + 5], e[j * 7 + 6])
+				ex[b] = [q0.slerp(q1, w), p0.lerp(p1, w)]
+			out["_extra"] = ex
 		return out
 
 
 static func profile_name(mixamo: String) -> String:
 	var n := mixamo.trim_prefix(PREFIX)
+	var eye := n.to_lower()  # the game rigs' eyeballs are her humanoid eyes
+	if eye.ends_with("eyeball_l"):
+		return "LeftEye"
+	if eye.ends_with("eyeball_r"):
+		return "RightEye"
 	if BASE.has(n):
 		return BASE[n]
 	for side in ["Left", "Right"]:
@@ -137,6 +158,29 @@ static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, l
 				continue
 			calib[drives[i]] = Quaternion(d_her.normalized(), d_src.normalized())
 
+	# `align` also plays the game rig's own extra bones (face, chest: blinks, lips, breathing) on her
+	# bones of the same name whose parent matches, as the change from their rest in local space.
+	var extras := {}  # their index -> her index
+	var sprung := RegEx.create_from_string(SPRUNG)
+	if align:
+		for i in n:
+			if drives.has(i) or sprung.search(src.get_bone_name(i)) != null:
+				continue
+			var j := skeleton.find_bone(src.get_bone_name(i))
+			if j < 0 or parent[i] < 0 or skeleton.get_bone_parent(j) < 0:
+				continue
+			var their_parent := src.get_bone_name(parent[i])
+			var want := profile_name(their_parent)
+			if want == "":
+				want = their_parent
+			if skeleton.get_bone_name(skeleton.get_bone_parent(j)) == want:
+				extras[i] = j
+	var pos_track := {}  # their index -> position track
+	var rest_pos := {}
+	for i in extras:
+		pos_track[i] = anim.find_track(NodePath("%s:%s" % [skel_path, src.get_bone_name(i)]), Animation.TYPE_POSITION_3D)
+		rest_pos[i] = src.get_bone_rest(i).origin
+
 	var t0 := clampf(start, 0.0, anim.length)
 	var t1 := anim.length if end <= 0.0 else clampf(end, t0, anim.length)
 	var out := Baked.new()
@@ -148,6 +192,10 @@ static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, l
 		arr.resize(out.frames * 4)
 		out.bones[skeleton.get_bone_name(j)] = arr
 	out.drop.resize(out.frames)
+	for i in extras:
+		var arr := PackedFloat32Array()
+		arr.resize(out.frames * 7)
+		out.extra[skeleton.get_bone_name(extras[i])] = arr
 
 	var g_pose: Array[Quaternion] = []
 	g_pose.resize(n)
@@ -168,6 +216,21 @@ static func bake(path: String, skeleton: Skeleton3D, start := 0.0, end := 0.0, l
 			arr[f * 4 + 1] = local.y
 			arr[f * 4 + 2] = local.z
 			arr[f * 4 + 3] = local.w
+		for i in extras:
+			var j: int = extras[i]
+			var q := rest_local[i] if track[i] < 0 else anim.rotation_track_interpolate(track[i], t)
+			var local := (her_rest_local[j] * rest_local[i].inverse() * q).normalized()
+			var pos := skeleton.get_bone_rest(j).origin
+			if pos_track[i] >= 0:
+				pos += anim.position_track_interpolate(pos_track[i], t) - rest_pos[i]
+			var e: PackedFloat32Array = out.extra[skeleton.get_bone_name(j)]
+			e[f * 7] = local.x
+			e[f * 7 + 1] = local.y
+			e[f * 7 + 2] = local.z
+			e[f * 7 + 3] = local.w
+			e[f * 7 + 4] = pos.x
+			e[f * 7 + 5] = pos.y
+			e[f * 7 + 6] = pos.z
 		var y := their_hip_y
 		if hips_pos_track >= 0 and not keep_height:
 			y = anim.position_track_interpolate(hips_pos_track, t).y

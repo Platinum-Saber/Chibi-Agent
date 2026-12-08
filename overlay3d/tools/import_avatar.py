@@ -455,6 +455,49 @@ for r in roots:
         s.collider_groups.add().collider_group_uuid = group.uuid
     chains += 1
 
+# --- soft body: chest, butt, thigh and belly bones as stiff, damped springs -------------------
+# They jiggle when she's dragged, thrown, lands or walks, and settle quickly. A single soft bone
+# has no tail joint, so it gets a non-deforming tip bone to swing.
+SOFT = re.compile(r"^(Bip001 )?(chest|breast)_[LR]\d*$|^(Bip001 )?butt_[LR]$|^thigh fatty_[LR]$|^belly_(front|back)_dec\d+$", re.I)
+soft_roots = [b.name for b in bones if SOFT.search(b.name) and not (b.parent and SOFT.search(b.parent.name))]
+tips = [n for n in soft_roots if not [c for c in bones[n].children if SOFT.search(c.name)]]
+if tips:
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for n in tips:
+        e = arm.data.edit_bones[n]
+        t = arm.data.edit_bones.new(n + "_tip")
+        t.head = e.tail
+        t.tail = e.tail + (e.tail - e.head) * 0.5
+        t.parent = e
+        t.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bones = arm.data.bones
+soft = 0
+for n in soft_roots:
+    chain, b = [bones[n]], bones[n]
+    while True:
+        nxt = [c for c in b.children if SOFT.search(c.name) or c.name == b.name + "_tip"]
+        if not nxt:
+            break
+        b = nxt[0]
+        chain.append(b)
+    if len(chain) < 2:
+        continue
+    butt = re.search("butt|thigh|belly", n, re.I) is not None
+    s = sb.springs.add()
+    s.vrm_name = "soft " + n
+    for b in chain:
+        j = s.joints.add()
+        j.node.bone_name = b.name
+        j.stiffness = 4.0 if butt else 2.2
+        j.gravity_power = 0.02
+        j.drag_force = 0.45
+        j.hit_radius = 0.01
+    soft += 1
+
 # --- export -----------------------------------------------------------------------------------
 out.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.export_scene.vrm(filepath=str(out), armature_object_name=arm.name)
@@ -482,7 +525,7 @@ def patch(path: Path):
 
 
 patch(out)
-print(f"AVATAR exported {out} from {pid}: {chains} spring chains, {len(colliders)} colliders")
+print(f"AVATAR exported {out} from {pid}: {chains} spring chains, {soft} soft-body springs, {len(colliders)} colliders")
 
 # --- check: a fresh import of the file --------------------------------------------------------
 bpy.ops.wm.read_factory_settings(use_empty=True)

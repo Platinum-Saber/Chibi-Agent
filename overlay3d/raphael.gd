@@ -47,6 +47,7 @@ var _clip_t := 0.0
 var _src: Mixamo.Baked = null  # the Mixamo take playing now; null: the keyed clip
 var _prev_pose := {}  # the pose when the last clip change started, faded out from
 var _last_pose := {}
+var _extra_bones := {}  # avatars: face/chest bone index -> [rest rotation, rest position] (driven by their idles)
 var _fade := 1.0  # 0 -> 1 from _prev_pose to the clip
 var _hips_rest := Vector3.ZERO
 var _sources := {}  # slot -> {"takes": [Baked...], "loop": bool}
@@ -254,6 +255,8 @@ func load_sources(keyed := false) -> void:
 			used.append("%s(%d)" % [slot, takes.size()])
 	print("RAPHAEL3D clips: Mixamo for %s; keyed for the rest; baked in %d ms" % [
 		", ".join(used), Time.get_ticks_msec() - t0])
+	if avatar != "" and _sources.has("Idle"):
+		print("RAPHAEL3D clips: avatar %s face/chest bones in its idle: %s" % [avatar, ", ".join(_sources["Idle"]["takes"][0].extra.keys())])
 	_save_baked(cache)
 	_src = _take(_clip)
 
@@ -301,7 +304,7 @@ func _save_baked(path: String) -> void:
 	for slot in _sources:
 		var takes := []
 		for b in _sources[slot]["takes"]:
-			takes.append({"name": b.name, "meta": b.meta, "frames": b.frames, "length": b.length, "bones": b.bones, "drop": b.drop})
+			takes.append({"name": b.name, "meta": b.meta, "frames": b.frames, "length": b.length, "bones": b.bones, "drop": b.drop, "extra": b.extra})
 		data[slot] = {"takes": takes, "loop": _sources[slot]["loop"], "vary": _sources[slot]["vary"]}
 	for old in DirAccess.get_files_at("user://"):  # one cache: an older bake is stale
 		if old.begins_with("baked-takes-"):
@@ -330,6 +333,7 @@ func _load_baked(path: String) -> bool:
 			b.length = t["length"]
 			b.bones = t["bones"]
 			b.drop = t["drop"]
+			b.extra = t.get("extra", {})
 			takes.append(b)
 		_sources[slot] = {"takes": takes, "loop": data[slot]["loop"], "vary": data[slot]["vary"]}
 	return true
@@ -480,6 +484,7 @@ func _pose(delta: float) -> void:
 			q = (pg.inverse() * _shoulder_turn[i] * pg * q).normalized()
 		skeleton.set_bone_pose_rotation(i, q)
 	skeleton.set_bone_pose_position(_bone["Hips"], _hips_rest - Vector3(0, p.get("_drop", 0.0), 0))
+	_pose_extras(p.get("_extra", {}))
 	# Last humanoid layer: preserve Mixamo/keyed motion while keeping hands outside the coat.
 	# Spring-bone hair/scarf run later, and read this final arm pose.
 	if coat_clearance != null:
@@ -487,6 +492,19 @@ func _pose(delta: float) -> void:
 		coat_clearance.apply(delta)
 		if profile:
 			cost["coat"] += Time.get_ticks_usec() - tc
+
+
+## An avatar's face and chest bones from its own idle (blinks, lips, brows, breathing); every bone
+## its idles ever drove goes back to rest when the clip has none, so nothing sticks.
+func _pose_extras(ex: Dictionary) -> void:
+	for b in ex:
+		var i := skeleton.find_bone(b)
+		if i >= 0 and not _extra_bones.has(i):
+			_extra_bones[i] = [skeleton.get_bone_rest(i).basis.get_rotation_quaternion(), skeleton.get_bone_rest(i).origin]
+	for i in _extra_bones:
+		var v = ex.get(skeleton.get_bone_name(i), _extra_bones[i])
+		skeleton.set_bone_pose_rotation(i, v[0])
+		skeleton.set_bone_pose_position(i, v[1])
 
 
 ## A keyed clip (clips.gd degrees) as local rotations.
@@ -510,6 +528,19 @@ func _blend(a: Dictionary, b: Dictionary, w: float) -> Dictionary:
 		if a.has(bone) or b.has(bone):
 			var r: Quaternion = _rest[_bone[bone]]
 			out[bone] = (a.get(bone, r) as Quaternion).slerp(b.get(bone, r), w)
+	var ea: Dictionary = a.get("_extra", {})
+	var eb: Dictionary = b.get("_extra", {})
+	if not ea.is_empty() or not eb.is_empty():
+		var ex := {}
+		for bone in ea.keys() + eb.keys():
+			if ex.has(bone):
+				continue
+			var i := skeleton.find_bone(bone)
+			var r: Array = [skeleton.get_bone_rest(i).basis.get_rotation_quaternion(), skeleton.get_bone_rest(i).origin]
+			var x: Array = ea.get(bone, r)
+			var y: Array = eb.get(bone, r)
+			ex[bone] = [(x[0] as Quaternion).slerp(y[0], w), (x[1] as Vector3).lerp(y[1], w)]
+		out["_extra"] = ex
 	return out
 
 

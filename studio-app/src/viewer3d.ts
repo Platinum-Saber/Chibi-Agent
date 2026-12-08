@@ -140,6 +140,38 @@ function calibrate(tracks: THREE.KeyframeTrack[], asset: THREE.Object3D, vrm: VR
  *  from the texture), which glTF exports as a black base colour plus an emissive texture with the alpha
  *  dropped, so its transparent fringe turns black. Rebuild such materials as an unlit texture cut at
  *  its alpha (the same 0.4 threshold, both sides). Returns the names it fixed. */
+/** GAA studio's "Studio" environment: a dim room with three bright panels and a soft top light. */
+function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const scene = new THREE.Scene();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), new THREE.MeshBasicMaterial({ color: 0x2a2f36, side: THREE.BackSide }));
+  room.position.set(0, 5, 0); scene.add(room);
+  const panel = (x: number, y: number, z: number, w: number, h: number, v: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v), side: THREE.DoubleSide }));
+    m.position.set(x, y, z); m.lookAt(0, 1, 0); scene.add(m);
+  };
+  panel(4, 4, 4, 3, 4, 6); panel(-5, 3, 2, 2, 3, 2.5); panel(-2, 4, -5, 4, 1.5, 4); panel(0, 9, 0, 6, 6, 1.5);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromScene(scene, 0.04).texture;
+  pmrem.dispose();
+  return tex;
+}
+
+/** The avatars' PBR materials as GAA's studio draws them: sharp textures at grazing angles, AO from the
+ *  ORM map's R channel (the glTF exporter drops occlusion), and alpha-to-coverage on cut-out hair. */
+function gameMaterials(root: THREE.Object3D, anisotropy: number) {
+  root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
+      if (!m.isMeshStandardMaterial) continue;
+      for (const t of [m.map, m.normalMap, m.roughnessMap, m.emissiveMap]) if (t) { t.anisotropy = anisotropy; t.needsUpdate = true; }
+      if (m.roughnessMap && !m.aoMap) m.aoMap = m.roughnessMap;
+      if (m.alphaTest > 0) m.alphaToCoverage = true;
+      m.needsUpdate = true;
+    }
+  });
+}
+
 function fixAlpha(root: THREE.Object3D): string[] {
   const fixed: string[] = [];
   root.traverse(o => {
@@ -238,6 +270,13 @@ export class VrmViewer {
   private readonly blitScene = new THREE.Scene();
   private readonly blitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ toneMapped: false, depthTest: false }));
+  // Lights: her toon look (hemisphere + key) or, for the game avatars' PBR materials, GAA studio's "Studio"
+  // preset (procedural studio environment, key/fill/rim, neutral tone mapping), so they look as they do there.
+  private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x34495b, 1.6);
+  private readonly key = new THREE.DirectionalLight(0xffffff, 1.6);
+  private readonly fill = new THREE.DirectionalLight(0xffffff, 0.5);
+  private readonly rim = new THREE.DirectionalLight(0xbfd6ff, 1.4);
+  private studioEnv: THREE.Texture | null = null;
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
@@ -251,8 +290,8 @@ export class VrmViewer {
     this.controls.enableDamping = true;
     this.controls.target.set(0, 0.75, 0);
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
-    this.scene.add(this.grid, new THREE.HemisphereLight(0xffffff, 0x34495b, 1.6));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(1, 2, 2); this.scene.add(key);
+    this.scene.add(this.grid, this.hemi, this.key, this.fill, this.rim);
+    this.setLook(false);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
@@ -286,6 +325,32 @@ export class VrmViewer {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.target?.setSize(px.x, px.y);
+  }
+
+  /** `pbr`: GAA studio's "Studio" lighting for the avatars' PBR materials; else her toon (MToon) lighting. */
+  private setLook(pbr: boolean) {
+    const dir = (az: number, el: number) => {
+      const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
+      return new THREE.Vector3(Math.sin(a) * Math.cos(e) * 5, Math.sin(e) * 5 + 0.9, Math.cos(a) * Math.cos(e) * 5);
+    };
+    if (pbr) {
+      this.studioEnv ??= studioEnvironment(this.renderer);
+      this.scene.environment = this.studioEnv; this.scene.environmentIntensity = 0.6;
+      this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = 1.0;
+      this.hemi.intensity = 0.25;
+      this.key.position.copy(dir(35, 38)); this.key.intensity = 2.4; this.key.color.setRGB(1, 0.93, 0.87);   // 5600 K
+      this.fill.position.copy(dir(-75, 15)); this.fill.intensity = 0.5;
+      this.rim.position.copy(dir(195, 35)); this.rim.intensity = 1.4; this.rim.color.setRGB(0.95, 0.95, 1);  // 7000 K
+    } else {
+      this.scene.environment = null;
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      this.hemi.intensity = 1.6;
+      this.key.position.set(1, 2, 2); this.key.intensity = 1.6; this.key.color.setRGB(1, 1, 1);
+      this.fill.intensity = 0; this.rim.intensity = 0;
+    }
+    // with MSAA the scene goes to a target first, and three tone-maps only on the way to the screen
+    const blit = this.blitQuad.material as THREE.MeshBasicMaterial;
+    blit.toneMapped = pbr; blit.needsUpdate = true;
   }
 
   /** MSAA samples: 0 (off), 2, 4 or 8 (clamped to what the GPU allows). Returns what's used. */
@@ -322,6 +387,8 @@ export class VrmViewer {
     this.vrm = vrm; this.url = url;
     this.avatar = avatar;
     this.shoulders = avatar ? null : fitShoulders(vrm);
+    this.setLook(avatar);
+    if (avatar) gameMaterials(vrm.scene, this.renderer.capabilities.getMaxAnisotropy());
     vrm.scene.traverse(o => { o.frustumCulled = false; });
     this.scene.add(vrm.scene);
     this.setYaw(this.yaw);
