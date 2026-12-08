@@ -37,7 +37,10 @@ export function avatarsTab(shell: Shell): TabUi {
     note.hidden = false; note.classList.remove('note-corner'); note.textContent = `Loading ${a.persona}…`;
     const t0 = performance.now();
     try {
-      await viewer.load(convertFileSrc(a.vrm), !a.own); // her own bodies keep the shoulder fit, no calibration
+      await viewer.load(convertFileSrc(a.vrm), !a.own, a.own ? undefined : {  // GAA's skin and hair shading
+        json: convertFileSrc(a.vrm.replace(/\.vrm$/i, '.shading.json')),
+        asset: rel => convertFileSrc(a.vrm.replace(/[^\\/]+$/, '') + rel.replace(/\//g, '\\')),
+      }); // her own bodies keep the shoulder fit, no calibration
       if (shown !== want) return; // picked another meanwhile
       const s = await shell.invoke<Json>('avatars_takes');
       const takes: Take[] = (s.takes as Json[]).map(t => ({ ...t, url: convertFileSrc(t.path) } as Take));

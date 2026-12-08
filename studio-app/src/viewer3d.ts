@@ -207,6 +207,171 @@ function gameMaterials(root: THREE.Object3D, anisotropy: number) {
   });
 }
 
+/** GAA's skin and hair shading for the avatars: models/avatars/<id>.shading.json (import_avatars.ps1) lists the
+ *  persona's skin and hair materials from its studio.json; the LUT, shift and pore-detail maps sit in tex/. */
+type MaterialDef = {
+  recipe: string; color: number[]; normalMap?: string | null; normalScale?: number; alphaTest?: number;
+  translucent?: number[]; subsurface?: number; detailNormalMap?: string | null; detailScale?: number[]; detailStrength?: number;
+  skinLut?: { lutMap?: string | null; lutCurve?: number; translucentPower?: number; translucentCurve?: number };
+  kajiya?: { shiftMap?: string | null; primaryShift: number; primaryNoise: number; primaryShrink: number; primaryColor?: number[];
+    secondaryShift: number; secondaryNoise: number; secondaryShrink: number; secondaryColor?: number[] };
+};
+export type Shading = { json: string; asset: (rel: string) => string };
+
+/** Skin and hair surfaces become MeshPhysicalMaterial copies with GAA's layers (skinLayers / hairLayers, ported
+ *  from Game Asset Analysis studio/src/viewer.ts); the textures stay the VRM's. */
+async function gaaShading(root: THREE.Object3D, shading: Shading, anisotropy: number) {
+  let defs: Record<string, MaterialDef>;
+  try { const r = await fetch(shading.json); if (!r.ok) return 0; defs = await r.json(); } catch { return 0; }
+  const loader = new THREE.TextureLoader(), cache = new Map<string, Promise<THREE.Texture>>();
+  const tex = (rel: string | null | undefined, data = false) => {
+    if (!rel) return null;
+    if (!cache.has(rel)) cache.set(rel, loader.loadAsync(shading.asset(rel)).then(t => {
+      t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = anisotropy;
+      if (data) clampData(t); else t.needsUpdate = true;
+      return t;
+    }));
+    return cache.get(rel)!;
+  };
+  const built = new Map<THREE.Material, THREE.Material>();
+  let n = 0;
+  root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const list = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m0 => {
+      const m = m0 as THREE.MeshStandardMaterial;
+      if (!built.has(m)) {
+        const def = m.isMeshStandardMaterial ? defs[m.name.replace(/\.\d{3}$/, '')] : undefined;
+        let out: THREE.Material = m;
+        if (def && (def.recipe === 'skin' || (def.recipe === 'hair' && def.kajiya))) {
+          const p = new THREE.MeshPhysicalMaterial();
+          THREE.MeshStandardMaterial.prototype.copy.call(p, m);
+          p.name = m.name;
+          const d = { ...def, normalMap: m.normalMap ? def.normalMap : null };
+          if (def.recipe === 'skin') {
+            const lut = def.skinLut?.lutMap && m.roughnessMap ? tex(def.skinLut.lutMap, true) : null;
+            skinLayers(p, d, tex(def.detailNormalMap), lut);
+          } else {
+            p.side = THREE.DoubleSide; p.alphaToCoverage = p.alphaTest > 0;
+            hairLayers(p, d, tex(def.kajiya!.shiftMap));
+          }
+          out = p; n++;
+        }
+        built.set(m, out);
+      }
+      return built.get(m)!;
+    });
+    mesh.material = Array.isArray(mesh.material) ? list : list[0];
+  });
+  return n;
+}
+
+/** Unity Color properties reach the shader converted to linear (the game renders in linear space). */
+function linearOf(c: number[]) {
+  const k = new THREE.Color().setRGB(c[0] ?? 1, c[1] ?? 1, c[2] ?? 1, THREE.SRGBColorSpace);
+  return new THREE.Vector3(k.r, k.g, k.b);
+}
+
+/** Data textures (LUTs): clamp, no mipmaps between rows. */
+function clampData(t: THREE.Texture) {
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+}
+
+const LAMBERT_DIFFUSE = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );';
+
+/** Skin: tiled pore detail normal (whiteout blend), plus either the game's pre-integrated LUT (P-33) or, for
+ *  libraries without one, a wrapped-diffuse subsurface tint toward _TranslucentColor. */
+function skinLayers(p: THREE.MeshStandardMaterial, def: MaterialDef, detail: Promise<THREE.Texture> | null, lut: Promise<THREE.Texture> | null) {
+  const s = def.skinLut;
+  const uniforms = {
+    detailNormalMap: { value: null as THREE.Texture | null },
+    detailScale: { value: new THREE.Vector2(...((def.detailScale ?? [1, 1]) as [number, number])) },
+    detailStrength: { value: def.detailStrength ?? 0.4 },
+    // fallback: the game's _TranslucentColor is pure red; mixed toward a warm skin tone so silhouettes don't get a red rim
+    sssColor: { value: new THREE.Color(...((def.translucent ?? [0.66, 0, 0]) as [number, number, number])).lerp(new THREE.Color(1.0, 0.72, 0.6), 0.6) },
+    sssStrength: { value: Math.min(1, (def.subsurface ?? 0.12) * 2) },
+    skinLut: { value: null as THREE.Texture | null },
+    lutCurve: { value: s?.lutCurve ?? 1 },
+    transColor: { value: linearOf(def.translucent ?? [0.66, 0, 0]) },  // Unity Color property: sRGB -> linear in a linear project
+    transPower: { value: s?.translucentPower ?? 1 },
+    transCurve: { value: s?.translucentCurve ?? 1 },
+  };
+  detail?.then(t => { uniforms.detailNormalMap.value = t; });
+  lut?.then(t => { uniforms.skinLut.value = t; });
+  p.customProgramCacheKey = () => `gaa-skin-${detail ? 1 : 0}-${lut ? 1 : 0}`;
+  p.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    const head = 'uniform sampler2D detailNormalMap; uniform vec2 detailScale; uniform float detailStrength; uniform vec3 sssColor; uniform float sssStrength;\n'
+      + 'uniform sampler2D skinLut; uniform float lutCurve; uniform vec3 transColor; uniform float transPower; uniform float transCurve;\n'
+      + 'vec3 gaaBaseN; float gaaCurv;\n';
+    let frag = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + head);
+    // the game takes N.L for the LUT from the bump normal alone and uses bump+detail for specular/fresnel
+    frag = frag.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
+      'mapN.xy *= normalScale;\n\tgaaBaseN = normalize( tbn * mapN );' + (detail
+        ? '\n\tvec3 detN = texture2D( detailNormalMap, vNormalMapUv * detailScale ).xyz * 2.0 - 1.0;\n\tdetN.xy *= detailStrength;\n\tmapN = normalize( vec3( mapN.xy + detN.xy, mapN.z * detN.z ) );'
+        : '')) + '\n\t#ifndef USE_NORMALMAP_TANGENTSPACE\n\tgaaBaseN = normal;\n\t#endif');
+    if (lut) {
+      // MGAC.a curvature rides in the ORM map's alpha (gaa/studio.py Textures.orm)
+      frag = frag.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\tgaaCurv = texture2D( roughnessMap, vRoughnessMapUv ).a;');
+      // P-33: direct = C * LUT(N.L*.5+.5, curv*lutCurve) * (diffuse + fresnel translucency); /PI keeps three's light units
+      frag = frag.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(LAMBERT_DIFFUSE,
+        'float nlB = dot( gaaBaseN, directLight.direction );\n'
+        + '\tvec3 lutC = texture2D( skinLut, vec2( nlB * 0.5 + 0.5, gaaCurv * lutCurve ) ).rgb;\n'
+        + '\tfloat omv = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );\n'
+        + '\tfloat fres = omv <= 0.0 ? 0.04 : pow( omv, transPower ) * 0.96 + 0.04;\n'
+        + '\tvec3 trans = fres * transColor * ( gaaCurv * transCurve );\n'
+        + '\treflectedLight.directDiffuse += directLight.color * lutC * ( material.diffuseColor + trans ) * RECIPROCAL_PI;'));
+    } else {
+      frag = frag.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+        'vec3 irradiance = dotNL * directLight.color;',
+        'vec3 irradiance = dotNL * directLight.color;\n\tfloat wrapNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.5 ) / 1.5 );\n\treflectedLight.directDiffuse += max( wrapNL - dotNL, 0.0 ) * directLight.color * sssColor * material.diffuseColor * sssStrength;'));
+    }
+    shader.fragmentShader = frag;
+  };
+}
+
+/** Hair: the game's Kajiya-Kay dual lobe (P-33) in place of three's GGX for direct light, and the same lobe
+ *  evaluated with L = V (scaled by the diffuse irradiance) in place of the environment specular. */
+function hairLayers(p: THREE.MeshStandardMaterial, def: MaterialDef, shift: Promise<THREE.Texture> | null) {
+  const k = def.kajiya!;
+  const col = (c: number[] | undefined) => linearOf(c ?? [1, 1, 1]);  // Unity Color: sRGB -> linear
+  const uniforms = {
+    kkShift: { value: null as THREE.Texture | null },
+    kkP: { value: new THREE.Vector3(k.primaryShift, k.primaryNoise, k.primaryShrink * k.primaryShrink) },
+    kkS: { value: new THREE.Vector3(k.secondaryShift, k.secondaryNoise, k.secondaryShrink * k.secondaryShrink) },
+    kkPC: { value: col(k.primaryColor) }, kkSC: { value: col(k.secondaryColor) },
+  };
+  shift?.then(t => { uniforms.kkShift.value = t; });
+  if (p instanceof THREE.MeshPhysicalMaterial && !p.normalMap && !def.normalMap) p.anisotropy = Math.max(p.anisotropy, 0.01);  // keeps a tbn
+  p.customProgramCacheKey = () => `gaa-hair-${shift ? 1 : 0}`;
+  p.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    const head = 'uniform sampler2D kkShift; uniform vec3 kkP; uniform vec3 kkS; uniform vec3 kkPC; uniform vec3 kkSC;\n'
+      + 'vec3 gaaB; float gaaNoise;\n'
+      + 'float kkLobe( vec3 B, vec3 H, float e ) { float bh = dot( B, H ); float s = max( sqrt( max( 1.0 - bh * bh, 0.0 ) ), 1e-4 );\n'
+      + '  float g = saturate( ( bh + 1.0 ) * 0.5 ); return g * g * ( 3.0 - 2.0 * g ) * pow( s, e ); }\n'
+      + 'vec3 kkSpec( vec3 N, vec3 L, vec3 V, vec3 alb ) { vec3 H = normalize( L + V ); float n = gaaNoise - 0.5;\n'
+      + '  vec3 b1 = normalize( gaaB + N * ( n * kkP.y + kkP.x ) ); vec3 b2 = normalize( gaaB + N * ( n * kkS.y + kkS.x ) );\n'
+      + '  return ( 1.0 - alb * 0.954 ) * 0.5 * ( kkLobe( b1, H, kkP.z ) * kkPC + kkLobe( b2, H, kkS.z ) * kkSC ); }\n';
+    let frag = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + head);
+    // strand = Unity's bitangent cross(N, T) * w; glTF flips V, so three's bitangent points the other way
+    frag = frag.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tgaaB = -normalize( tbn[ 1 ] );\n'
+      + (shift ? '\t#ifdef USE_MAP\n\tgaaNoise = texture2D( kkShift, vMapUv ).r;\n\t#else\n\tgaaNoise = 0.5;\n\t#endif' : '\tgaaNoise = 0.5;'));
+    const pars = THREE.ShaderChunk.lights_physical_pars_fragment
+      .replace('reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );',
+        'float kkNL = saturate( dot( geometryNormal, directLight.direction ) );\n'
+        + '\treflectedLight.directSpecular += directLight.color * kkNL * kkSpec( geometryNormal, directLight.direction, geometryViewDir, material.diffuseColor ) * RECIPROCAL_PI;')
+      .replace(LAMBERT_DIFFUSE,
+        'float kkWrap = mix( kkNL, 1.0 - abs( dot( gaaB, directLight.direction ) ), 0.33 );\n'
+        + '\treflectedLight.directDiffuse += directLight.color * material.diffuseColor * 0.954 * kkWrap * RECIPROCAL_PI;')
+      .replace('reflectedLight.indirectSpecular += singleScattering * radiance;',
+        'reflectedLight.indirectSpecular += irradiance * saturate( dot( geometryNormal, geometryViewDir ) ) * kkSpec( geometryNormal, geometryViewDir, geometryViewDir, material.diffuseColor ) * RECIPROCAL_PI;');
+    frag = frag.replace('#include <lights_physical_pars_fragment>', pars);
+    shader.fragmentShader = frag;
+  };
+}
+
+
 function fixAlpha(root: THREE.Object3D): string[] {
   const fixed: string[] = [];
   root.traverse(o => {
@@ -406,7 +571,7 @@ export class VrmViewer {
   /** Load a VRM (an asset URL); the same URL keeps the loaded one. Resolves to her height in metres. */
   /** `avatar`: a game rig (models/avatars): no shoulder fit, and takes play calibrated (mixamo.gd `align`). */
   private avatar = false;
-  async load(url: string, avatar = false): Promise<number> {
+  async load(url: string, avatar = false, shading?: Shading): Promise<number> {
     if (url === this.url && this.vrm) return this.height();
     const gen = ++this.generation;
     const loader = new GLTFLoader();
@@ -427,6 +592,8 @@ export class VrmViewer {
     this.shoulders = avatar ? null : fitShoulders(vrm);
     this.setLook(avatar);
     if (avatar) gameMaterials(vrm.scene, this.renderer.capabilities.getMaxAnisotropy());
+    if (shading) await gaaShading(vrm.scene, shading, this.renderer.capabilities.getMaxAnisotropy());
+    if (gen !== this.generation) return 0;
     vrm.scene.traverse(o => { o.frustumCulled = false; });
     this.scene.add(vrm.scene);
     this.setYaw(this.yaw);
