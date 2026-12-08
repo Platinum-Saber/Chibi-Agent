@@ -101,6 +101,8 @@ pub fn serve(mut t: Tracker, data: PathBuf, camera: u32, mirror: bool, fps: u32)
     let mut last = Instant::now();
     let mut fps_est = 0.0f32;
     let mut jpeg_buf = Vec::new();
+    // a stats line in vision.log every minute: what the camera and tracker really do
+    let mut st = Stats::new(&t);
     loop {
         // agent messages
         loop {
@@ -157,6 +159,7 @@ pub fn serve(mut t: Tracker, data: PathBuf, camera: u32, mirror: bool, fps: u32)
         last = Instant::now();
         fps_est = if fps_est == 0.0 { 1.0 / dt.max(1e-3) } else { 0.9 * fps_est + 0.1 / dt.max(1e-3) };
         let (hands, tm) = t.step(&frame, dt)?;
+        st.frame(&t, hands.len(), &tm);
         let (fw, fh) = (frame.w as f32, frame.h as f32);
         let (states, events) = g.step(start.elapsed().as_secs_f32(), &hands, fw, fh);
         // recording samples from the first hand
@@ -213,5 +216,46 @@ pub fn serve(mut t: Tracker, data: PathBuf, camera: u32, mirror: bool, fps: u32)
                 say(msg("vfr", json!({"jpeg": b64, "w": small.w, "h": small.h})));
             }
         }
+    }
+}
+
+struct Stats {
+    since: Instant,
+    frames: u32,
+    with_hand: u32,
+    detects: u32,
+    ms: f32,
+    ms_max: f32,
+    losses: u64,
+    regained: u64,
+}
+
+impl Stats {
+    fn new(t: &Tracker) -> Stats {
+        Stats { since: Instant::now(), frames: 0, with_hand: 0, detects: 0, ms: 0.0, ms_max: 0.0, losses: t.losses, regained: t.regained }
+    }
+
+    fn frame(&mut self, t: &Tracker, hands: usize, tm: &crate::track::Timings) {
+        self.frames += 1;
+        self.with_hand += (hands > 0) as u32;
+        self.detects += tm.detected as u32;
+        self.ms += tm.total;
+        self.ms_max = self.ms_max.max(tm.total);
+        let secs = self.since.elapsed().as_secs_f32();
+        if secs < 60.0 {
+            return;
+        }
+        let n = self.frames.max(1) as f32;
+        eprintln!(
+            "stats: {:.1} fps, hand in {:.0}% of frames, palm detector on {:.0}%, {:.1} ms/frame (max {:.0}), tracks lost {} (regained {})",
+            self.frames as f32 / secs,
+            100.0 * self.with_hand as f32 / n,
+            100.0 * self.detects as f32 / n,
+            self.ms / n,
+            self.ms_max,
+            t.losses - self.losses,
+            t.regained - self.regained,
+        );
+        *self = Stats::new(t);
     }
 }
