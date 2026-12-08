@@ -95,11 +95,14 @@ pub struct Timing {
     pub cooldown: f64,
     /// frames both hands must pinch before the window is taken
     pub two_hand_frames: u32,
+    /// how long a hand may vanish, or the push-to-talk palm change sign, before it counts:
+    /// tracking drops a frame now and then and the sign flickers through "none"
+    pub grace: f64,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { hold: 0.35, long_hold: 0.6, confirm_hold: 0.6, cooldown: 1.2, two_hand_frames: 3 }
+        Timing { hold: 0.35, long_hold: 0.6, confirm_hold: 0.6, cooldown: 1.2, two_hand_frames: 3, grace: 0.4 }
     }
 }
 
@@ -111,6 +114,8 @@ struct Held {
     at: [f32; 2],
     fired: bool,
     fired_long: bool,
+    /// last time the hand was in a frame
+    seen: f64,
 }
 
 pub struct Engine {
@@ -119,6 +124,10 @@ pub struct Engine {
     held: HashMap<u32, Held>,
     last_fired: HashMap<String, f64>,
     ptt_by: Option<u32>,
+    /// the push-to-talk palm stopped being open at this time
+    ptt_off: Option<f64>,
+    /// no hand in frame since this time (None: a hand is in frame, or HandGone was sent)
+    absent: Option<f64>,
     two_hand: u32,
     window: bool,
     /// the camera's active area: hands rarely reach the frame's edges
@@ -133,6 +142,8 @@ impl Engine {
             held: HashMap::new(),
             last_fired: HashMap::new(),
             ptt_by: None,
+            ptt_off: None,
+            absent: None,
             two_hand: 0,
             window: false,
             area: [0.12, 0.10, 0.88, 0.80],
@@ -161,10 +172,17 @@ impl Engine {
         let f2 = |h: &Value, k: &str| [h[k][0].as_f64().unwrap_or(0.0) as f32, h[k][1].as_f64().unwrap_or(0.0) as f32];
         // hands that left: their holds end (and push-to-talk with them)
         let ids: Vec<u32> = hands.iter().map(|h| id(h)).collect();
-        self.held.retain(|k, _| ids.contains(k));
+        for (k, st) in self.held.iter_mut() {
+            if ids.contains(k) {
+                st.seen = now;
+            }
+        }
+        let grace = self.timing.grace;
+        self.held.retain(|_, st| now - st.seen <= grace);
         if let Some(p) = self.ptt_by {
-            if !ids.contains(&p) {
+            if !self.held.contains_key(&p) {
                 self.ptt_by = None;
+                self.ptt_off = None;
                 out.push(Action::PttUp);
             }
         }
@@ -196,7 +214,17 @@ impl Engine {
                     let (x, y) = self.to_area(f2(h, "cursor"));
                     out.push(Action::Hand { id: id(h), x, y, pinch: h["pinch"].as_bool().unwrap_or(false) });
                 }
-                None => out.push(Action::HandGone),
+                None => {
+                    // one HandGone, once the hand has been gone for the grace time
+                    let since = *self.absent.get_or_insert(now);
+                    if now - since >= grace && since >= 0.0 {
+                        out.push(Action::HandGone);
+                        self.absent = Some(f64::NEG_INFINITY);
+                    }
+                }
+            }
+            if !hands.is_empty() {
+                self.absent = None;
             }
         }
         // held signs
@@ -206,14 +234,24 @@ impl Engine {
             let cur = f2(h, "cursor");
             let palm = h["palm_len"].as_f64().unwrap_or(0.1) as f32;
             let pinch = h["pinch"].as_bool().unwrap_or(false);
-            let st = self.held.entry(hid).or_default();
+            let st = self.held.entry(hid).or_insert_with(|| Held { seen: now, ..Default::default() });
+            // the push-to-talk palm: moving is fine, and it lets go only after `grace` without "open"
+            if self.ptt_by == Some(hid) {
+                if sign == "open" {
+                    self.ptt_off = None;
+                    continue;
+                }
+                let off = *self.ptt_off.get_or_insert(now);
+                if now - off < grace {
+                    continue;
+                }
+                self.ptt_by = None;
+                self.ptt_off = None;
+                out.push(Action::PttUp);
+            }
             let moved = (cur[0] - st.at[0]).hypot(cur[1] - st.at[1]) > palm * 0.6;
             if st.sign != sign || moved {
-                if st.sign == "open" && self.ptt_by == Some(hid) {
-                    self.ptt_by = None;
-                    out.push(Action::PttUp);
-                }
-                *st = Held { sign: sign.clone(), since: now, at: cur, fired: false, fired_long: false };
+                *st = Held { sign: sign.clone(), since: now, at: cur, fired: false, fired_long: false, seen: now };
                 continue;
             }
             if sign == "none" || pinch || self.window {
@@ -403,6 +441,7 @@ impl Gestures {
     /// The camera went off: let go of everything.
     pub fn reset(&self, agent: &Arc<crate::orch::Agent>) {
         let mut e = self.engine.lock().unwrap();
+        e.ptt_off = None;
         if e.ptt_by.take().is_some() {
             agent.ptt(false);
         }
@@ -532,11 +571,31 @@ mod tests {
         let mut e = Engine::new(default_bindings());
         e.on_vis(0.0, &vis(vec![hand(1, "open", false, 0.5)], vec![]), false);
         assert_eq!(only(e.on_vis(0.7, &vis(vec![hand(1, "open", false, 0.5)], vec![]), false)), vec![Action::PttDown]);
-        assert_eq!(only(e.on_vis(0.8, &vis(vec![hand(1, "fist", false, 0.5)], vec![]), false)), vec![Action::PttUp]);
-        // and when the hand leaves the frame
+        // a flicker or a moving palm keeps talking
+        assert!(only(e.on_vis(0.8, &vis(vec![hand(1, "none", false, 0.5)], vec![]), false)).is_empty());
+        assert!(only(e.on_vis(0.9, &vis(vec![hand(1, "open", false, 0.9)], vec![]), false)).is_empty());
+        assert!(only(e.on_vis(1.0, &vis(vec![], vec![]), false)).is_empty());
+        assert!(only(e.on_vis(1.1, &vis(vec![hand(1, "open", false, 0.9)], vec![]), false)).is_empty());
+        // a fist held past the grace lets go
+        assert!(only(e.on_vis(1.2, &vis(vec![hand(1, "fist", false, 0.9)], vec![]), false)).is_empty());
+        assert_eq!(only(e.on_vis(1.65, &vis(vec![hand(1, "fist", false, 0.9)], vec![]), false)), vec![Action::PttUp]);
+        // and so does the hand leaving the frame
         e.on_vis(2.0, &vis(vec![hand(2, "open", false, 0.5)], vec![]), false);
         assert_eq!(only(e.on_vis(2.7, &vis(vec![hand(2, "open", false, 0.5)], vec![]), false)), vec![Action::PttDown]);
-        assert_eq!(only(e.on_vis(2.8, &vis(vec![], vec![]), false)), vec![Action::PttUp]);
+        assert!(only(e.on_vis(2.8, &vis(vec![], vec![]), false)).is_empty());
+        assert_eq!(only(e.on_vis(3.25, &vis(vec![], vec![]), false)), vec![Action::PttUp]);
+    }
+
+    #[test]
+    fn hand_gone_is_sent_once_after_the_grace() {
+        let mut e = Engine::new(default_bindings());
+        let gone = |a: Vec<Action>| a.iter().filter(|a| **a == Action::HandGone).count();
+        e.on_vis(0.0, &vis(vec![hand(1, "none", false, 0.5)], vec![]), false);
+        assert_eq!(gone(e.on_vis(0.1, &vis(vec![], vec![]), false)), 0);
+        assert_eq!(gone(e.on_vis(0.6, &vis(vec![], vec![]), false)), 1);
+        assert_eq!(gone(e.on_vis(0.7, &vis(vec![], vec![]), false)), 0);
+        e.on_vis(1.0, &vis(vec![hand(1, "none", false, 0.5)], vec![]), false);
+        assert_eq!(gone(e.on_vis(1.1, &vis(vec![], vec![]), false)), 0);
     }
 
     #[test]
