@@ -13,6 +13,28 @@ pub fn list() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `--camera`: an index, or a device name (exact, then a part of one, case ignored): names
+/// survive a camera being plugged in or out, indices don't.
+pub fn resolve(arg: &str) -> anyhow::Result<u32> {
+    if let Ok(i) = arg.trim().parse() {
+        return Ok(i);
+    }
+    let want = arg.trim().to_lowercase();
+    let cams: Vec<(u32, String)> = nokhwa::query(ApiBackend::Auto)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| match c.index() {
+            CameraIndex::Index(i) => Some((*i, c.human_name())),
+            _ => None,
+        })
+        .collect();
+    cams.iter()
+        .find(|(_, n)| n.to_lowercase() == want)
+        .or_else(|| cams.iter().find(|(_, n)| n.to_lowercase().contains(&want)))
+        .map(|(i, _)| *i)
+        .ok_or_else(|| anyhow!("no camera named {arg:?}; connected: {:?}", cams.iter().map(|c| &c.1).collect::<Vec<_>>()))
+}
+
 pub struct Cam {
     cam: Camera,
     pub w: usize,

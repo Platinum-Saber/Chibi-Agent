@@ -5,7 +5,7 @@
 //!   --info                      the models' inputs and outputs
 //!   --image IN [--out OUT.png]  palm + landmarks on a still, JSON to stdout, drawing to OUT
 //!   --bench [--seconds N]       webcam → tracker: ms per stage, fps, RAM
-//! Common: --data DIR (ChibiAgent\vision), --models DIR, --ep cpu|cuda, --threads N, --ort DLL, --cuda-dirs A;B, --camera I
+//! Common: --data DIR (ChibiAgent\vision), --models DIR, --ep cpu|cuda, --threads N, --ort DLL, --cuda-dirs A;B, --camera INDEX|NAME
 
 mod capture;
 mod classify;
@@ -143,7 +143,7 @@ fn main() -> anyhow::Result<()> {
         return train_cmd(&data_dir(&args), &which);
     }
     if has("--serve") {
-        let camera: u32 = opt(&args, "--camera").map(|s| s.parse()).transpose()?.unwrap_or(0);
+        let camera = capture::resolve(&opt(&args, "--camera").unwrap_or_else(|| "0".into()))?;
         let fps: u32 = opt(&args, "--fps").map(|s| s.parse()).transpose()?.unwrap_or(30);
         return serve::serve(tracker(&args)?, data_dir(&args), camera, !has("--no-mirror"), fps);
     }
@@ -156,7 +156,7 @@ fn main() -> anyhow::Result<()> {
 
 fn bench(args: &[String]) -> anyhow::Result<()> {
     let secs: f32 = opt(args, "--seconds").map(|s| s.parse()).transpose()?.unwrap_or(15.0);
-    let index: u32 = opt(args, "--camera").map(|s| s.parse()).transpose()?.unwrap_or(0);
+    let index = capture::resolve(&opt(args, "--camera").unwrap_or_else(|| "0".into()))?;
     let mb0 = private_mb();
     let mut t = tracker(args)?;
     let mb_models = private_mb();
