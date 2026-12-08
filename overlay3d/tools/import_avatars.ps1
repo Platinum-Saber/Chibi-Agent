@@ -33,12 +33,12 @@ foreach ($c in $index.characters) {
         $picked += [pscustomobject]@{ id = $p.id; family = $family; character = $c.name; persona = $p.name; order = $n }
     }
 }
-if ($Only) { $picked = $picked | Where-Object { $Only -contains $_.id } }
-Write-Host "== $($picked.Count) avatars from $Library" -ForegroundColor Cyan
+$convert = if ($Only) { $picked | Where-Object { $Only -contains $_.id } } else { $picked }  # the manifest keeps them all
+Write-Host "== $(@($convert).Count) of $($picked.Count) avatars from $Library" -ForegroundColor Cyan
 
 # Convert (Blender, $Parallel at a time); an existing VRM is kept unless -Force.
 $running = @()
-foreach ($p in $picked) {
+foreach ($p in $convert) {
     $vrm = Join-Path $Out "$($p.id).vrm"
     if ((Test-Path $vrm) -and -not $Force) { continue }
     while (($running | Where-Object { -not $_.HasExited }).Count -ge $Parallel) { Start-Sleep -Milliseconds 500 }
