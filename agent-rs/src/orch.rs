@@ -573,7 +573,26 @@ impl Agent {
                     self.set_vision(m["on"].as_bool().unwrap_or(false));
                     return true;
                 }
-                "vision_get" => {
+                "vision_get" | "vision_cameras" => {
+                    // the camera list: on the first look, and when the Studio asks again
+                    let me = self.clone();
+                    let fresh = t == "vision_cameras";
+                    tokio::task::spawn_blocking(move || {
+                        if let Some(v) = me.vision.get() {
+                            if fresh || !v.has_cameras() {
+                                v.refresh_cameras();
+                            }
+                        }
+                        me.push_vision();
+                    });
+                    return true;
+                }
+                "vision_camera" => {
+                    if let Some(v) = self.vision.get() {
+                        if let Err(e) = v.set_camera(&s("camera")) {
+                            self.hub.send("studio", msg("vision_status", json!({"error": e})));
+                        }
+                    }
                     self.push_vision();
                     return true;
                 }

@@ -22,6 +22,26 @@ pub struct Vision {
     pid: Mutex<Option<u32>>,
     last_vis: Mutex<Instant>,
     pub ready: Mutex<Option<Value>>,
+    /// `--camera`: a device name (picked in the Studio) or an index (config.toml)
+    camera: Mutex<String>,
+    /// the connected cameras, from `raphael-vision --list`
+    cameras: Mutex<Vec<String>>,
+    /// a new camera was picked: the run loop restarts the process on it
+    restart: AtomicBool,
+}
+
+/// `[vision] camera`: a name, or an index as config.toml has it by default.
+fn camera_of(cfg: &Value) -> String {
+    match cfg.get("vision").and_then(|x| x.get("camera")) {
+        Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        Some(v) if v.is_i64() => v.to_string(),
+        _ => "0".into(),
+    }
+}
+
+/// `raphael-vision --list` prints `index: name` lines.
+fn parse_list(out: &str) -> Vec<String> {
+    out.lines().filter_map(|l| l.split_once(": ").map(|(_, n)| n.trim().to_string())).filter(|n| !n.is_empty()).collect()
 }
 
 /// The command line from `[vision]`: device, EP, fps, mirror; models and samples in the data folder.
@@ -47,8 +67,6 @@ pub fn argv(cfg: &Value, root: &Path) -> Vec<String> {
         a.extend(["--ort".into(), ort]);
     }
     a.extend(["--ep".into(), v("ep", "cpu")]);
-    let cam = cfg.get("vision").and_then(|x| x.get("camera")).and_then(|x| x.as_i64()).unwrap_or(0);
-    a.extend(["--camera".into(), cam.to_string()]);
     let fps = cfg.get("vision").and_then(|x| x.get("fps")).and_then(|x| x.as_i64()).unwrap_or(30);
     a.extend(["--fps".into(), fps.to_string()]);
     if cfg.get("vision").and_then(|x| x.get("mirror")).and_then(|x| x.as_bool()) == Some(false) {
@@ -67,6 +85,9 @@ impl Vision {
             pid: Mutex::new(None),
             last_vis: Mutex::new(Instant::now()),
             ready: Mutex::new(None),
+            camera: Mutex::new(camera_of(cfg)),
+            cameras: Mutex::new(Vec::new()),
+            restart: AtomicBool::new(false),
         })
     }
 
@@ -83,15 +104,53 @@ impl Vision {
     }
 
     pub fn status(&self, gaming: bool) -> Value {
+        let cameras = self.cameras.lock().unwrap().clone();
+        let cam = self.camera.lock().unwrap().clone();
+        // an index from config.toml shows as that camera's name
+        let camera = cam.parse::<usize>().ok().and_then(|i| cameras.get(i).cloned()).unwrap_or(cam);
         json!({"wanted": self.wanted.load(Ordering::Relaxed), "running": self.is_running(), "paused_for_game": gaming && self.wanted.load(Ordering::Relaxed),
-               "built": self.exe().exists(), "ready": self.ready.lock().unwrap().clone()})
+               "built": self.exe().exists(), "ready": self.ready.lock().unwrap().clone(),
+               "camera": camera, "cameras": cameras})
+    }
+
+    /// Ask raphael-vision for the connected cameras (blocking: Media Foundation takes ~0.1–0.5 s).
+    pub fn refresh_cameras(&self) {
+        if !self.exe().exists() {
+            return;
+        }
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new(self.exe()).arg("--list").creation_flags(NO_WINDOW).stdin(Stdio::null()).output();
+        match out {
+            Ok(o) => *self.cameras.lock().unwrap() = parse_list(&String::from_utf8_lossy(&o.stdout)),
+            Err(e) => warn!("vision", "couldn't list the cameras: {e}"),
+        }
+    }
+
+    pub fn has_cameras(&self) -> bool {
+        !self.cameras.lock().unwrap().is_empty()
+    }
+
+    /// Use this camera from now on (saved in Saber's config.toml); restarts a running process on it.
+    pub fn set_camera(&self, name: &str) -> Result<(), String> {
+        let name: String = name.chars().filter(|c| !c.is_control()).take(128).collect::<String>().trim().to_string();
+        if name.is_empty() {
+            return Err("no camera named".into());
+        }
+        crate::studio_config::write_user("vision", "camera", &json!(name))?;
+        info!("vision", "camera picked: {name}");
+        *self.camera.lock().unwrap() = name;
+        if self.is_running() {
+            self.restart.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     fn spawn(&self, procs: &Arc<Mutex<Vec<(String, u32)>>>) -> bool {
         let log_path = logs_dir().join("vision.log");
         crate::util::rotate_log(&log_path);
         let mut cmd = tokio::process::Command::new(&self.argv[0]);
-        cmd.args(&self.argv[1..]).creation_flags(NO_WINDOW).kill_on_drop(true);
+        let camera = self.camera.lock().unwrap().clone();
+        cmd.args(&self.argv[1..]).args(["--camera", camera.as_str()]).creation_flags(NO_WINDOW).kill_on_drop(true);
         if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path) {
             if let Ok(f2) = f.try_clone() {
                 cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
@@ -161,6 +220,14 @@ pub async fn run(agent: Arc<crate::orch::Agent>, v: Arc<Vision>, procs: Arc<Mute
             v.kill(&procs);
             agent.vision_stopped();
         }
+        if v.restart.swap(false, Ordering::Relaxed) && v.is_running() {
+            agent.hub.send("vision", msg("vision_quit", json!({})));
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            v.kill(&procs);
+            agent.vision_stopped();
+            delay = 1.0;
+            retry_at = Instant::now();
+        }
         if should && !v.is_running() && Instant::now() >= retry_at {
             v.spawn(&procs);
         } else if !should && v.is_running() {
@@ -175,5 +242,20 @@ pub async fn run(agent: Arc<crate::orch::Agent>, v: Arc<Vision>, procs: Arc<Mute
             was_on = should;
             agent.push_vision();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_list_and_config() {
+        assert_eq!(parse_list("0: Integrated Camera
+1: Demonoid (Windows Virtual Camera)
+"), vec!["Integrated Camera", "Demonoid (Windows Virtual Camera)"]);
+        assert_eq!(camera_of(&json!({"vision": {"camera": 1}})), "1");
+        assert_eq!(camera_of(&json!({"vision": {"camera": "Integrated Camera"}})), "Integrated Camera");
+        assert_eq!(camera_of(&json!({})), "0");
     }
 }
