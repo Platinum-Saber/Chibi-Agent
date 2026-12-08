@@ -122,6 +122,8 @@ func _ready() -> void:
 	body.attach(model, args.get("source", "") == "keyed", args.get("coat-clearance", "on") != "off")
 	add_child(model)
 	add_child(body)
+	if body.avatar != "":
+		_avatar_lights()
 	_bench_switches()
 	body.profile = args.has("seconds")
 	_measure()
@@ -155,6 +157,41 @@ func _ready() -> void:
 ## Render quality, from the overlay's [overlay] render_scale / msaa (godot3d.py passes them).
 ## Supersampling renders the 3D view larger and filters it down: her eyes, lashes and mouth
 ## get more pixels before they're shrunk, so they read clearer at the same size.
+## GAA's studio light for the avatars (render.gd _lights / environments.gd, energies x0.75): its skin and
+## hair shaders need a fill and a rim besides the key, plus a soft ambient and AgX. Raphael's own
+## models keep the scene's single key light.
+func _avatar_lights() -> void:
+	var key: DirectionalLight3D = $Key
+	key.light_energy = 2.4 * 0.75
+	key.light_color = _kelvin(5600)
+	var az := 35.0
+	for l in [[az - 110.0, 15.0, 6500, 0.5], [az + 160.0, 35.0, 7000, 1.4]]:
+		var d := DirectionalLight3D.new()
+		add_child(d)
+		var a := deg_to_rad(l[0]); var e := deg_to_rad(l[1])
+		d.look_at_from_position(Vector3(sin(a) * cos(e), sin(e), cos(a) * cos(e)) * 5.0, Vector3.ZERO, Vector3.UP)
+		d.light_color = _kelvin(l[2])
+		d.light_energy = l[3] * 0.75
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR  # the window stays transparent
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.82, 0.85, 0.9)
+	env.ambient_light_energy = 0.35 * 0.6 + 0.15
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.05
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+
+static func _kelvin(k: float) -> Color:  # GAA render.gd kelvin()
+	var t := k / 100.0
+	var r := 255.0 if t <= 66.0 else 329.698727446 * pow(t - 60.0, -0.1332047592)
+	var g := 99.4708025861 * log(t) - 161.1195681661 if t <= 66.0 else 288.1221695283 * pow(t - 60.0, -0.0755148492)
+	var b := 255.0 if t >= 66.0 else (0.0 if t <= 19.0 else 138.5177312231 * log(t - 10.0) - 305.0447927307)
+	return Color(clampf(r / 255.0, 0, 1), clampf(g / 255.0, 0, 1), clampf(b / 255.0, 0, 1))
+
+
 func _quality() -> void:
 	var vp := _sub
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR

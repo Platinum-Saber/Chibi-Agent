@@ -16,6 +16,7 @@ extends Node
 const Clips = preload("res://clips.gd")
 const Mixamo = preload("res://mixamo.gd")
 const CoatClearance = preload("res://coat_clearance.gd")
+const AvatarShading = preload("res://avatar_shading.gd")
 const SOURCES := "res://clip_sources.cfg"
 ## Raphael Studio's Animations tab keeps a full copy here (deploy mirrors the app folder, so an edit
 ## to the shipped file wouldn't survive); when it exists it is read instead of SOURCES.
@@ -85,6 +86,8 @@ func attach(m: Node3D, keyed := false, clearance_enabled := true) -> void:
 	_fit_shoulders()
 	_read_expressions(m)
 	_fix_alpha(m)
+	if avatar != "":  # GAA's skin and hair shaders, from the avatar's shading sidecar
+		AvatarShading.apply(m, avatar)
 	load_sources(keyed)
 	coat_clearance = CoatClearance.new()
 	if not coat_clearance.setup(skeleton, model):
