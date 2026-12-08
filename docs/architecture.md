@@ -395,6 +395,34 @@ A 22 × 22 pixel cat (Saber's reference cat, traced; 12 coats) in a layered, alw
 - **Double-click:** focuses the `RaphaelStudio` window or starts `bin\raphael-studio.exe` (plan B; until it exists, nothing happens).
 - **Started by** the Rust agent's supervisor (`[processes] cat`, default true); `packaging/build.ps1` builds it into `bin\`. Logs: `%LOCALAPPDATA%\ChibiAgent\logs\cat.log` (`--debug` adds frame counts, samples and fullscreen checks). Testing: `--coat <name>`, `--open-studio`, `--studio-exe <path>`, `examples/studio_stub.rs`. Tests: `cargo test` in `cat-rs/`.
 
+### Webcam gestures (`vision-rs/`, `raphael-vision.exe`)
+Hand tracking and gestures from the webcam, in Rust. Plan: `~/.claude/plans/robust-meandering-nebula-of-62507773-833d-4ed2-a535-c8a7ee396416.md`.
+- **Runs only while the camera is on:** tray → Webcam gestures, Studio → Vision, or `[vision] enabled`. `agent-rs/src/vision.rs` starts `raphael-vision --serve` and stops it in gaming mode. It restarts the process if it dies or sends no `vis` for 20 s. Off means no process: no camera, no ONNX Runtime and no RAM.
+- **Pipeline (`vision-rs/src`):** `capture.rs` reads frames through nokhwa (Media Foundation, 640×480) on its own thread, mirrored to a selfie view.
+  - `palm.rs` runs opencv_zoo's MediaPipe palm detector (192², 2016 SSD anchors, NMS). It runs only while fewer than 2 hands are tracked: every frame with no hand, every 10th frame with one.
+  - `landmark.rs` runs the 21-point hand landmark model (224²). Its crop is one rotated square (`geom::Roi`) sampled in a single bilinear pass, where the Python reference crops twice.
+  - `track.rs` follows each hand into the next frame from its own landmarks (MediaPipe's HandLandmarksToRect) and smooths the points with One-Euro.
+  - `classify.rs`: finger-state rules give the built-in signs (open, fist, point, victory, thumbs up/down, ok). Kazuhito00's landmark MLP adds trained signs.
+  - `motion.rs`: rules detect swipes and waves from the palm centre, measured in palm lengths. Kazuhito00's point-history MLP recognises shapes drawn with the index finger (circles, or trained shapes).
+  - `gesture.rs` keeps per-hand state: majority-voted sign, pinch with hysteresis, cursor and events.
+  - `train.rs` is the MLP trainer: Adam, dropout and early stopping, Kazuhito00's recipe. It runs in-process, so new samples are usable seconds later.
+- **Ported from (all Apache-2.0):**
+  - opencv_zoo `palm_detection_mediapipe` / `handpose_estimation_mediapipe`: the models, plus pre- and post-processing from `mp_palmdet.py` / `mp_handpose.py`.
+  - Kazuhito00/hand-gesture-recognition-using-mediapipe: the features, both MLPs, the CSV format and the seed data.
+  - PINTO0309/hand-gesture-recognition-using-onnx: the all-ONNX pipeline as a reference.
+  - Only the two ONNX graphs are used as they come. The models load through the voice's `onnxruntime.dll` (`ort` load-dynamic, CPU by default, `[vision] ep = "cuda"` optional).
+- **Protocol:** hub role `vision`.
+  - `vis` (every frame) carries hand states (`sign`, `pinch`, `cursor` in 0..1), events (`swipe_left` with its sign, `wave`, `circle_cw`, …), landmarks and crops for drawing, timings and class probabilities. `vfr` is a 320×240 JPEG at 15 fps or less, sent only while the Studio's Vision tab watches (`vision_watch`).
+  - The hub relays both to the studio unparsed, like `lip`. `vfr` goes nowhere else.
+  - From the studio: `vision_set`, `vision_get`, `vision_watch`, `vision_record`, `vision_train`. Status comes back as `vision_ready`, `vision_status` and `vision_state`.
+- **Actions (`agent-rs/src/gestures.rs`):** the `Engine` is pure and tested. Signs fire after a hold (0.35 s; `<sign>_hold` 0.6 s) with a steady hand and a per-binding cooldown. `[vision.bindings]` maps gestures to actions: media keys, Ctrl+Win+←/→ desktops, Alt+(Shift+)Esc windows, push-to-talk, stop, wave back, `keys:` chords. Some behaviours are always on:
+  - Thumbs up/down held 0.6 s answers a confirm card, as a spoken yes/no would; a click-only card still wants the click.
+  - Pinching over her (overlay `hand` messages: `stage.on_hand` → `press_at`/`move_to`/`release_at`) picks her up and throws her at the hand's speed.
+  - Two hands pinching move the foreground window with their midpoint and resize it with their spread (`SetWindowPos`; the agent's own windows are never taken).
+- **Safety and privacy:** gestures are Saber's direct input, like a hotkey, so they don't go through the LLM's confirmation gate. They can only answer it, never open a card. Frames stay in memory. Recorded samples are landmark numbers (`ChibiAgent\vision\*.csv`). The webcam LED shows when the process runs.
+- **Measured (2026-12-08, CPU, 1 thread):** palm search 16.5 ms p50 at 640×480; 29 fps (the camera's rate) with no hand in view, the worst case since the palm search then runs every frame; 38 MB private. Training: signs 2.4 s, 96.0 % held out; shapes 5.0 s, 96.1 %.
+- **Tests:** `cargo test --release` in `vision-rs/` (21: geometry, anchors checked against the reference table, NMS, One-Euro, rules on synthetic hands, swipe/wave, pinch hysteresis, trainer) and in `agent-rs/` (the gesture engine). Bench: `raphael-vision --bench`; `--image IN --out OUT.png` draws one still; `--info` lists the models' I/O.
+
 ## Spikes before building
 1. **Overlay:** PySide6 + live2d-py with a sample model (Hiyori) in a transparent, always-on-top, click-through window on the iGPU, on both monitors.
    - Measure fps, CPU and dGPU use.
