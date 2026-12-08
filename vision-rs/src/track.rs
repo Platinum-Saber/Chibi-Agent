@@ -151,10 +151,6 @@ impl Tracker {
         Ok((out, tm))
     }
 
-    pub fn reset(&mut self) {
-        self.slots.clear();
-        self.since_detect = u32::MAX;
-    }
 }
 
 pub fn hand_box(h: &Hand) -> [f32; 4] {

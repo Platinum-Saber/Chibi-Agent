@@ -14,7 +14,9 @@ mod gesture;
 mod motion;
 mod geom;
 mod landmark;
+mod link;
 mod palm;
+mod serve;
 mod track;
 mod train;
 
@@ -139,6 +141,11 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(which) = opt(&args, "--train") {
         return train_cmd(&data_dir(&args), &which);
+    }
+    if has("--serve") {
+        let camera: u32 = opt(&args, "--camera").map(|s| s.parse()).transpose()?.unwrap_or(0);
+        let fps: u32 = opt(&args, "--fps").map(|s| s.parse()).transpose()?.unwrap_or(30);
+        return serve::serve(tracker(&args)?, data_dir(&args), camera, !has("--no-mirror"), fps);
     }
     if has("--bench") {
         return bench(&args);

@@ -119,10 +119,6 @@ pub fn softmax(v: &mut [f32]) {
 }
 
 impl Mlp {
-    pub fn inputs(&self) -> usize {
-        self.layers.first().map(|l| l.inputs).unwrap_or(0)
-    }
-
     /// Class probabilities.
     pub fn predict(&self, x: &[f32]) -> Vec<f32> {
         let (mut a, mut b) = (x.to_vec(), Vec::new());
@@ -137,6 +133,7 @@ impl Mlp {
         a
     }
 
+    #[cfg(test)]
     pub fn best(&self, x: &[f32]) -> (usize, f32) {
         let p = self.predict(x);
         let (i, &pr) = p.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();

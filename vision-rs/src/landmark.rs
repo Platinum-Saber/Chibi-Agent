@@ -11,7 +11,6 @@ use crate::geom::{upright_angle, warp, Rgb, Roi};
 pub const SIZE: usize = 224;
 
 /// MediaPipe's 21 points: 0 wrist; thumb 1–4; index 5–8; middle 9–12; ring 13–16; pinky 17–20.
-pub const FINGER_TIPS: [usize; 5] = [4, 8, 12, 16, 20];
 pub const BONES: [(usize, usize); 21] = [
     (0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10), (10, 11),
     (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (0, 17), (17, 18), (18, 19), (19, 20),
