@@ -1,0 +1,22 @@
+[package]
+name = "raphael-vision"
+version = "0.1.0"
+edition = "2021"
+description = "Raphael's webcam hand tracking and gestures: MediaPipe palm + hand-landmark ONNX models (opencv_zoo), pre/post-processing, tracking and classifiers reimplemented in Rust"
+
+[[bin]]
+name = "raphael-vision"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+nokhwa = { version = "0.10.11", features = ["input-native"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "cuda"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
