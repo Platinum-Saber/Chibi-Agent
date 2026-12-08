@@ -12,6 +12,7 @@ mod bench;
 mod bench_llm;
 mod briefing;
 mod control;
+mod gestures;
 mod google;
 mod hub;
 mod hotkey;
@@ -30,6 +31,7 @@ mod studio_config;
 mod supervisor;
 mod tools;
 mod util;
+mod vision;
 mod vram;
 
 use std::path::PathBuf;
@@ -219,6 +221,13 @@ async fn main() -> anyhow::Result<()> {
     let _ = agent.procs.set(sup.processes());
     let _ = agent.voice_cfg.set(voice_config(&cfg, &root));
     let _ = agent.character_cfg.set(character_config(&cfg, &root));
+    // the webcam: off unless Saber turns it on (tray, Studio's Vision tab, [vision] enabled)
+    {
+        let v = vision::Vision::new(&cfg, &root);
+        let _ = agent.gestures.set(Arc::new(gestures::Gestures::new(&cfg)));
+        let _ = agent.vision.set(v.clone());
+        tokio::spawn(vision::run(agent.clone(), v, sup.processes()));
+    }
     {
         let agent = agent.clone();
         tokio::spawn(async move {
@@ -275,6 +284,7 @@ async fn main() -> anyhow::Result<()> {
     let _ = tokio::time::timeout(Duration::from_secs(5), llm.unload()).await;
     hub.send("overlay", util::msg("quit", json!({})));
     hub.send("voice", util::msg("quit", json!({})));
+    hub.send("vision", util::msg("vision_quit", json!({})));
     sup.stop(Duration::from_secs(3)).await;
     hub.stop();
     if agent.restart.load(std::sync::atomic::Ordering::Relaxed) {

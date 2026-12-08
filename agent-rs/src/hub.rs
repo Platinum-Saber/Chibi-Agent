@@ -35,7 +35,7 @@ fn no_browsers(req: &Request, resp: Response) -> Result<Response, ErrorResponse>
 /// Who may connect: the overlay, the voice, and Raphael Studio (plan B; it reads her state and, step by
 /// step, gets the messages it may send).
 pub fn is_client_role(role: &str) -> bool {
-    matches!(role, "overlay" | "voice" | "studio")
+    matches!(role, "overlay" | "voice" | "studio" | "vision")
 }
 
 pub enum Inbound {
@@ -47,6 +47,8 @@ pub struct Hub {
     token: String,
     clients: Mutex<HashMap<String, UnboundedSender<String>>>,
     inbox: UnboundedSender<Inbound>,
+    /// the Studio's Vision tab is showing the camera: `vis` and `vfr` go to it as they are
+    pub studio_watch: std::sync::atomic::AtomicBool,
 }
 
 impl Hub {
@@ -57,7 +59,7 @@ impl Hub {
         std::fs::create_dir_all(local_dir())?;
         std::fs::write(local_dir().join("run.json"), json!({"port": port, "token": token}).to_string())?;
         info!("server", "hub listening on 127.0.0.1:{port}");
-        let hub = Arc::new(Hub { token, clients: Mutex::new(HashMap::new()), inbox });
+        let hub = Arc::new(Hub { token, clients: Mutex::new(HashMap::new()), inbox, studio_watch: std::sync::atomic::AtomicBool::new(false) });
         let h = hub.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -115,6 +117,19 @@ impl Hub {
                     let _ = o.send(text.to_string());
                 }
                 continue;
+            }
+            if role == "vision" {
+                // vision -> studio while its Vision tab watches: relayed without parsing; the JPEG
+                // goes nowhere else, the hand states also to the agent
+                let picture = text.contains("\"t\":\"vfr\"");
+                if (picture || text.contains("\"t\":\"vis\"")) && self.studio_watch.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(o) = self.clients.lock().unwrap().get("studio") {
+                        let _ = o.send(text.to_string());
+                    }
+                }
+                if picture {
+                    continue;
+                }
             }
             match serde_json::from_str::<Value>(&text) {
                 Ok(v) => {

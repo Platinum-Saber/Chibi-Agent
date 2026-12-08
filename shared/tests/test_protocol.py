@@ -11,6 +11,7 @@ SAMPLES = [
     p.Bubble(text="Answer.", stream=True, done=False), p.Hud(title="Report", items=["a"], progress=0.5),
     p.Confirm(call_id="c1", tool="run_shell", summary="Run a command", detail="Get-Process"),
     p.Cloud(items=["Reminder"]), p.Visibility(hidden=True, reason="fullscreen"),
+    p.Hand(x=10.0, y=20.0, pinch=True, id=1), p.Pose(name="wave"),
     p.MoodAck(req_id="r", accepted=False), p.ConfirmResult(call_id="c1", ok=True),
     p.Touch(t="poke", x=1, y=2), p.Touch(t="drop", x=1, y=2, speed=900), p.React(event="poke", picked=False),
     p.TextInput(text="hi"), p.FileDrop(paths=["C:/a.txt"]), p.Fullscreen(active=True, exe="game.exe"),

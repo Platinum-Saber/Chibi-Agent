@@ -16,7 +16,7 @@ from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, Confirm, ConfirmResult, FormReq, Hud, Lip, MoodAck,
                                    MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility,
-                                   BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload)
+                                   BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload, Hand, Pose)
 
 from .body import motion, music
 from .body.brain import Brain, Moment, Mood, moment_ms
@@ -135,6 +135,8 @@ class Stage:
         self._style = music.VIBE
         self._was_pressed = False
         self.cursor_on_her = False  # set by the window under the cursor (alpha test)
+        self.hand: tuple[float, float, bool] | None = None  # webcam hand cursor (x, y, pinch), desktop px
+        self.hand_grab = False  # that hand is holding her
         self.size = {"chibi": (0.0, 0.0), "serious": (0.0, 0.0)}  # (height, half width) px
         self.geom: dict = {}  # rig -> puppet.Geom, measured once by the primary window
         self.last_touch = time.monotonic()
@@ -682,8 +684,40 @@ class Stage:
                 self.ov.confirm = None
         elif isinstance(msg, Visibility):
             self.hidden = msg.hidden
+        elif isinstance(msg, Hand):
+            self.on_hand(msg)
+        elif isinstance(msg, Pose):
+            if msg.name in PERFORM and not self.dragging:
+                self.perform(msg.name)
         elif isinstance(msg, Quit) and self._quit_cb:
             self._quit_cb()
+
+    def hand_over_her(self, x: float, y: float) -> bool:
+        """The webcam cursor is on her: her box, a little generous (a hand is less precise than a mouse)."""
+        h, hw = self.size[self.form]
+        ph = self.physics
+        pad = 0.15 * h
+        return ph.x - hw - pad <= x <= ph.x + hw + pad and ph.y - h - pad <= y <= ph.y + pad
+
+    def on_hand(self, msg: Hand) -> None:
+        """Pinch over her = press, move = drag, open the hand = release (throw at the hand's speed)."""
+        if not msg.visible:
+            if self.hand_grab and self.hand:
+                self.release_at(self.hand[0], self.hand[1])
+            self.hand, self.hand_grab = None, False
+            return
+        was_pinch = bool(self.hand and self.hand[2])
+        x, y = msg.x, msg.y
+        self.hand = (x, y, msg.pinch)
+        if msg.pinch and not was_pinch and not self.press and self.hand_over_her(x, y):
+            self.press_at(x, y)
+            self.hand_grab = True
+        elif self.hand_grab and msg.pinch:
+            self.move_to(x, y)
+        elif self.hand_grab and not msg.pinch:
+            self.move_to(x, y)
+            self.release_at(x, y)
+            self.hand_grab = False
 
     def _answer_confirm(self, ok: bool) -> None:
         c = self.ov.confirm

@@ -106,6 +106,8 @@ class Tray:
         self.a_sfx.blockSignals(False)
         self.a_gaming = self._action(m, "Gaming mode (free GPU memory)",
                                      lambda on: self._cmd("gaming_on" if on else "gaming_off"), True)
+        self.a_vision = self._action(m, "Webcam gestures",
+                                     lambda on: self._cmd("vision_on" if on else "vision_off"), True)
         self.a_body = self._action(m, "", self.switch_body)  # her 2D art <-> her 3D model
         m.aboutToShow.connect(self._body_label)
         self._body_label()
@@ -196,7 +198,8 @@ class Tray:
 
     def on_message(self, msg) -> None:
         if isinstance(msg, State):
-            for a, on in ((self.a_mute, msg.muted), (self.a_gaming, msg.gaming), (self.a_auto, msg.autostart)):
+            for a, on in ((self.a_mute, msg.muted), (self.a_gaming, msg.gaming), (self.a_vision, msg.vision),
+                          (self.a_auto, msg.autostart)):
                 a.blockSignals(True)
                 a.setChecked(on)
                 a.blockSignals(False)
