@@ -93,6 +93,23 @@ if (Test-Path $cargo) {
         if ($LASTEXITCODE -ne 0) { throw "building raphael-cat failed" }
         Copy-Item target\release\raphael-cat.exe "$Stage\bin\raphael-cat.exe"
     } finally { Pop-Location }
+    # Webcam gestures (vision-rs/): bin\raphael-vision.exe, started by the agent only while the camera is on.
+    # Its two MediaPipe hand models (opencv_zoo, Apache-2.0, 8 MB) ship in models\vision when present in
+    # ChibiAgent\models\vision; ONNX Runtime is the voice's (config points at it).
+    Push-Location (Join-Path $Root "vision-rs")
+    try {
+        & $cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "building raphael-vision failed" }
+        Copy-Item target\release\raphael-vision.exe "$Stage\bin\raphael-vision.exe"
+    } finally { Pop-Location }
+    $visionModels = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\vision"
+    if (Test-Path (Join-Path $visionModels "palm_detection_mediapipe_2023feb.onnx")) {
+        New-Item -ItemType Directory -Force "$Stage\models\vision" | Out-Null
+        Copy-Item (Join-Path $visionModels "*.onnx") "$Stage\models\vision\"
+        Set-Content "$Stage\models\vision\NOTICE.txt" -Value "palm_detection_mediapipe_2023feb.onnx and handpose_estimation_mediapipe_2023feb.onnx: MediaPipe hand models converted by OpenCV Zoo (https://github.com/opencv/opencv_zoo), Apache License 2.0."
+    } else {
+        Write-Warning "No hand models in ${visionModels}: raphael-vision needs [vision] models_dir"
+    }
     # Raphael Studio (studio-app/, Tauri + WebView2): bin\raphael-studio.exe, opened by the cat's double-click.
     # Its page (TypeScript, Splat to Model's panels) is built with npm first and embedded in the exe.
     Push-Location (Join-Path $Root "studio-app")

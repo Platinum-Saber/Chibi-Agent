@@ -29,7 +29,12 @@ pub fn argv(cfg: &Value, root: &Path) -> Vec<String> {
     let exe = root.join("bin").join("raphael-vision.exe");
     let mut a = vec![exe.display().to_string(), "--serve".into()];
     let v = |k: &str, d: &str| cfg_str(cfg, "vision", k, d).to_string();
-    let models = crate::util::expand_vars(&v("models_dir", ""));
+    // [vision] models_dir, else the shipped models\vision, else raphael-vision's own default
+    let mut models = crate::util::expand_vars(&v("models_dir", ""));
+    let shipped = root.join("models").join("vision");
+    if models.is_empty() && shipped.join("palm_detection_mediapipe_2023feb.onnx").exists() {
+        models = shipped.display().to_string();
+    }
     if !models.is_empty() {
         a.extend(["--models".into(), models]);
     }
