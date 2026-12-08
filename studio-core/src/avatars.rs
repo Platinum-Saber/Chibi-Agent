@@ -15,6 +15,8 @@ pub struct Avatar {
     pub persona: String,
     pub vrm: PathBuf,
     pub portrait: Option<PathBuf>,
+    /// The game's roster icon (icon.png), shown on the cards
+    pub icon: Option<PathBuf>,
     pub height_m: Option<f64>,
 }
 
@@ -33,7 +35,8 @@ pub fn load(project: &Path) -> Vec<Avatar> {
         if id.is_empty() { return None; }
         let vrm = dir.join(a["vrm"].as_str().map(String::from).unwrap_or_else(|| format!("{id}.vrm")));
         let portrait = a["portrait"].as_str().map(|p| dir.join(p)).filter(|p| p.is_file());
-        Some(Avatar { family: s(a, "family"), character: s(a, "character"), persona: s(a, "persona"), vrm, portrait,
+        let icon = a["icon"].as_str().map(|p| dir.join(p)).filter(|p| p.is_file());
+        Some(Avatar { family: s(a, "family"), character: s(a, "character"), persona: s(a, "persona"), vrm, portrait, icon,
                       height_m: a["height_m"].as_f64(), id })
     }).collect()
 }
@@ -88,7 +91,7 @@ impl AvatarTab {
         let mut families: Vec<(String, String, Vec<Value>)> = Vec::new();
         for a in &self.avatars {
             let card = json!({"id": a.id, "persona": a.persona, "character": a.character, "outfit": a.outfit(),
-                "vrm": a.vrm.display().to_string(), "portrait": a.portrait.as_ref().map(|p| p.display().to_string()),
+                "vrm": a.vrm.display().to_string(), "portrait": a.portrait.as_ref().map(|p| p.display().to_string()), "icon": a.icon.as_ref().map(|p| p.display().to_string()),
                 "height_m": a.height_m, "wearing": a.id == wearing, "selected": a.id == self.selected});
             match families.iter_mut().find(|f| f.0 == a.family) {
                 Some(f) => f.2.push(card),

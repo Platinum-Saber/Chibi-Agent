@@ -1,6 +1,6 @@
 // The Avatars tab ("Avatar selection"): the extra 3D bodies converted from Rise of Eros personas
 // (overlay3d/tools/import_avatars.ps1 → models/avatars/avatars.json). Scene lists them by family with
-// their portraits; the viewport previews the picked one in three.js playing a clip slot (Idle is the
+// the game's icons; the viewport previews the picked one in three.js playing a clip slot (Idle is the
 // avatar's own idle, the rest are Raphael's takes); Wear sends `outfit avatar-<id>` (keep), which the
 // overlay knows from the same manifest. The logic is studio-core::avatars in the backend.
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -55,8 +55,10 @@ export function avatarsTab(shell: Shell): TabUi {
   }
 
   function card(a: Json) {
-    const img = a.portrait ? `<img src="${convertFileSrc(a.portrait)}" alt="" loading="lazy">` : `<span class="avatar-blank"></span>`;
-    return `<button class="avatar-card${a.selected ? ' selected' : ''}${a.wearing ? ' wearing' : ''}" data-avatar="${escape(a.id)}" title="${escape(`${a.character} · ${a.persona}`)}">${img}<span class="avatar-name">${escape(a.persona)}</span>${a.wearing ? '<span class="avatar-badge">wearing</span>' : ''}</button>`;
+    const src = a.icon || a.portrait; // the game's roster icon, as GAA's persona list shows it
+    const img = src ? `<img src="${convertFileSrc(src)}" alt="" loading="lazy">` : `<span class="avatar-blank"></span>`;
+    const sub = `${a.id.replace(/_hd$/, '')}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}`;
+    return `<button class="avatar-card${a.selected ? ' selected' : ''}${a.wearing ? ' wearing' : ''}" data-avatar="${escape(a.id)}" title="${escape(`${a.character} · ${a.persona}`)}">${img}<span class="avatar-text"><span class="avatar-name">${escape(a.persona)}</span><span class="avatar-sub">${escape(sub)}</span></span>${a.wearing ? '<span class="avatar-badge">wearing</span>' : ''}</button>`;
   }
 
   function scene() {
