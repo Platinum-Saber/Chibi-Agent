@@ -87,6 +87,33 @@ X:/Blender/blender.exe -b "D:/Character Design/output/3d/teen/vrm-appearance/v01
   - **Landings** (Saber, 2026-10-26): a drop of under half the screen's height lands softly (`soft_landing` → `Land`, "Falling To Landing"); a higher one lands hard feet first (`hard_landing_high` → `HardLand`, "Hard Landing" from touchdown at 0.6 s, since she already fell with `Fall`; 2.1 s back to standing, `brain.py` `HIGH_LANDING_MS`). She cries (`Upset`) only when thrown (let go faster than `stage.py` `THROW_SPEED`) or slammed into a screen edge (`WALL_HURT`). No dizziness after falls.
   - **Dropped while carried:** she falls face down (`falling_flat` → `FallFlat`, Mixamo "Falling-facedown"), hits the floor flat (`hard_landing` → `FlatImpact`, "Falling Flat Impact" from touchdown) and after `stage.py` `FLAT_IMPACT_S` (1.6 s) gets up (`hard_landing_up` → `GetUp`, the end of "Hard Landing", from all fours). The brain's `HARD_LANDING` lasts 2.7 s whatever the speed: no dizziness or tears. `stage.py` `fall_flat` remembers the carried drop until she lands.
 
+## Avatars (2026-12-08)
+Extra bodies from Rise of Eros, extracted with Game Asset Analysis (GAA). **Personal use only**:
+their VRM meta says redistribution prohibited, non-commercial. They stay out of git, and
+`build.ps1` refuses `models/avatars/`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File overlay3d\tools\import_avatars.ps1   # -PerFamily 4 -Only pc_a01_hd -Parallel 3 -Force
+```
+
+- **Input:** the GAA studio library `D:\Projects\Game Asset Analysis\workspace\rise_of_eros\studio`. The driver takes the first `-PerFamily` exported personas of each family from `index.json`.
+- **Per persona,** `tools/import_avatar.py` runs in Blender headless and does the following:
+  - rebuilds the materials from `studio.json`;
+  - maps the Biped rig to the VRM humanoid and re-parents its clavicles, thighs and twist helpers;
+  - drops weapons and props, and adds hair and skirt spring bones;
+  - writes `models/avatars/<id>.vrm` beside `<id>.jpg` / `<id>.png`;
+  - exports the game's own idle clips as Mixamo-named GLBs into `anims/mixamo/avatars/<id>/`.
+
+  Logs are in `models/avatars/logs/`. Each ends with an `AVATAR check` line.
+- **Outfits:** `models/avatars/avatars.json` lists them. The overlay turns each entry into an outfit `avatar-<id>` (`outfits.py`), and Raphael Studio → Avatars wears one.
+- **Motion:**
+  - Idle plays the avatar's own idles (`raphael.gd` `_avatar_idles`).
+  - Every other slot plays her original Mixamo takes. They skip Raphael's shoulder fit and get a T-pose calibration instead (`mixamo.gd` `align`), because the game rigs rest with their forearms about 15° forward. The studio preview does the same (`viewer3d.ts` `calibrate`).
+- **Limits:**
+  - no blinks or expressions: the faces are bone-driven, with no blend shapes;
+  - skin and hair are plain PBR;
+  - weapons are dropped.
+
 ## Run it on its own (preview)
 ```bash
 Godot_v4.7.2-stable_win64.exe --path overlay3d -- --clip=Wave --seconds=2 --screenshot=wave.png

@@ -115,7 +115,7 @@ if (Test-Path $cargo) {
 #    takes, fonts (not ours to ship), Live2D samples
 $bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
     $_.Extension -in ".vrm", ".blend", ".blend1", ".otf", ".ttf", ".moc3", ".fbx", ".safetensors", ".pt" -or
-    $_.Name -match '^(voice_|ref_)\w*\.(wav|txt)$' -or $_.FullName -match '\\overlay3d\\anims\\'
+    $_.Name -match '^(voice_|ref_)\w*\.(wav|txt)$' -or $_.FullName -match '\\overlay3d\\(anims|models\\avatars)\\'
 }
 if ($bad) { throw "private files in the build:`n$($bad.FullName -join "`n")" }
 
