@@ -8,7 +8,10 @@
 //! Common: --models DIR, --ep cpu|cuda, --threads N, --ort DLL, --cuda-dirs A;B, --camera I
 
 mod capture;
+mod classify;
 mod engine;
+mod gesture;
+mod motion;
 mod geom;
 mod landmark;
 mod palm;

@@ -19,6 +19,8 @@ pub const BONES: [(usize, usize); 21] = [
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Hand {
+    /// stable while the hand stays tracked
+    pub id: u32,
     /// x, y in frame pixels; z relative to the wrist, same scale
     pub pts: [[f32; 3]; 21],
     /// > 0.5: right hand (as the model sees it: a mirrored, selfie frame)
@@ -83,6 +85,6 @@ impl HandLm {
             let (x, y) = to_frame.apply(lm[i * 3], lm[i * 3 + 1]);
             *p = [x, y, lm[i * 3 + 2] * k];
         }
-        Ok(Some(Hand { pts, right: hd[0], score, roi }))
+        Ok(Some(Hand { id: 0, pts, right: hd[0], score, roi }))
     }
 }

@@ -22,9 +22,27 @@ pub struct Cam {
 impl Cam {
     /// Opens camera `index` at the format closest to `w`×`h`@`fps`.
     pub fn open(index: u32, w: u32, h: u32, fps: u32) -> anyhow::Result<Cam> {
-        let want = CameraFormat::new(Resolution::new(w, h), FrameFormat::MJPEG, fps);
-        let req = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(want));
-        let mut cam = Camera::new(CameraIndex::Index(index), req).map_err(|e| anyhow!("{e}")).context("opening the webcam")?;
+        // MSMF only accepts a format the camera lists: try the usual ones, then anything fast
+        let mut tries: Vec<RequestedFormatType> = [FrameFormat::MJPEG, FrameFormat::YUYV, FrameFormat::NV12]
+            .into_iter()
+            .map(|f| RequestedFormatType::Exact(CameraFormat::new(Resolution::new(w, h), f, fps)))
+            .collect();
+        tries.push(RequestedFormatType::HighestResolution(Resolution::new(w, h)));
+        tries.push(RequestedFormatType::AbsoluteHighestFrameRate);
+        let mut last = None;
+        let mut opened = None;
+        for t in tries {
+            match Camera::new(CameraIndex::Index(index), RequestedFormat::new::<RgbFormat>(t)) {
+                Ok(c) => {
+                    opened = Some(c);
+                    break;
+                }
+                Err(e) => last = Some(e),
+            }
+        }
+        let mut cam = opened
+            .ok_or_else(|| anyhow!("{}", last.map(|e| e.to_string()).unwrap_or_default()))
+            .context("opening the webcam")?;
         cam.open_stream().map_err(|e| anyhow!("{e}")).context("starting the webcam stream")?;
         let r = cam.resolution();
         Ok(Cam { cam, w: r.width() as usize, h: r.height() as usize })

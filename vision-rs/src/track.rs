@@ -70,6 +70,7 @@ pub struct Tracker {
     pub beta: f32,
     slots: Vec<Slot>,
     since_detect: u32,
+    next_id: u32,
     /// the last palm detections (for drawing)
     pub palms: Vec<Palm>,
 }
@@ -87,6 +88,7 @@ impl Tracker {
             beta: 0.02,
             slots: Vec::new(),
             since_detect: u32::MAX,
+            next_id: 1,
             palms: Vec::new(),
         }
     }
@@ -98,7 +100,8 @@ impl Tracker {
         // 1. follow every tracked hand into its next crop
         let mut kept = Vec::new();
         for s in std::mem::take(&mut self.slots) {
-            if let Some(h) = self.lm.infer(frame, s.hand.next_roi(), self.keep_score)? {
+            if let Some(mut h) = self.lm.infer(frame, s.hand.next_roi(), self.keep_score)? {
+                h.id = s.hand.id;
                 kept.push(Slot { hand: h, filt: s.filt });
             }
         }
@@ -121,9 +124,11 @@ impl Tracker {
                 if kept.iter().any(|s| iou(&hand_box(&s.hand), &p.bbox) > 0.0 && contains(&hand_box(&s.hand), &p.bbox)) {
                     continue;
                 }
-                if let Some(h) = self.lm.infer(frame, p.roi(), self.start_score)? {
+                if let Some(mut h) = self.lm.infer(frame, p.roi(), self.start_score)? {
+                    h.id = self.next_id;
                     if kept.iter().all(|s| iou(&hand_box(&s.hand), &hand_box(&h)) < 0.5) {
                         let filt = vec![OneEuro::new(self.min_cutoff, self.beta); 63];
+                        self.next_id += 1;
                         kept.push(Slot { hand: h, filt });
                     }
                 }
