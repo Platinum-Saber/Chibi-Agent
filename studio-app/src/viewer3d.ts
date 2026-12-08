@@ -74,12 +74,47 @@ async function retarget(take: Take, vrm: VRM, align = false): Promise<THREE.Anim
       tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.${prop}`, track.times, values));
     }
   }
+  if (align) tracks.push(...faceTracks(source, asset, vrm));
   let clip = new THREE.AnimationClip(take.name, source.duration, align ? calibrate(tracks, asset, vrm) : tracks);
   const start = take.start ?? 0, end = take.end ?? 0;
   if (start > 0 || end > 0) {
     clip = THREE.AnimationUtils.subclip(clip, take.name, Math.round(start * FPS), Math.round((end > 0 ? end : clip.duration) * FPS), FPS);
   }
   return clip;
+}
+
+/** mixamo.gd's SPRUNG: bones the springs own (hair, skirts, soft body) or unnamed ones. */
+const SPRUNG = /hair|bangs|skirt|skrit|tassel|ribbon|tail|braid|ponytail|earring|chest_|breast|butt|thigh_fatty|belly|^Bone\d/i;
+/** Each VRM's raw bones at rest (name -> rotation, position), taken when it loads. */
+const restOf = new WeakMap<VRM, Map<string, [THREE.Quaternion, THREE.Vector3]>>();
+
+/** mixamo.gd's extra bones: an avatar idle's face and helper bones (lips, brows, eyelids, twists) on
+ *  her raw bones of the same name and parent, as the change from their rest in local space. */
+function faceTracks(source: THREE.AnimationClip, asset: THREE.Object3D, vrm: VRM): THREE.KeyframeTrack[] {
+  const rest = restOf.get(vrm); if (!rest) return [];
+  const out: THREE.KeyframeTrack[] = [];
+  const q = new THREE.Quaternion(), inv = new THREE.Quaternion(), v = new THREE.Vector3();
+  for (const track of source.tracks) {
+    const [name, prop] = track.name.split('.');
+    if (MIXAMO[name] || SPRUNG.test(name) || !rest.has(name)) continue;
+    const src = asset.getObjectByName(name), her = vrm.scene.getObjectByName(name);
+    if (!src || !her || !src.parent || !her.parent) continue;
+    const parentOk = src.parent.name === her.parent.name
+      || (MIXAMO[src.parent.name] && vrm.humanoid.getRawBoneNode(MIXAMO[src.parent.name] as any) === her.parent);
+    if (!parentOk) continue;
+    const [hq, hp] = rest.get(name)!;
+    if (prop === 'quaternion' && track instanceof THREE.QuaternionKeyframeTrack) {
+      inv.copy(src.quaternion).invert();
+      const values = track.values.slice();
+      for (let i = 0; i < values.length; i += 4) q.fromArray(values, i).premultiply(inv).premultiply(hq).toArray(values, i);
+      out.push(new THREE.QuaternionKeyframeTrack(`${her.name}.quaternion`, track.times, values));
+    } else if (prop === 'position' && track instanceof THREE.VectorKeyframeTrack) {
+      const values = track.values.slice();
+      for (let i = 0; i < values.length; i += 3) v.fromArray(values, i).sub(src.position).add(hp).toArray(values, i);
+      out.push(new THREE.VectorKeyframeTrack(`${her.name}.position`, track.times, values));
+    }
+  }
+  return out;
 }
 
 /** mixamo.gd's `align` for avatars: the game rigs' T-pose isn't Mixamo's (forearms and hands ~15°
@@ -383,6 +418,9 @@ export class VrmViewer {
     VRMUtils.combineSkeletons(gltf.scene);
     VRMUtils.rotateVRM0(vrm); // VRM 0.x faces -Z: turn her to face the camera like VRM 1.0
     this.fixed = fixAlpha(vrm.scene);
+    const rest = new Map<string, [THREE.Quaternion, THREE.Vector3]>();
+    vrm.scene.traverse(o => { if ((o as THREE.Bone).isBone) rest.set(o.name, [o.quaternion.clone(), o.position.clone()]); });
+    restOf.set(vrm, rest);
     this.unload();
     this.vrm = vrm; this.url = url;
     this.avatar = avatar;
