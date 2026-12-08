@@ -206,7 +206,7 @@ ignore_apps = ["Flow.Launcher", "NVIDIA App", "Claude", "ChatGPT", "Snipping Too
 # or Raphael Studio -> Vision. Paused in gaming mode. Frames never leave memory; training samples are
 # landmark numbers only (data_dir).
 enabled = false
-camera = 0           # device index (raphael-vision.exe --list)
+camera = 0           # device index or name (raphael-vision.exe --list); Studio → Vision picks one by name
 fps = 30
 ep = "cpu"           # "cuda" puts the two small models on the GPU (CPU is ~16 ms per palm search, 1 thread)
 mirror = true        # selfie view: your right hand moves right on screen
