@@ -15,6 +15,7 @@ const commands: Record<string, Command> = {
   agent: { icon: galley('gpu'), help: 'The chat model and its settings.' },
   vision: { icon: galley('video'), help: 'The webcam: what raphael-vision sees, the hands it tracks and the gestures it recognises.' },
   'vision-toggle': { icon: galley('video'), help: 'Turn the webcam gestures on or off (also in her tray menu). Paused in gaming mode.' },
+  'vision-cameras': { icon: galley('video'), help: 'Look for connected cameras again (after plugging one in).' },
   'vision-record': { icon: galley('run'), help: 'Record landmark samples of the gesture named on the right (no pictures are saved).' },
   'vision-train-sign': { icon: custom('save'), help: 'Train the hand-sign classifier on the recorded samples (in Rust, a few seconds).' },
   'vision-train-motion': { icon: custom('save'), help: 'Train the drawn-shape classifier (point and draw) on the recorded samples.' },

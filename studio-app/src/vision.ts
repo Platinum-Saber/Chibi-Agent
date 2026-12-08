@@ -9,7 +9,7 @@ const BONES: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6
   [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
 
 export function visionTab(shell: Shell): TabUi {
-  let state: Json | null = null;   // vision_state: {vision: {wanted, running, paused_for_game, built, ready}, bindings}
+  let state: Json | null = null;   // vision_state: {vision: {wanted, running, paused_for_game, built, ready, camera, cameras}, bindings}
   let vis: Json | null = null;     // the last vis
   let status = '';                 // recording / training / error line
   let trained: Json | null = null;
@@ -117,12 +117,14 @@ export function visionTab(shell: Shell): TabUi {
       <div class="pane-section"><small>DRAWN SHAPES (POINT AND DRAW)</small>${bars(vis?.motion_probs)}</div>
       <div class="pane-section"><small>EVENTS</small>${log.slice(-12).reverse().map(l => `<div class="tree-row"><span class="label">${escape(l)}</span></div>`).join('') || '<p class="note">Swipe, wave or draw a circle while pointing.</p>'}</div>`;
     // Properties: controls (rebuilt only when what they show changes, so typing isn't lost)
-    const key = JSON.stringify([on, v?.running, v?.built, status, trained, state?.bindings]);
+    const key = JSON.stringify([on, v?.running, v?.built, v?.camera, v?.cameras, status, trained, state?.bindings]);
     if (key !== lastPropsKey && !shell.props.contains(document.activeElement)) {
       lastPropsKey = key;
       const b = (state?.bindings ?? {}) as Record<string, string>;
       shell.props.innerHTML = `<div class="pane-section"><small>CAMERA</small>
         <div class="prop-row"><span>Webcam</span><button class="btn${on ? ' primary' : ''}" data-action="vision-toggle">${on ? 'Turn off' : 'Turn on'}</button></div>
+        <div class="prop-row"><label for="v-camera">Camera</label><select id="v-camera">${camOptions(v?.cameras ?? [], v?.camera ?? '')}</select></div>
+        <div class="prop-row"><span></span><button class="btn" data-action="vision-cameras">Refresh list</button></div>
         <p class="note">Off by default; paused in gaming mode. Also in her tray menu: Webcam gestures.</p></div>
         <div class="pane-section"><small>TEACH A GESTURE</small>
         <div class="prop-row"><label for="v-kind">Kind</label><select id="v-kind"><option value="sign">Hand sign (held still)</option><option value="motion">Shape (point and draw)</option></select></div>
@@ -138,6 +140,10 @@ export function visionTab(shell: Shell): TabUi {
         <div class="prop-row"><span>pinch over her</span><span class="prop-value">pick up, open hand to toss</span></div>
         <div class="prop-row"><span>two hands pinch</span><span class="prop-value">move / resize the window</span></div>
         <div class="prop-row"><span>thumbs up/down</span><span class="prop-value">answers her confirm card</span></div></div>`;
+      shell.props.querySelector<HTMLSelectElement>('#v-camera')?.addEventListener('change', e => {
+        const camera = (e.target as HTMLSelectElement).value;
+        if (camera) void send({ t: 'vision_camera', camera });
+      });
     }
     shell.metrics([
       ['FPS', vis ? Number(vis.fps).toFixed(0) : '—', 'camera to gesture'],
@@ -188,6 +194,7 @@ export function visionTab(shell: Shell): TabUi {
     },
     action(name: string) {
       switch (name) {
+        case 'vision-cameras': void send({ t: 'vision_cameras' }); return true;
         case 'vision-toggle': void send({ t: 'vision_set', on: !state?.vision?.wanted }); return true;
         case 'vision-record': {
           const label = shell.props.querySelector<HTMLInputElement>('#v-label')?.value.trim() ?? '';
@@ -209,4 +216,11 @@ export function visionTab(shell: Shell): TabUi {
       return false;
     },
   };
+}
+
+/** The camera picker: every connected camera, the chosen one selected (kept even if unplugged). */
+function camOptions(cameras: string[], current: string): string {
+  const list = current && !cameras.includes(current) ? [...cameras, current] : cameras;
+  if (!list.length) return '<option value="">No camera found</option>';
+  return list.map(c => `<option value="${escape(c)}"${c === current ? ' selected' : ''}>${escape(c)}${cameras.includes(c) ? '' : ' (not connected)'}</option>`).join('');
 }
