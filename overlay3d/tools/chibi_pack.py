@@ -2,7 +2,8 @@
 
     uv run --no-project --with numpy --with pillow python overlay3d/tools/chibi_pack.py RENDERS PACK --shared CASUAL_COAT
 
-Each shot gets a drawn silhouette line and the 1024 x 1536 canvas. Also written: gaze-map.json (her
+Each shot gets a drawn silhouette line and the 1024 x 1536 canvas, saved at the 760 px height the overlay
+keeps (pack.json's canvas_h says what canvas that stands for). Also written: gaze-map.json (her
 eye rectangles, measured), walk.json and cycle.json (each frame's sole offset, measured). --shared is
 Raphael's own pack, whose effects, slime seat and orb every character uses.
 """
@@ -16,6 +17,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 CANVAS = (1024, 1536)
+STORED = (507, 760)    # sprites.py's STORE_H
+UP = CANVAS[1] / STORED[1]
 LINE = 3               # canvas px of silhouette line
 INK = (33, 26, 43)
 FLOOR = 1508           # the canvas row her soles stand on
@@ -30,12 +33,12 @@ def reach(src):
     return max(w / 2 - x0, x1 - w / 2) / 1.5
 
 
-def draw(src, dst, scale):
-    """One shot: `scale` x the canvas's size about her feet, with an ink line round it.
+def draw(src, dst, scale, foot):
+    """One shot: `scale` x the canvas's size about her soles (`foot`: their row in the
+    render), with an ink line round it.
     Returns its lowest solid row and whether it's cut off."""
     im = Image.open(src).convert("RGBA")
     w, h = CANVAS[0] * 1.5 / scale, CANVAS[1] * 1.5 / scale  # what of the render the canvas shows
-    foot = im.height * FLOOR / CANVAS[1]
     x, y = im.width / 2 - w / 2, foot - h * FLOOR / CANVAS[1]
     im = im.transform((round(w), round(h)), Image.AFFINE, (1, 0, x, 0, 1, y), Image.NEAREST)
     a = np.asarray(im).astype(np.float32)
@@ -45,14 +48,16 @@ def draw(src, dst, scale):
     line = np.asarray(alpha.filter(ImageFilter.MaxFilter(2 * LINE + 1)).filter(ImageFilter.GaussianBlur(.9))).astype(np.float32)
     cover = np.maximum(line, im[..., 3])
     rgb = im[..., :3] + np.array(INK) * (cover - im[..., 3])[..., None] / 255
-    out = np.dstack([rgb * 255 / np.maximum(cover, 1)[..., None], cover]).clip(0, 255).round().astype(np.uint8)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    # 256 colours (dithered): a quarter of the size, and unseen once the overlay halves her
+    out = np.stack([np.asarray(Image.fromarray(c.astype(np.float32)).resize(STORED, Image.LANCZOS))
+                    for c in (*rgb.transpose(2, 0, 1), cover)], 2).clip(0, 255)
+    out[..., :3] *= 255 / np.maximum(out[..., 3:], 1)
+    out = out.clip(0, 255).round().astype(np.uint8)
     out[out[..., 3] < 3] = 0
-    Image.fromarray(out).quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG).convert("RGBA").save(dst, compress_level=9)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(out).save(dst, compress_level=9)
     solid = out[..., 3] > 128
     edge = solid[:, [0, -1]].any() or solid[0].any()
-    return int(np.nonzero(solid.any(1))[0].max()), bool(edge)
+    return round(np.nonzero(solid.any(1))[0].max() * UP), bool(edge)
 
 
 def rgb(path):
@@ -70,10 +75,10 @@ def gaze(pack):
     for p in looks.values():
         moved |= np.abs(rgb(p) - base).max(2) > 40
     shutil.copyfile(pack / "expressions/neutral.png", pack / "gaze/eyes_look_center.png")
-    mid, rects = CANVAS[0] // 2, []
-    for x0, x1 in ((0, mid), (mid, CANVAS[0])):
+    mid, rects = STORED[0] // 2, []
+    for x0, x1 in ((0, mid), (mid, STORED[0])):
         ys, xs = np.nonzero(moved[:, x0:x1])
-        lo, hi = np.percentile(xs, [.5, 99.5]) + x0, np.percentile(ys, [.5, 99.5])
+        lo, hi = (np.percentile(xs, [.5, 99.5]) + x0) * UP, np.percentile(ys, [.5, 99.5]) * UP
         rects.append([int(lo[0]) - 6, int(hi[0]) - 6, int(lo[1] - lo[0]) + 12, int(hi[1] - hi[0]) + 12])
     states = [{"x": 0, "y": 0, "file": "gaze/eyes_look_center.png"}]
     states += [{"x": x, "y": y, "file": f"gaze/eyes_look_{d}.png"} for d, (x, y) in LOOKS.items()]
@@ -96,9 +101,12 @@ def main():
     rel = [p.relative_to(o.renders) for p in shots]
     with ThreadPoolExecutor(4) as ex:
         scale = min(1.0, (CANVAS[0] / 2 - 2 * LINE - 2) / max(ex.map(reach, shots)))  # one for all: they line up
-        done = dict(zip([r.as_posix() for r in rel], ex.map(lambda r: draw(o.renders / r, o.pack / r, scale), rel)))
+        foot = Image.open(o.renders / "expressions/neutral.png").getchannel("A").getbbox()[3] + LINE * 1.5
+        done = dict(zip([r.as_posix() for r in rel],
+                        ex.map(lambda r: draw(o.renders / r, o.pack / r, scale, foot), rel)))
     print(o.pack, f"scale {scale:.2f},", len(done), "drawings; cut off at an edge:", [k for k, v in done.items() if v[1]] or "none")
     shutil.copyfile(o.pack / "expressions/neutral.png", o.pack / "poses/idle.png")
+    write(o.pack / "pack.json", {"version": 1, "canvas_h": CANVAS[1]})
     gaze(o.pack)
     sets = [(o.pack / "walk-cycle", "walk.json", 125, {"facing": "left", "head_lock": False})]
     sets += [(d, "cycle.json", 200, {}) for d in sorted((o.pack / "dance-cycles").glob("type-*"))]

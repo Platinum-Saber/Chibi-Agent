@@ -4,10 +4,10 @@
 
 Raphael is a desktop companion for Windows that runs entirely on your PC. She lives on your taskbar as a chibi, talks with you by voice or text, remembers what you tell her, reads your calendar and mail when you ask, looks at your screen on request, and uses desktop tools (always asking before anything with side effects).
 
-Current version: **0.2.0** ([changelog](CHANGELOG.md)).
+Current version: **0.2.1** ([changelog](CHANGELOG.md)).
 
 ## Install
-1. Download `Raphael-0.2.0-setup.exe` from the [Releases page](https://github.com/Platinum-Saber/Chibi-Agent/releases) and run it. It isn't code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
+1. Download `Raphael-0.2.1-setup.exe` from the [Releases page](https://github.com/Platinum-Saber/Chibi-Agent/releases) and run it. It isn't code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
 2. Leave **"Download her models now"** ticked. Setup opens a console and:
    - builds her Python environments (uv brings its own Python 3.12);
    - installs [Ollama](https://ollama.com) with winget if it isn't there, then pulls `qwen3.5:4b` and `nomic-embed-text` and builds `qwen3.5-text:4b` from `qwen3.5:4b` (the same model without its vision part: she uses it for everyday chat, and `qwen3.5:4b` only when she reads the screen or an image);
@@ -36,6 +36,8 @@ Current version: **0.2.0** ([changelog](CHANGELOG.md)).
 | Voice | Kokoro (54 preset voices, Customize → Voice) | a custom F5-TTS voice: [docs/custom-voice.md](docs/custom-voice.md) |
 | 3D body | five characters: Vita, Victoria, Shibu, Kit, Singer ([credits](packaging/characters.json)) | your own VRM: [docs/add-3d-model.md](docs/add-3d-model.md) |
 | Panel font | system fonts | Customize → Look → Add font file |
+
+<p align="center"><img src="docs/media/characters.png" alt="The chibi drawings of Vita, Victoria, Shibu, Kit and Singer" width="760"></p>
 
 Tray → Outfit wears one of the 3D characters, or its chibi drawings ("Kit chibi"); Switch to 2D art / 3D model goes between the two. In the chibi outfit she stays in her chibi form unless you add a `raphael.vrm`: the task panel and confirm buttons show beside the chibi.
 

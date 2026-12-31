@@ -241,6 +241,7 @@ class Pack:
         self.svgs: dict[str, QSvgRenderer] = {}
         self._mouth: QRect | None = None
         self._patches: dict[str, QImage | None] = {}
+        self.canvas_h = self._load_canvas_h()
         neutral = self.get(NEUTRAL)
         if neutral is None:
             raise FileNotFoundError(f"sprite pack has no {NEUTRAL}.png: {self.root}")
@@ -351,7 +352,7 @@ class Pack:
             log.warning("walk set %s: missing frames", self.walk_dir)
             self._walk_src = []
             return
-        canvas_h = float(src_imgs[0].height())
+        canvas_h = self.canvas_h or float(src_imgs[0].height())
         kk = STORE_H / canvas_h
         imgs = [im.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
                 .convertToFormat(QImage.Format.Format_ARGB32) for im in src_imgs]
@@ -364,7 +365,7 @@ class Pack:
         n = len(arrs)
         ref_scarf = _scarf_top(ref)
         ref_seam = ref_scarf if ref_scarf is not None else HEAD_SEAM * kk
-        keep = _distinct_steps(arrs, [dy * kk for _, _, dy, _ in self._walk_src])
+        keep = _distinct_steps(arrs, [dy * kk for _, _, dy, _ in self._walk_src]) if self._head_lock else list(range(n))
         if len(keep) < n:
             log.info("walk %s: dropped near-duplicate frames %s", self.walk_dir.name,
                      [i + 1 for i in range(n) if i not in keep])
@@ -420,6 +421,14 @@ class Pack:
         self.sequences = {**self.sequences, "Walk": Seq(tuple((k, total / n) for k in built), walk.loop,
                                                        walk.effect, walk.prop, walk.drawn_left, walk.seat)}
 
+    def _load_canvas_h(self) -> float | None:
+        """pack.json's `canvas_h`: the canvas its images stand for when they are saved smaller (at
+        STORE_H already); None: each image is its own canvas."""
+        try:
+            return float(json.loads((self.root / "pack.json").read_text(encoding="utf-8"))["canvas_h"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def _load_gaze(self) -> tuple[dict[tuple[int, int], str], list[QRectF], float]:
         """(x, y) direction -> image key, the eye rectangles (canvas px), the centre dead zone."""
         try:
@@ -469,13 +478,18 @@ class Pack:
             k = STORE_H / h
             b = b or (0, 0, w, h)
             small = img.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
+            if self.canvas_h:  # bounds were measured on the saved size: to canvas px
+                k, up = STORE_H / self.canvas_h, self.canvas_h / h
+                b, head = tuple(v * up for v in b), tuple(v * up for v in head) if head else None
             return Sprite(small.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied), k, b[3], b[1],
                           tuple(map(float, b)), head)
         img = QImage(str(path))
         if img.isNull():
             log.warning("sprite pack: missing %s", key)
             return None
-        return self._make(img, figure)
+        if self.canvas_h:
+            img = img.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
+        return self._make(img, figure, self.canvas_h)
 
     @staticmethod
     def _make(img: QImage, figure: bool = True, canvas_h: float | None = None) -> Sprite:

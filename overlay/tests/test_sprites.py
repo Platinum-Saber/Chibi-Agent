@@ -205,6 +205,21 @@ def test_near_duplicate_walk_frames_are_dropped(pack):
     assert len(walk.frames) == 2 and walk.length == pytest.approx(0.375)  # the copy is gone, the cycle keeps its time
 
 
+@pytest.mark.parametrize("rust", [True, False])
+def test_a_pack_saved_small_measures_like_its_canvas(tmp_path, monkeypatch, rust):
+    if not rust:
+        monkeypatch.setattr(sprites, "_rs_decode", None)
+    full, small = tmp_path / "full" / "v01", tmp_path / "small" / "v01"
+    _png(full, "expressions/neutral", 1400, 1024, 1536)
+    big = QImage(str(full / "expressions/neutral.png"))
+    (small / "expressions").mkdir(parents=True)
+    big.scaledToHeight(sprites.STORE_H, Qt.TransformationMode.SmoothTransformation).save(str(small / "expressions/neutral.png"))
+    (small / "pack.json").write_text('{"canvas_h": 1536}', encoding="utf-8")
+    a, b = sprites.Pack(full), sprites.Pack(small)
+    assert b.canvas == pytest.approx(a.canvas, abs=2) and b.feet == pytest.approx(a.feet, abs=3)
+    assert b.get(sprites.NEUTRAL).k == a.get(sprites.NEUTRAL).k
+
+
 def test_head_lock_off_leaves_each_walk_frame_as_drawn(pack):
     _walk_pack(pack)
     f = pack / "walk-cycle" / "walk.json"

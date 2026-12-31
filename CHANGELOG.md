@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.2.1 (2027-01-01)
 - The five 3D characters have chibi drawings too: Vita, Victoria, Shibu, Kit and Singer (tray → Outfit → "Kit chibi" and so on). Each set has the moods, blinks, lip sync, walk, dances and poses Raphael's own chibi has, and Vita, Victoria and Shibu follow the cursor with their eyes. Their serious form is their 3D model.
 - "Switch to 2D art" and "Switch to 3D model" stay with the character she's wearing.
 
