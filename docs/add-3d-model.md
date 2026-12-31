@@ -43,3 +43,12 @@ Without extra files she uses simple built-in motions. Better ones come from [Mix
 
 ## Troubleshooting
 `%LOCALAPPDATA%\ChibiAgent\logs\godot3d.log` is the renderer's log, and `overlay.log` says when an outfit is skipped ("model not found") or when the renderer couldn't start (she then goes back to the 2D body).
+
+## Chibi drawings
+A character's 2D chibi (a sprite pack, like Raphael's casual coat) is made from its VRM in three steps. The packs live outside git, in `ChibiAgent\models\chibi\<id>\v01`; `packaging\build.ps1` ships them as `assets\chibi\<id>\v01`.
+
+1. `uv run --no-project --with numpy python overlay3d/tools/chibify.py <id>.vrm overlay3d/models/chibi/<id>.vrm` gives the model chibi proportions: a big head, short limbs, bigger eyes. Import it: `Godot --headless --path overlay3d --import`.
+2. `Godot --path overlay3d --fixed-fps 60 --disable-vsync res://tools/chibi_sprites.tscn -- --model=res://models/chibi/<id>.vrm --out=<renders>` poses it and draws every shot in two flat tones with ink lines. The poses and faces are listed in `_shots()`; `--only=poses/wave,expressions/happy` draws just those.
+3. `uv run --no-project --with numpy --with pillow python overlay3d/tools/chibi_pack.py <renders> <pack> --shared <casual-coat pack>` fits and outlines them, and measures the eye boxes and foot positions. The effects, orb and slime seat come from the casual-coat pack.
+
+Then add an outfit named `<id>-chibi` (see `kit-chibi` in `config.toml`). Models whose eyes are painted on (Kit, Singer) get no eye follow.

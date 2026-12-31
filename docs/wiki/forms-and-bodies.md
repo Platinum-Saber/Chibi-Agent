@@ -13,6 +13,8 @@ Three ideas, often mixed up:
 | `chibi` (the start outfit) | the casual-coat art (sprite pack) | the 3D Raphael (`godot:overlay3d#raphael.vrm`) | 2D |
 | `raphael` | the 3D Raphael | the same model | 3D |
 | `rimuru` | the 3D Rimuru | the same model | 3D |
+| `vita`, `victoria`, `shibu`, `kit`, `singer` (v0.2.0) | the 3D character | the same model | 3D |
+| `vita-chibi` … `singer-chibi` (v0.2.1) | the character's drawings (sprite pack) | its 3D model | 2D |
 
 `[overlay] bodies = { 2d = "chibi", 3d = "raphael" }` says which outfit each body wears when Saber switches.
 
@@ -24,7 +26,7 @@ Three ideas, often mixed up:
 <img src="media/switch-body.gif" height="260" alt="Switching between the 2D chibi and the 3D body behind the feather and glyph puff">
 
 - **Where:** the tray item's label follows the current body ("Switch to 2D art" while she's 3D). It's greyed out when there's no outfit for the other body. Customize → Look → Body does the same.
-- **Which outfit:** `Stage.switch_body` wears the last outfit of the other body worn this session (for example, back to the Rimuru variant), else `[overlay] bodies`, else the first outfit of that body.
+- **Which outfit:** `Stage.switch_body` wears the same character's other body when there is one (`kit` ↔ `kit-chibi`), else the last outfit of the other body worn this session (for example, back to the Rimuru variant), else `[overlay] bodies`, else the first outfit of that body.
 - **Remembered:** the choice is saved as her outfit in `character.toml`, so she starts in it next time.
 - **How it looks:** the same puff as an outfit change, with no change of form (below).
 - **If the 3D renderer can't start:** she's put straight back in the 2D body (`Stage.body_failed`) and the agent hears about it in `outfit_state`.

@@ -252,6 +252,7 @@ class Pack:
         self.walk_dir: Path | None = None
         self._walk_src: list = []
         self._walk_anchor = 1508.0
+        self._head_lock = True  # walk.json "head_lock": false = don't put frame 01's head on the others
         self.dance_dirs: list[Path] = []
         self.use_walk()
         if background:  # every pose now, off the drawing thread: first use doesn't stall a frame
@@ -334,6 +335,7 @@ class Pack:
             log.warning("walk set %s unreadable: %s", pick, e)
             return
         self.walk_dir, self._walk_src, self._walk_anchor = pick, src, ay
+        self._head_lock = bool(w.get("head_lock", True))
         frames = tuple((f"{WALK_LOCK}{i}", sec) for i, (_, _, _, sec) in enumerate(src))
         left = "left" in str(w.get("facing", "left")).split(";")[0]
         self.sequences["Walk"] = Seq(frames, loop=bool(w.get("loop", True)), drawn_left=left)
@@ -357,6 +359,8 @@ class Pack:
                 [:, :im.width()].astype(np.float32) for im in imgs]
         heads = [_head(a[:, :, 3].astype(np.uint8)) for a in arrs]
         ref, rh = arrs[0], heads[0]
+        if not self._head_lock:
+            rh = None  # one model drew every frame: her own head stays on each
         n = len(arrs)
         ref_scarf = _scarf_top(ref)
         ref_seam = ref_scarf if ref_scarf is not None else HEAD_SEAM * kk
@@ -372,6 +376,8 @@ class Pack:
         # the body: half planted on its support sole, half its own head on the even bob (canvas px down)
         drops =[round(WALK_PLANT * dy + (1 - WALK_PLANT) * ((tops[0] - top) / kk + up))
                  for top, up, (_, _, dy, _) in zip(tops, ups, src)]
+        if not self._head_lock:
+            drops = [dy for _, _, dy, _ in src]  # her soles on the floor, and nothing else moved
         built, anchors = {}, {}
         for i, (a, h, (_, dx, _, _)) in enumerate(zip(arrs, heads, src)):
             out = a

@@ -27,7 +27,7 @@ from chibi_shared import paths
 from .character import FILE_NAME, Character, VoiceSettings, apply_to_map, save as save_character
 from .core_fx import CoreFX
 from .env import Ground, MediaWatcher
-from .outfits import Wardrobe
+from .outfits import CHIBI_OF, Wardrobe
 from .sounds import Sfx, reaction_for
 from .wheel import PoseWheel, poses_from
 
@@ -539,9 +539,13 @@ class Stage:
         return self.wardrobe.outfits[self.outfit].body
 
     def other_body_outfit(self) -> str | None:
-        """The outfit to wear for the other body: the last one worn of that kind this session (e.g.
-        her ruby-eyed 3D variant), else [overlay.bodies], else the first of that kind."""
+        """The outfit to wear for the other body: the same character's (`kit` <-> `kit-chibi`), else
+        the last one worn of that kind this session (e.g. her ruby-eyed 3D variant), else
+        [overlay.bodies], else the first of that kind."""
         want = "2d" if self.body == "3d" else "3d"
+        twin = self.outfit.removesuffix(CHIBI_OF) if self.outfit.endswith(CHIBI_OF) else self.outfit + CHIBI_OF
+        if twin in self.wardrobe.outfits and self.wardrobe.outfits[twin].body == want:
+            return twin
         name = self._last_of.get(want) or self.bodies.get(want)
         if name in self.wardrobe.outfits and self.wardrobe.outfits[name].body == want:
             return name

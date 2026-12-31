@@ -22,6 +22,7 @@ from .vector import PREFIX as VECTOR
 log = logging.getLogger(__name__)
 FORMS = ("chibi", "serious")
 LEGACY = "default"
+CHIBI_OF = "-chibi"  # `kit-chibi`: the drawings of the 3D character in outfit `kit`
 AVATAR = "avatar-"  # outfits made from <overlay3d>/models/avatars/avatars.json
 AVATARS = Path("models") / "avatars" / "avatars.json"
 

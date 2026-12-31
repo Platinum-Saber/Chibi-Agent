@@ -134,10 +134,24 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#vita.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.vita-chibi]
+# Vita as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\vita\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#vita.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [overlay.outfits.victoria]
 # Victoria Rubin, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
 chibi_rig = 'godot:overlay3d#victoria.vrm'
 chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#victoria.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.victoria-chibi]
+# Victoria Rubin as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\victoria\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
 serious_rig = 'godot:overlay3d#victoria.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
@@ -148,6 +162,13 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#shibu.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.shibu-chibi]
+# Darkness Shibu as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\shibu\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#shibu.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [overlay.outfits.kit]
 # Kit, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
 chibi_rig = 'godot:overlay3d#kit.vrm'
@@ -155,10 +176,24 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#kit.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.kit-chibi]
+# Kit as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\kit\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#kit.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [overlay.outfits.singer]
 # Singer, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
 chibi_rig = 'godot:overlay3d#singer.vrm'
 chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#singer.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.singer-chibi]
+# Singer as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\singer\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
 serious_rig = 'godot:overlay3d#singer.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 

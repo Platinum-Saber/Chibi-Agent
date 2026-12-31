@@ -68,6 +68,14 @@ foreach ($sib in Get-ChildItem $packParent -Directory | Where-Object { $_.FullNa
 }
 if ($LASTEXITCODE -ge 8) { throw "copying the sprite pack failed" }
 
+# The characters' chibi drawings (overlay3d\tools\chibi_sprites.gd), kept in ChibiAgent\models\chibi
+foreach ($c in $characters) {
+    $src = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\chibi\$($c.id)\v01"
+    if (-not (Test-Path "$src\expressions\neutral.png")) { throw "no chibi drawings at $src (docs\add-3d-model.md, Chibi drawings)" }
+    robocopy $src "$Stage\assets\chibi\$($c.id)\v01" /E /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying the drawings of $($c.id) failed" }
+}
+
 # 3. Tools she runs: uv (sets up Python) and Godot (the 3D body)
 New-Item -ItemType Directory -Force "$Stage\bin", "$Stage\godot" | Out-Null
 $uv = (Get-Command uv).Source

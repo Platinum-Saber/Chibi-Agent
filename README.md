@@ -37,7 +37,7 @@ Current version: **0.2.0** ([changelog](CHANGELOG.md)).
 | 3D body | five characters: Vita, Victoria, Shibu, Kit, Singer ([credits](packaging/characters.json)) | your own VRM: [docs/add-3d-model.md](docs/add-3d-model.md) |
 | Panel font | system fonts | Customize → Look → Add font file |
 
-Tray → Outfit wears one of the 3D characters. In the chibi outfit she stays in her chibi form unless you add a `raphael.vrm`: the task panel and confirm buttons show beside the chibi.
+Tray → Outfit wears one of the 3D characters, or its chibi drawings ("Kit chibi"); Switch to 2D art / 3D model goes between the two. In the chibi outfit she stays in her chibi form unless you add a `raphael.vrm`: the task panel and confirm buttons show beside the chibi.
 
 ## Privacy
 Everything runs locally. Nothing leaves the PC except the Google Calendar/Gmail reads you sign in to (read-only), web searches you ask for, and model downloads. Memory, chats and settings are in `%APPDATA%\ChibiAgent`; logs in `%LOCALAPPDATA%\ChibiAgent\logs`. Uninstalling keeps them.

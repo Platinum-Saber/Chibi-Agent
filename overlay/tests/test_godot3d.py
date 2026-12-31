@@ -1,4 +1,5 @@
 """Her 3D body: frames for the Godot renderer, hull hit tests, the renderer link, the body switch."""
+import dataclasses
 import re
 import subprocess
 import sys
@@ -278,6 +279,16 @@ def test_switch_to_3d_and_back_keeps_one_form(st):
 def test_switch_falls_back_to_the_first_outfit_of_the_other_body(st):
     st.bodies = {}
     assert st.other_body_outfit() == "teen_3d"
+
+
+def test_a_character_switches_to_its_own_drawings_and_back(st):
+    w = st.wardrobe
+    twin = dataclasses.replace(w.outfits["casual_coat"], name="ruby_3d-chibi")
+    st.wardrobe = outfits.Wardrobe(w.current, {**w.outfits, twin.name: twin})
+    st.outfit = "ruby_3d"
+    assert st.other_body_outfit() == "ruby_3d-chibi"  # not casual_coat, the 2D default
+    st.outfit = "ruby_3d-chibi"
+    assert st.other_body_outfit() == "ruby_3d"  # not teen_3d, the 3D default
 
 
 def test_a_3d_body_that_cant_start_goes_back_to_2d(st):

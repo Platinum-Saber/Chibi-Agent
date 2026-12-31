@@ -88,7 +88,12 @@ def test_repo_config_parses():
     w = outfits.parse(cfg)
     assert w.current in w.names and {n for n in w.names if not n.startswith(outfits.AVATAR)} == {
         "chibi", "rimuru", "raphael", "rimuru-shortsleevs", "raphael-casual",
-        "vita", "victoria", "shibu", "kit", "singer"}
+        "vita", "victoria", "shibu", "kit", "singer",
+        "vita-chibi", "victoria-chibi", "shibu-chibi", "kit-chibi", "singer-chibi"}
+    for name in ("vita", "victoria", "shibu", "kit", "singer"):  # each has a 2D twin whose serious form is itself
+        twin = w.outfits[name + outfits.CHIBI_OF]
+        assert twin.body == "2d" and w.outfits[name].body == "3d"
+        assert twin.rigs["serious"] == w.outfits[name].rigs["chibi"]
     for o in w.outfits.values():
         o.load_maps(PKG)
 

@@ -205,6 +205,16 @@ def test_near_duplicate_walk_frames_are_dropped(pack):
     assert len(walk.frames) == 2 and walk.length == pytest.approx(0.375)  # the copy is gone, the cycle keeps its time
 
 
+def test_head_lock_off_leaves_each_walk_frame_as_drawn(pack):
+    _walk_pack(pack)
+    f = pack / "walk-cycle" / "walk.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "head_lock": False}), encoding="utf-8")
+    p = sprites.Pack(pack)
+    k = [f"{sprites.WALK_LOCK}{i}" for i in range(2)]
+    assert [round(p.get(x).top) for x in k] == [80, 70]  # each as drawn
+    assert p.anchors[k[0]] == (0, 140) and p.anchors[k[1]] == (2, 130)  # soles on the anchor row, no bob
+
+
 def test_pack_without_walk_json_keeps_the_built_in_walk(pack):
     assert sprites.Pack(pack).sequences["Walk"] == sprites.SEQUENCES["Walk"]
 

@@ -153,7 +153,7 @@ class Tray:
         o = self.outfit_menu
         o.clear()
         for name in self.stage.wardrobe.names:
-            a = self._action(o, name.capitalize(), lambda _=False, n=name: self.stage.request_outfit(n), True)
+            a = self._action(o, name.replace("-", " ").capitalize(), lambda _=False, n=name: self.stage.request_outfit(n), True)
             a.blockSignals(True)
             a.setChecked(name == self.stage.outfit)
             a.blockSignals(False)
