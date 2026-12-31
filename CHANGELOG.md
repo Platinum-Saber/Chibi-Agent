@@ -27,7 +27,7 @@ Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 
 ### Bodies
 - Five 3D characters ship with Raphael: Vita, Victoria, Shibu, Kit and Singer (tray → Outfit). Credits and licences: `docs/add-3d-model.md`.
-- Characters without a face for a mood borrow a milder one they have, so angry, surprised and relaxed still show.
+- Characters without a face for a mood borrow one they have, so angry, surprised and relaxed still show.
 - Avatars: 49 extra 3D bodies (the first 4 personas of each Rise of Eros family) can be worn from Raphael Studio → Avatars ("Avatar selection"). Each one idles with its own game idles and does everything else with her Mixamo clips. They're personal-use conversions made on Saber's machine (`overlay3d/tools/import_avatars.ps1`); none ship with Raphael. Their skin and hair use the game's own shading (skin LUT and translucency, Kajiya-Kay hair highlights) under GAA's studio light, on the desktop and in the studio preview.
 - The overlay and the 3D renderer draw at 30 fps while she's calm and at 60 fps while she moves (5 fps while the 3D window is hidden). The overlay no longer repaints its window while there's nothing in it to draw, and stays vsync-paced while she's carried, turned, thrown or falling.
 - The 3D body's coat clearance costs 0.3 ms a frame instead of 2.6–2.9 ms.

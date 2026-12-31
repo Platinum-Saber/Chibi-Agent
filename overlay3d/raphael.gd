@@ -88,6 +88,8 @@ func attach(m: Node3D, keyed := false, clearance_enabled := true) -> void:
 	_fix_alpha(m)
 	if avatar != "":  # GAA's skin and hair shaders, from the avatar's shading sidecar
 		AvatarShading.apply(m, avatar)
+	else:
+		_fill_light(m)
 	load_sources(keyed)
 	coat_clearance = CoatClearance.new()
 	if not coat_clearance.setup(skeleton, model):
@@ -154,6 +156,24 @@ func _fix_alpha(m: Node3D) -> void:
 			print("RAPHAEL3D unlit alpha-cut material: ", mat.resource_name)
 
 
+## A plain PBR model (Kit) under the scene's single key light: its shaded side would be black, since
+## there's no ambient. Let it give back part of its own colour, as the toon models' shade colour does.
+func _fill_light(m: Node3D) -> void:
+	for mesh in m.find_children("*", "MeshInstance3D", true, false):
+		for s in mesh.mesh.get_surface_count():
+			var mat := mesh.mesh.surface_get_material(s) as StandardMaterial3D
+			if mat == null or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED or mat.emission_enabled:
+				continue
+			mat.emission_enabled = true
+			mat.emission = Color.BLACK if mat.albedo_texture else mat.albedo_color
+			mat.emission_texture = mat.albedo_texture
+			mat.emission_energy_multiplier = FILL
+			mat.albedo_color = mat.albedo_color.darkened(FILL * 0.5)
+
+
+const FILL := 0.45
+
+
 func _read_expressions(m: Node3D) -> void:
 	var player: AnimationPlayer = m.get_node_or_null("AnimationPlayer")
 	if player == null:
@@ -216,9 +236,9 @@ static func _shape_ending(mesh: MeshInstance3D, ending: String) -> int:
 	return -1
 
 
-## Moods the model has no shape for borrow a weaker one it has, so her face still moves
+## Moods the model has no shape for borrow one it has, so her face still moves
 ## (the Almighty models have only happy and sad): [mood, borrowed, how much of it].
-const STAND_INS := [["smile", "happy", 0.45], ["relaxed", "happy", 0.3], ["angry", "sad", 0.6],
+const STAND_INS := [["smile", "happy", 1.0], ["relaxed", "happy", 0.12], ["angry", "sad", 0.6],
 		["surprised", "oh", 0.6]]
 
 
