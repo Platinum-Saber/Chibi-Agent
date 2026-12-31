@@ -1,6 +1,18 @@
-# Add a 3D model (her serious form and the Rimuru / Raphael outfits)
+# Add a 3D model
 
-Raphael's 3D body is drawn by Godot (shipped with the app), but **no 3D model ships**: the models used during development can't be redistributed. Without one she stays in her chibi form. With one:
+Raphael ships with five 3D characters. Tray → **Outfit** picks one:
+
+| Outfit | Character | By | Licence |
+|---|---|---|---|
+| `vita` | Vita | VRoid Project (pixiv) | CC0 1.0 |
+| `victoria` | Victoria Rubin | VRoid Project (pixiv) | CC0 1.0 |
+| `shibu` | Darkness Shibu | VRoid Project (pixiv) | CC0 1.0 |
+| `kit` | Kit | [Almighty](https://almighty.you), made with AI | free to use, change and pass on; credit Almighty; no sexual or violent content |
+| `singer` | Singer | [Almighty](https://almighty.you), made with AI | same as Kit |
+
+Sources and checksums: `packaging/characters.json`.
+
+You can also add your own. The models used during development can't be redistributed, so these two names are free for yours:
 - `raphael.vrm` becomes her **serious form**: she transforms from the chibi into it for work, alerts and "serious mode", and it's the **Raphael** outfit;
 - `rimuru.vrm` is the **Rimuru** outfit.
 
@@ -19,7 +31,7 @@ Restart Raphael (tray → Restart agent). The first start with a new model takes
 
 ## 3. Use it
 - Tray → **Switch to 3D model** (or Customize → Look) wears it full-time; **Switch to 2D art** goes back.
-- Tray → **Outfit** picks Rimuru or Raphael.
+- Tray → **Outfit** picks any 3D character whose file is there.
 - In the chibi outfit she turns into the 3D Raphael when she works; say "chibi mode" / "serious mode" to stay in one form.
 - Middle-drag turns her; Customize → Look sets her height and walking pace.
 

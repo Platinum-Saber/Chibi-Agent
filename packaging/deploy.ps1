@@ -42,6 +42,7 @@ foreach ($m in "raphael.vrm", "rimuru.vrm") {
     $icon = [IO.Path]::ChangeExtension($src, ".png")  # her card in Studio → Avatars
     if (Test-Path $icon) { Copy-Item $icon "$Dest\overlay3d\models\" -Force }
 }
+Copy-Item "$Stage\overlay3d\models\*" "$Dest\overlay3d\models\" -Force  # the characters that ship with her
 robocopy $Anims "$Dest\overlay3d\anims" /E /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "copying the motions failed" }
 # Avatars from overlay3d\tools\import_avatars.ps1 (VRMs, portraits, avatars.json), when converted

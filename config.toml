@@ -127,6 +127,41 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#raphael-casual.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.vita]
+# Vita, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#vita.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#vita.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.victoria]
+# Victoria Rubin, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#victoria.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#victoria.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.shibu]
+# Darkness Shibu, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#shibu.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#shibu.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.kit]
+# Kit, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#kit.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#kit.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.singer]
+# Singer, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#singer.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#singer.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [memory_relief]
 # When physical RAM stays at or above `threshold` % (two samples in a row), she gives memory
 # back, cheapest first: F5 if it is loaded and she has been quiet, her Ollama model, working-set

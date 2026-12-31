@@ -186,6 +186,7 @@ func _read_expressions(m: Node3D) -> void:
 			_weight[key] = 0.0
 			_target[key] = 0.0
 	_add_smile()
+	_add_stand_ins()
 	print("RAPHAEL3D expressions: ", ", ".join(_binds.keys()))
 
 
@@ -197,7 +198,7 @@ func _add_smile() -> void:
 	var face: MeshInstance3D = _binds["happy"][0][0]
 	var binds := []
 	for shape in ["Fcl_BRW_Joy", "Fcl_MTH_Joy"]:
-		var idx := face.find_blend_shape_by_name(shape)
+		var idx := _shape_ending(face, shape)
 		if idx >= 0:
 			binds.append([face, idx, 1.0])
 			_shapes["%d:%d" % [face.get_instance_id(), idx]] = [face, idx]
@@ -205,6 +206,29 @@ func _add_smile() -> void:
 		_binds["smile"] = binds
 		_weight["smile"] = 0.0
 		_target["smile"] = 0.0
+
+
+## A shape by the end of its name: VRoid's beta exports prefix them ("Face.M_F00_000_00_Fcl_BRW_Joy").
+static func _shape_ending(mesh: MeshInstance3D, ending: String) -> int:
+	for i in mesh.mesh.get_blend_shape_count():
+		if String(mesh.mesh.get_blend_shape_name(i)).ends_with(ending):
+			return i
+	return -1
+
+
+## Moods the model has no shape for borrow a weaker one it has, so her face still moves
+## (the Almighty models have only happy and sad): [mood, borrowed, how much of it].
+const STAND_INS := [["smile", "happy", 0.45], ["relaxed", "happy", 0.3], ["angry", "sad", 0.6],
+		["surprised", "oh", 0.6]]
+
+
+func _add_stand_ins() -> void:
+	for s in STAND_INS:
+		if _binds.has(s[0]) or not _binds.has(s[1]):
+			continue
+		_binds[s[0]] = _binds[s[1]].map(func(b): return [b[0], b[1], b[2] * s[2]])
+		_weight[s[0]] = 0.0
+		_target[s[0]] = 0.0
 
 
 ## The clip_sources.cfg in use: the studio's copy in %APPDATA%\ChibiAgent, else the shipped one.

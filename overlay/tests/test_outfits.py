@@ -87,7 +87,8 @@ def test_repo_config_parses():
     cfg = tomllib.loads((PKG.parent / "config.toml").read_text(encoding="utf-8"))["overlay"]
     w = outfits.parse(cfg)
     assert w.current in w.names and {n for n in w.names if not n.startswith(outfits.AVATAR)} == {
-        "chibi", "rimuru", "raphael", "rimuru-shortsleevs", "raphael-casual"}
+        "chibi", "rimuru", "raphael", "rimuru-shortsleevs", "raphael-casual",
+        "vita", "victoria", "shibu", "kit", "singer"}
     for o in w.outfits.values():
         o.load_maps(PKG)
 

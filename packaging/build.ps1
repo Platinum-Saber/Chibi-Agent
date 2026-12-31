@@ -37,9 +37,26 @@ foreach ($f in $files) {
 }
 New-Item -ItemType Directory -Force "$Stage\overlay3d\models" | Out-Null
 Set-Content "$Stage\overlay3d\models\README.txt" -Value @"
-Put VRM models here (none ship with Raphael): raphael.vrm is her serious form and the
-"Raphael" outfit, rimuru.vrm the "Rimuru" outfit. See docs\add-3d-model.md.
+The five characters that ship with Raphael are credited in CHARACTERS.txt. Put your own VRMs here
+too: raphael.vrm is her serious form and the "Raphael" outfit. See docs\add-3d-model.md.
 "@
+# The 3D characters whose licences allow passing them on (packaging\characters.json), each checked
+# against its SHA256. Kept in ChibiAgent\models\characters; a missing one is downloaded from its source.
+$characters = Get-Content "$Root\packaging\characters.json" -Raw | ConvertFrom-Json
+$charDir = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\characters"
+$credits = "The 3D characters that ship with Raphael`n"
+foreach ($c in $characters) {
+    $src = Join-Path $charDir "$($c.id).vrm"
+    if (-not (Test-Path $src)) {
+        New-Item -ItemType Directory -Force $charDir | Out-Null
+        Invoke-WebRequest $c.source -OutFile $src -UseBasicParsing
+    }
+    if ((Get-FileHash $src -Algorithm SHA256).Hash -ne $c.sha256) { throw "$src is not the file in packaging\characters.json" }
+    Copy-Item $src "$Stage\overlay3d\models\$($c.id).vrm"
+    Copy-Item "$Root\packaging\characters\$($c.id).png" "$Stage\overlay3d\models\"  # its card in Studio -> Avatars
+    $credits += "`n$($c.name)`n  By: $($c.author)`n  Licence: $($c.licence)`n  Source: $($c.source)`n"
+}
+Set-Content "$Stage\overlay3d\models\CHARACTERS.txt" -Value $credits -Encoding UTF8
 
 # 2. Her chibi: the sprite pack and its sibling sets (no previews, zips or review notes)
 $packDest = Join-Path $Stage "assets\chibi\casual-coat"
@@ -128,9 +145,10 @@ if (Test-Path $cargo) {
     Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"
 }
 
-# 4. Nothing private: her cloned voice, the VRMs (rurune's licence), Blender files, Mixamo
-#    takes, fonts (not ours to ship), Live2D samples
-$bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
+# 4. Nothing private: her cloned voice, any VRM but the ones in characters.json (rurune's licence),
+#    Blender files, Mixamo takes, fonts (not ours to ship), Live2D samples
+$shipped = $characters | ForEach-Object { "$Stage\overlay3d\models\$($_.id).vrm" }
+$bad = Get-ChildItem $Stage -Recurse -File | Where-Object { $_.FullName -notin $shipped } | Where-Object {
     $_.Extension -in ".vrm", ".blend", ".blend1", ".otf", ".ttf", ".moc3", ".fbx", ".safetensors", ".pt" -or
     $_.Name -match '^(voice_|ref_)\w*\.(wav|txt)$' -or $_.FullName -match '\\overlay3d\\(anims|models\\avatars)\\'
 }
