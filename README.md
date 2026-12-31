@@ -1,11 +1,13 @@
 # Raphael (Chibi-Agent)
 
+<p align="center"><img src="docs/media/raphael.png" alt="Raphael, a chibi with long light-blue hair, a navy coat and a fur scarf, waving, thinking, standing, pointing and sitting" width="760"></p>
+
 Raphael is a desktop companion for Windows that runs entirely on your PC. She lives on your taskbar as a chibi, talks with you by voice or text, remembers what you tell her, reads your calendar and mail when you ask, looks at your screen on request, and uses desktop tools (always asking before anything with side effects).
 
-Current version: **0.1.1** ([changelog](CHANGELOG.md)).
+Current version: **0.2.0** ([changelog](CHANGELOG.md)).
 
 ## Install
-1. Run `Raphael-0.1.1-setup.exe`. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
+1. Download `Raphael-0.2.0-setup.exe` from the [Releases page](https://github.com/Platinum-Saber/Chibi-Agent/releases) and run it. It isn't code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
 2. Leave **"Download her models now"** ticked. Setup opens a console and:
    - builds her Python environments (uv brings its own Python 3.12);
    - installs [Ollama](https://ollama.com) with winget if it isn't there, then pulls `qwen3.5:4b` and `nomic-embed-text` and builds `qwen3.5-text:4b` from `qwen3.5:4b` (the same model without its vision part: she uses it for everyday chat, and `qwen3.5:4b` only when she reads the screen or an image);
@@ -23,7 +25,7 @@ Current version: **0.1.1** ([changelog](CHANGELOG.md)).
 - **Talk:** hold **Alt+1** anywhere, speak, release. Or type in her text panel.
 - **Look at the screen:** say "look at this", or press **Ctrl+Alt+S**.
 - **Right-click her** for the pose wheel; drag and throw her; **Alt+drag** sets her home spot.
-- **The cat** in the bottom-left corner picks one of 12 coats that stands out on what's behind it; double-click it for Raphael Studio (coming), right-click for Go home / Hide cat. `[processes] cat = false` turns it off.
+- **The cat** in the bottom-left corner picks one of 12 coats that stands out on what's behind it; double-click it for Raphael Studio, right-click for Go home / Hide cat. `[processes] cat = false` turns it off.
 - **Tray icon:** show/hide, mute, gaming mode, outfit, Customize Raphael (moods, look, behaviour, voice), memory, Google accounts, restart, quit.
 - **Settings:** `%APPDATA%\ChibiAgent\config.toml` overrides the defaults in the app's `config.toml` (copy a `[section]` and the keys you want to change).
 

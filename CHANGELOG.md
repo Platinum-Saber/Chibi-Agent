@@ -1,15 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2027-01-01)
 Speed and memory (measured 2026-11-08; `docs/perf-report-2026-11-08.md`).
 
 ### Desktop cat
-- A pixel-art cat sits in the bottom-left corner of the main screen, in its own small Rust process (`bin\raphael-cat.exe`, about 2 MB of RAM). It breathes, blinks, flicks its tail, grooms, yawns and naps after 5 minutes without the mouse nearby, and wears one of 12 coats (white, grey, ginger, orange, grey & white, silver tabby, black, calico, brown tabby, siamese, pink, tuxedo): whichever stands out on the desktop behind it, changing about a second after the background does. It hides while a fullscreen app is in front. Drag it anywhere; right-click → Go home or Hide cat. Double-clicking it will open Raphael Studio once that exists. `[processes] cat = false` turns it off. Note: it doesn't appear in screenshots or recordings.
+- A pixel-art cat sits in the bottom-left corner of the main screen, in its own small Rust process (`bin\raphael-cat.exe`, about 2 MB of RAM). It breathes, blinks, flicks its tail, grooms, yawns and naps after 5 minutes without the mouse nearby, and wears one of 12 coats (white, grey, ginger, orange, grey & white, silver tabby, black, calico, brown tabby, siamese, pink, tuxedo): whichever stands out on the desktop behind it, changing about a second after the background does. It hides while a fullscreen app is in front. Drag it anywhere; right-click → Go home or Hide cat. Double-clicking it opens Raphael Studio. `[processes] cat = false` turns it off. Note: it doesn't appear in screenshots or recordings.
 
 ### Webcam gestures
 - Raphael can watch your hands through the webcam (off by default; tray → Webcam gestures, or Raphael Studio → Vision). Pinch over her to pick her up and open your hand to toss her. Pinch with both hands to move and resize the active window. Wave and she waves back. Thumbs up or down answers her confirmation card. Hold an open palm to talk (push-to-talk) and a fist to stop her speaking. Two fingers play or pause music. Swipe with an open hand to change virtual desktop, or with two fingers to change window. Point and draw a circle to skip tracks. Every gesture can be rebound in `[vision.bindings]`, including to any key chord.
 - Teach her your own hand signs or drawn shapes in Studio → Vision: record a few hundred samples (landmark numbers only, no pictures), train for a few seconds, bind the new name.
-- Runs in its own small Rust process (`binaphael-vision.exe`, ~38 MB RAM, CPU only) that exists only while the camera is on, and pauses in gaming mode. The Studio's Vision tab shows the camera with each recognition step drawn over it.
+- Runs in its own small Rust process (`bin\raphael-vision.exe`, ~38 MB RAM, CPU only) that exists only while the camera is on, and pauses in gaming mode. The Studio's Vision tab shows the camera with each recognition step drawn over it.
 
 ### Chat
 - Her chat model can run on a home server instead of the laptop (`[ollama.remote]` in `config.toml`, off by default; server setup: `packaging/homeserver/setup.sh`). Everyday turns, memory mining and embeddings go to the server's Ollama through an SSH tunnel the agent keeps open. The tunnel tries the hosts in order (a direct Ethernet cable, then Wi-Fi) and goes back to the cable once it returns. Screen reading stays on the laptop. When the server stops or can't be reached, the laptop answers by itself, and turns go back to the server when it returns. Measured on Saber's laptop: no chat or embedding models loaded between screen reads, saving about 3.4 GB of GPU memory, 1.6 GB of RAM and 5.4 GB of commit. Replies start as fast as before: 0.65–0.95 s to the tool call. Studio shows where the model runs. `--bench-llm remote` benches the server.
