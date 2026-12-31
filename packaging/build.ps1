@@ -111,7 +111,7 @@ if (Test-Path $cargo) {
     Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"
 }
 
-# 4. Nothing private: her cloned voice, the VRMs (rurune's licence), Blender files, Mixamo
+# 4. Nothing private: her cloned voice, the VRMs (Rimuru is rurune's), Blender files, Mixamo
 #    takes, fonts (not ours to ship), Live2D samples
 $bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
     $_.Extension -in ".vrm", ".blend", ".blend1", ".otf", ".ttf", ".moc3", ".fbx", ".safetensors", ".pt" -or

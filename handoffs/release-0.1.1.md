@@ -4,7 +4,7 @@
 
 ## Decisions (Saber, 2026-10-27)
 - **Ships:** code, the casual-coat sprite pack, Kokoro (downloaded by setup), the UI sounds, the 3D props, the icon (`raphael-emblem-transparent-v02`), Godot 4.7.2, uv.
-- **Never ships:** the F5 clone and references; the two VRMs, because 27 of 28 textures and the face mesh are rurune's "Rimuru Tempest (fanmodel)" (`Redistribution_Prohibited`), so their metadata stays rurune's and is not rewritten; the Electroharmonix font; Mixamo takes; the robe, ANIYA and sample outfits. `build.ps1` refuses these.
+- **Never ships:** the F5 clone and references; the two VRMs (Rimuru is rurune's "Rimuru Tempest (fanmodel)", `Redistribution_Prohibited`, so its metadata stays rurune's and is not rewritten; Raphael is Saber's own, made from a CC0 model); the Electroharmonix font; Mixamo takes; the robe, ANIYA and sample outfits. `build.ps1` refuses these.
 - **Outfits:** `chibi` (sprites, serious = `raphael.vrm`), `rimuru` (was teen_3d), `raphael` (was teen_3d_ruby). Without a VRM she's chibi-only.
 - **Release:** a local build plus a git tag; nothing is published.
 - **No 2D serious rig:** the 3D body is her serious form.

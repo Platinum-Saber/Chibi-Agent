@@ -41,11 +41,10 @@ The overlay sets it; `main.gd` `_set_fps` applies it as `Engine.max_fps` (clampe
 - **5 fps while hidden:** hiding the window (another form, the tray, a fullscreen app) sends an `fps` message with `HIDDEN_FPS` = 5.
 - **Why:** Godot's CPU follows its frame rate almost linearly (off-screen bench: 502 ms of CPU a second at 60 fps, 253 at 30). Live in 3D mode, together with the coat clearance work below: 686 → 256 ms/s. Bench `spikes/perf/bench_godot_cpu.ps1`; full numbers in `docs/perf-report-2026-11-08.md`.
 
-## Licence: personal use only
-The model is "Rimuru Tempest (fanmodel)" by rurune, with Kryo's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**. Therefore:
-- `models/` and every `*.vrm` stay out of git;
-- no exported build of this project may include the model;
-- unlike the 2D art, it can't go on the portfolio.
+## Licences: the two models differ
+- **Rimuru** (`rimuru.vrm`) is "Rimuru Tempest (fanmodel)" by rurune, with Saber's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**, so it's for personal use only: no exported build may include it, and it can't go on the portfolio.
+- **Raphael** (`raphael.vrm`) is Saber's custom model, made from "Raphael (fanmodel)" by ruru, which is **CC0**. It may be shared, and it's on the portfolio (sansikawaduge.dev/lab/raphael).
+- `models/` and every `*.vrm` stay out of git, whichever model it is.
 
 ## Export the model
 The master is Kryo's Blender file in `D:\Character Design\output\3d\teen\vrm-appearance\v01\source\Raphael_VRM_Appearance_v01.blend`. Check that project's handoff (`docs/handoff/CURRENT.md`) for the current version first.
