@@ -64,6 +64,17 @@ Type: filesandordirs; Name: "{app}\overlay\.venv"
 Type: filesandordirs; Name: "{app}\voice\.venv"
 Type: filesandordirs; Name: "{app}\shared\.venv"
 Type: filesandordirs; Name: "{app}\overlay3d\.godot"
+; what Godot writes beside the characters that ship (packaging\characters.json); your own models stay
+Type: files; Name: "{app}\overlay3d\models\vita.vrm.import"
+Type: files; Name: "{app}\overlay3d\models\vita.png.import"
+Type: files; Name: "{app}\overlay3d\models\victoria.vrm.import"
+Type: files; Name: "{app}\overlay3d\models\victoria.png.import"
+Type: files; Name: "{app}\overlay3d\models\shibu.vrm.import"
+Type: files; Name: "{app}\overlay3d\models\shibu.png.import"
+Type: files; Name: "{app}\overlay3d\models\kit.vrm.import"
+Type: files; Name: "{app}\overlay3d\models\kit.png.import"
+Type: files; Name: "{app}\overlay3d\models\singer.vrm.import"
+Type: files; Name: "{app}\overlay3d\models\singer.png.import"
 ; Python's bytecode caches, written when she runs
 Type: filesandordirs; Name: "{app}\agent\chibi_agent\__pycache__"
 Type: filesandordirs; Name: "{app}\agent\chibi_agent\memory\__pycache__"
@@ -73,6 +84,9 @@ Type: filesandordirs; Name: "{app}\overlay\chibi_overlay\body\__pycache__"
 Type: filesandordirs; Name: "{app}\overlay\chibi_overlay\vector\__pycache__"
 Type: filesandordirs; Name: "{app}\shared\chibi_shared\__pycache__"
 Type: filesandordirs; Name: "{app}\voice\chibi_voice\__pycache__"
+Type: dirifempty; Name: "{app}\overlay3d\models"
+Type: dirifempty; Name: "{app}\overlay3d"
+Type: dirifempty; Name: "{app}"
 
 [Messages]
 FinishedLabel=Raphael is installed. Her memory, settings and any 3D models you added are kept if you uninstall.
