@@ -8,8 +8,8 @@ const commands: Record<string, Command> = {
   'wallpaper-default': { icon: custom('frame'), help: 'Use your Windows wallpaper as the studio background again.' },
   reload: { icon: galley('rerun'), help: 'Reload the studio page (the link to Raphael stays up).' },
   home: { icon: galley('info'), help: 'The studio and Raphael at a glance.' },
-  character: { icon: custom('mesh'), help: 'Her outfits, bodies, forms and look.' },
-  voice: { icon: galley('video'), help: 'Her voice: engine, voice, speed and test lines.' },
+  character: { icon: custom('person'), help: 'Her outfits, bodies, forms and look.' },
+  voice: { icon: custom('mic'), help: 'Her voice: engine, voice, speed and test lines.' },
   animations: { icon: galley('run'), help: 'Her 3D clip slots and Mixamo takes.' },
   wheel: { icon: custom('boxes'), help: 'The pose wheel’s 8 slots.' },
   agent: { icon: galley('gpu'), help: 'The chat model and its settings.' },
@@ -19,18 +19,21 @@ const commands: Record<string, Command> = {
   'vision-record': { icon: galley('run'), help: 'Record landmark samples of the gesture named on the right (no pictures are saved).' },
   'vision-train-sign': { icon: custom('save'), help: 'Train the hand-sign classifier on the recorded samples (in Rust, a few seconds).' },
   'vision-train-motion': { icon: custom('save'), help: 'Train the drawn-shape classifier (point and draw) on the recorded samples.' },
-  'voice-engine': { icon: galley('video'), help: 'Edit this engine’s voice: her F5 clone or a Kokoro preset voice. Apply (or Say) to use it.' },
+  'voice-engine': { icon: custom('mic'), help: 'Edit this engine’s voice: her F5 clone or a Kokoro preset voice. Apply (or Say) to use it.' },
   'voice-say': { icon: galley('run'), help: 'She says the line with the voice being edited (applied first when changed); the agent times it.', shortcut: 'Enter in the line' },
   'voice-replay': { icon: galley('rerun'), help: 'Say the last test line again.' },
   'voice-clear': { icon: galley('delete'), help: 'Clear the test history (only here).' },
   'voice-apply': { icon: custom('save'), help: 'Use this voice from her next line; it’s kept in her character.toml.' },
   'voice-reset': { icon: galley('rerun'), help: 'Back to config.toml’s voice (Apply to use it).' },
-  avatars: { icon: custom('mesh'), help: 'Avatar selection: extra 3D bodies (Rise of Eros personas) that play her clips.' },
+  avatars: { icon: custom('mesh'), help: 'Every 3D body she can wear: her own, the characters that ship with her, and the extra avatars.' },
   'avatar-wear': { icon: custom('save'), help: 'She wears the selected avatar on the desktop and starts in it next time.' },
   'avatar-back': { icon: galley('rerun'), help: 'Back to her own 3D body (the raphael outfit).' },
   'avatar-reload': { icon: galley('rerun'), help: 'Read models/avatars/avatars.json again (after import_avatars.ps1).' },
   'avatar-frame': { icon: custom('frame'), help: 'Frame the avatar’s whole height in the 3D view.' },
   'avatar-grid': { icon: custom('boxes'), help: 'Show or hide the floor grid in the 3D view.' },
+  'char-body:2d': { icon: custom('person'), help: 'Show her drawn self on the desktop: the same character’s chibi when she has one.' },
+  'char-form:serious': { icon: custom('verify'), help: 'Her serious form on the desktop (the 3D body).' },
+  'char-form:chibi': { icon: custom('smooth'), help: 'Her everyday form on the desktop.' },
   'char-body': { icon: custom('mesh'), help: 'Show her 2D art or her 3D body on the desktop (remembered).' },
   'char-wear': { icon: custom('save'), help: 'She wears the outfit selected on the right, and starts in it next time (character.toml).' },
   'char-form': { icon: custom('boxes'), help: 'Her chibi or serious form, on the desktop.' },
@@ -68,7 +71,7 @@ export function installCommands() {
   const decorate = () => document.querySelectorAll<HTMLButtonElement>('button[data-action],button[data-nav]').forEach(b => {
     if (b.querySelector('.command-icon')) return;
     const key = b.dataset.action ?? b.dataset.nav ?? '';
-    const command = commands[key];
+    const command = commands[`${key}:${b.dataset.body ?? b.dataset.form ?? ''}`] ?? commands[key];
     if (!command) return;
     if (!b.hasAttribute('aria-label')) b.setAttribute('aria-label', b.textContent?.trim() ?? ''); b.dataset.help = command.help;
     if (command.shortcut) b.dataset.shortcut = command.shortcut;

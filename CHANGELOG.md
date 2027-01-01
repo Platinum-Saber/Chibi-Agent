@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 (not published yet)
+Raphael Studio, tidied up:
+- Character: a card per character with her face, full name and variants (Chibi, 3D, Casual, Short sleeves), and one Wear button. Her moods are buttons under the picture, which fills the stage.
+- Avatars: Vita, Victoria Rubin, Darkness Shibu, Kit and Singer have their own group after Raphael and Rimuru.
+- The left pane shows who she is right now and what's running. Home lists what each tab is for.
+- Larger text, calmer glass and a readable light theme. The sword switch only shows for characters who have one.
+
 ## 0.2.1 (2027-01-01)
 - The five 3D characters have chibi drawings too: Vita, Victoria, Shibu, Kit and Singer (tray → Outfit → "Kit chibi" and so on). Each set has the moods, blinks, lip sync, walk, dances and poses Raphael's own chibi has, and Vita, Victoria and Shibu follow the cursor with their eyes. Their serious form is their 3D model.
 - "Switch to 2D art" and "Switch to 3D model" stay with the character she's wearing.

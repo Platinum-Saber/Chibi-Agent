@@ -188,7 +188,23 @@ fn agent_turn(hub: tauri::State<Hub>, line: String) -> Result<Value, String> {
 // --- the Character tab (studio-core::character) ----------------------------------------------------
 #[tauri::command]
 fn character_view(hub: tauri::State<Hub>) -> Value {
-    hub.tabs.lock().unwrap().character.view()
+    character_json(&mut hub.tabs.lock().unwrap())
+}
+
+/// The tab's view; an avatar she wears gets its persona's name and icon from the avatar list.
+fn character_json(t: &mut Tabs) -> Value {
+    let mut v = t.character.view();
+    let worn = v["worn"]["outfit"].as_str().unwrap_or("").to_string();
+    if worn.starts_with(studio_core::avatars::OUTFIT_PREFIX) {
+        avatars_json(t);
+        if let Some(a) = t.avatars.all().find(|a| a.outfit() == worn) {
+            let (name, icon) = (json!(a.persona), json!(a.icon.as_ref().or(a.portrait.as_ref()).map(|p| p.display().to_string())));
+            let named = |c: &mut Value| { c["character_name"] = name.clone(); c["picture"] = icon.clone(); };
+            named(&mut v["worn"]["card"]);
+            v["outfits"].as_array_mut().into_iter().flatten().filter(|o| o["name"] == worn.as_str()).for_each(named);
+        }
+    }
+    v
 }
 
 /// Pick what the tab shows: the outfit (selected), the previewed form, the mood.
@@ -199,7 +215,7 @@ fn character_pick(hub: tauri::State<Hub>, pick: Value) -> Value {
     if let Some(s) = pick.get("selected").and_then(|x| x.as_str()) { c.selected = s.into(); }
     if let Some(f) = pick.get("form").and_then(|x| x.as_str()).filter(|f| *f == "chibi" || *f == "serious") { c.form = f.into(); }
     if let Some(m) = pick.get("mood").and_then(|x| x.as_str()) { c.mood = m.into(); }
-    c.view()
+    character_json(&mut t)
 }
 
 /// Change her look (height, walk pace, sword, panel font size): sent as character_patch, which the
@@ -212,7 +228,7 @@ fn character_look(hub: tauri::State<Hub>, look: Value) -> Result<Value, String> 
         t.character.changes()
     };
     send_all(&hub, msgs)?;
-    Ok(hub.tabs.lock().unwrap().character.view())
+    Ok(character_json(&mut hub.tabs.lock().unwrap()))
 }
 
 /// A 3D rig's overlay3d project: godot rigs are <project>/models/<file>.vrm, avatars
@@ -243,7 +259,7 @@ fn avatars_json(t: &mut Tabs) -> Value {
         t.avatars.load(&project);
         studio_core::log(&format!("avatars: {} in {}", t.avatars.avatars.len(), project.display()));
     }
-    // her own 3D bodies (Raphael, Rimuru) head the list
+    // her own 3D bodies and the characters that ship with her head the list
     let c = &t.character;
     let own: Vec<(String, std::path::PathBuf)> = c.order.iter()
         .filter(|n| !n.starts_with(studio_core::avatars::OUTFIT_PREFIX))

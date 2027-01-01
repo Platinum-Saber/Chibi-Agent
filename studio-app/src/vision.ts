@@ -131,7 +131,7 @@ export function visionTab(shell: Shell): TabUi {
         <div class="prop-row"><label for="v-label">Name</label><input id="v-label" class="field" maxlength="32" placeholder="e.g. rock_on"></div>
         <div class="prop-row"><label for="v-count">Samples</label><input id="v-count" class="field" type="number" min="20" max="2000" value="200"></div>
         <div class="prop-row"><span></span><button class="btn" data-action="vision-record">Record</button></div>
-        <div class="prop-row"><span></span><button class="btn" data-action="vision-train-sign">Train signs</button> <button class="btn" data-action="vision-train-motion">Train shapes</button></div>
+        <div class="prop-row"><span></span><span class="seg"><button class="btn" data-action="vision-train-sign">Train signs</button><button class="btn" data-action="vision-train-motion">Train shapes</button></span></div>
         ${status ? `<p class="note">${escape(status)}</p>` : ''}
         ${trained ? `<p class="note good">Trained ${escape(trained.kind)}: ${(trained.val_acc * 100).toFixed(1)}% on held-out samples (${trained.samples} samples, ${escape((trained.labels ?? []).join(', '))})</p>` : ''}
         <p class="note">Bind a new name in config.toml [vision.bindings], e.g. rock_on = "keys:ctrl+alt+r".</p></div>

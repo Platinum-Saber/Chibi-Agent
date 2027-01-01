@@ -2,8 +2,9 @@
 //! (avatars.json, written by overlay3d/tools/import_avatars.ps1). Each one is an outfit
 //! `avatar-<id>` on the overlay's side (outfits.py), so wearing one is the usual `outfit` message.
 //! They play Raphael's clip slots, except Idle: their own idle clips in anims/mixamo/avatars/<id>/.
-//! Her own 3D bodies (Raphael, Rimuru: the 3D outfits without a `-variant` suffix) head the list as
-//! the family "Raphael"; wearing one sends its outfit name, and its variants stay in the Character tab.
+//! Her own 3D bodies (the 3D outfits without a `-variant` suffix) head the list: Raphael and Rimuru as
+//! the family "Raphael", the characters that ship with her (Vita, Kit, ...) as "Characters". Wearing one
+//! sends its outfit name, and its variants stay in the Character tab.
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -29,6 +30,7 @@ impl Avatar {
 }
 
 pub const OWN_FAMILY: &str = "raphael";
+pub const CHARACTER_FAMILY: &str = "characters";
 
 /// Her own 3D bodies from her outfits (name, VRM path), in config order: the base ones only
 /// (`raphael`, `rimuru`), not `raphael-casual` style variants or `avatar-*`. A `<model>.png` beside
@@ -36,9 +38,9 @@ pub const OWN_FAMILY: &str = "raphael";
 pub fn own_bodies(outfits: &[(String, PathBuf)]) -> Vec<Avatar> {
     outfits.iter().filter(|(n, _)| !n.contains('-')).map(|(n, vrm)| {
         let icon = Some(vrm.with_extension("png")).filter(|p| p.is_file());
-        let mut c = n.chars();
-        let title = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-        Avatar { id: n.clone(), family: OWN_FAMILY.into(), character: "Raphael".into(), persona: title, vrm: vrm.clone(),
+        let hers = n == "raphael" || n == "rimuru";
+        let (family, character) = if hers { (OWN_FAMILY, "Raphael") } else { (CHARACTER_FAMILY, "Characters") };
+        Avatar { id: n.clone(), family: family.into(), character: character.into(), persona: crate::names::character_name(n), vrm: vrm.clone(),
                  portrait: icon.clone(), icon, height_m: None, own: true }
     }).collect()
 }
@@ -104,7 +106,12 @@ impl AvatarTab {
 
     pub fn all(&self) -> impl Iterator<Item = &Avatar> { self.own.iter().chain(self.avatars.iter()) }
 
-    pub fn set_own(&mut self, own: Vec<Avatar>) { self.own = own; self.fix_selection(); }
+    /// Raphael and Rimuru before the characters that ship with her (the message's order is by name).
+    pub fn set_own(&mut self, mut own: Vec<Avatar>) {
+        own.sort_by_key(|a| a.family != OWN_FAMILY);
+        self.own = own;
+        self.fix_selection();
+    }
 
     fn fix_selection(&mut self) {
         if !self.all().any(|a| a.id == self.selected) {
@@ -147,7 +154,7 @@ mod tests {
     use super::*;
 
     fn project() -> PathBuf {
-        let p = std::env::temp_dir().join(format!("studio-avatars-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("studio-avatars-{}-{:?}", std::process::id(), std::thread::current().id()));
         let d = p.join("models").join("avatars");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("avatars.json"), "\u{feff}{\"avatars\": [{\"id\": \"pc_a01_hd\", \"family\": \"pc_a\", \"character\": \"Ines\", \"persona\": \"Scholar\", \"vrm\": \"pc_a01_hd.vrm\", \"height_m\": 1.7},
@@ -164,18 +171,21 @@ mod tests {
         let mut t = AvatarTab::default();
         t.load(&p);
         let m = p.join("models");
-        t.set_own(own_bodies(&[("raphael".into(), m.join("raphael.vrm")), ("raphael-casual".into(), m.join("raphael-casual.vrm")),
-                               ("rimuru".into(), m.join("rimuru.vrm"))]));
+        t.set_own(own_bodies(&[("kit".into(), m.join("kit.vrm")), ("raphael".into(), m.join("raphael.vrm")), ("raphael-casual".into(), m.join("raphael-casual.vrm")),
+                               ("rimuru".into(), m.join("rimuru.vrm")), ("shibu".into(), m.join("shibu.vrm"))]));
         assert_eq!(t.selected, "pc_a01_hd"); // kept: it's still listed
         let v = t.view("raphael-casual", &[]);
-        assert_eq!(v["count"], 4);
+        assert_eq!(v["count"], 6);
         let own = &v["families"][0];
         assert_eq!(own["family"], OWN_FAMILY);
         assert_eq!(own["avatars"].as_array().unwrap().len(), 2);
         assert_eq!(own["avatars"][0]["outfit"], "raphael");
         assert_eq!(own["avatars"][0]["wearing"], true); // her casual variant is still Raphael
         assert_eq!(own["avatars"][1]["persona"], "Rimuru");
-        assert_eq!(v["families"][1]["character"], "Ines");
+        assert_eq!(v["families"][1]["family"], CHARACTER_FAMILY);
+        assert_eq!(v["families"][1]["avatars"][1]["persona"], "Darkness Shibu");
+        assert_eq!(v["families"][2]["character"], "Ines");
+        assert_eq!(t.view("shibu-chibi", &[])["wearing"], "shibu"); // her chibi is still Shibu
     }
 
     #[test]

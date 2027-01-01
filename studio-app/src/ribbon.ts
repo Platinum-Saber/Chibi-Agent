@@ -29,9 +29,9 @@ export const tabs = (selected: string) => TABS.map(([id, label]) =>
 export function ribbon(selected: string) {
   const home = group('Studio', large('Appearance…', 'appearance'), column(small('Windows wallpaper', 'wallpaper-default'), small('Reload', 'reload')));
   return panel('home', selected === 'home', home)
-    + panel('character', selected === 'character', group('Body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
-      + group('Outfit', column(small('Wear outfit', 'char-wear')))
-      + group('Form', large('Chibi', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
+    + panel('character', selected === 'character', group('Her body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
+      + group('Outfit', large('Wear', 'char-wear'))
+      + group('Her form', large('Everyday', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
       + group('Preview', large('Frame her', 'char-frame'), column(small('Floor grid', 'char-grid', { class: 'checked' }))))
     + panel('avatars', selected === 'avatars', group('Avatar', large('Wear avatar', 'avatar-wear'), column(small('Back to Raphael', 'avatar-back'), small('Rescan avatars', 'avatar-reload')))
       + group('Preview', large('Frame her', 'avatar-frame'), column(small('Floor grid', 'avatar-grid', { class: 'checked' }))))

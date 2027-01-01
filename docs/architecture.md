@@ -112,7 +112,7 @@ each tab's state as JSON.
 | `clips_reload` (studio → agent) | relayed to the overlay as `clips_reload`, which sends it to every running 3D renderer: raphael.gd bakes the takes again from `%APPDATA%\ChibiAgent\clip_sources.cfg` (the studio's copy, kept across deploys) when it exists, else the shipped `overlay3d/clip_sources.cfg` |
 | anything else (studio → agent) | ignored and logged; each plan B step wires only the messages it needs |
 
-The 3D preview doesn't go through the hub or Godot: the page draws her VRM with three.js + three-vrm (Splat's orbit camera, grid and gizmo, a steady 30 fps) and plays a clip slot's Mixamo takes from clip_sources.cfg retargeted onto her humanoid bones (`studio-app/src/viewer3d.ts`); the VRM, takes and sprite images load from disk through Tauri's asset protocol. Godot is used only to import new FBX takes (`--headless --import`) and to render wheel icons (preview mode `--offscreen --screenshot`), both started from `[overlay] godot_exe`.
+The Character tab groups outfits by character: `studio-core/src/names.rs` turns an outfit id into its character, display name, variant and card picture (a sprite pack's neutral drawing, or the `<model>.png` beside a VRM). The 3D preview doesn't go through the hub or Godot: the page draws her VRM with three.js + three-vrm (Splat's orbit camera, grid and gizmo, a steady 30 fps) and plays a clip slot's Mixamo takes from clip_sources.cfg retargeted onto her humanoid bones (`studio-app/src/viewer3d.ts`); the VRM, takes and sprite images load from disk through Tauri's asset protocol. Godot is used only to import new FBX takes (`--headless --import`) and to render wheel icons (preview mode `--offscreen --screenshot`), both started from `[overlay] godot_exe`.
 
 ## Turn data flow
 

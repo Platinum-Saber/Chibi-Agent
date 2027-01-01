@@ -4,7 +4,7 @@
 // avatar's own idle, the rest are Raphael's takes). Her own 3D bodies (Raphael, Rimuru) head the list; Wear sends `outfit avatar-<id>` (keep), which the
 // overlay knows from the same manifest. The logic is studio-core::avatars in the backend.
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { escape, type Json, type Shell, type TabUi } from './tabs';
+import { escape, face, type Json, type Shell, type TabUi } from './tabs';
 import { VrmViewer, type Take } from './viewer3d';
 
 export function avatarsTab(shell: Shell): TabUi {
@@ -50,25 +50,26 @@ export function avatarsTab(shell: Shell): TabUi {
       note.classList.toggle('note-corner', failed.length > 0 && takes.length > failed.length);
       note.textContent = takes.length === 0 ? `${v!.slot} is keyed in clips.gd (Godot only): rest pose here`
         : takes.length === failed.length ? `None of ${v!.slot}'s takes loaded: ${failed.join('; ')}` : `Skipped ${failed.map(f => f.split(':')[0]).join(', ')}`;
-      shell.status(`${a.character} · ${a.persona}: ${v!.slot} (${s.own ? 'her own idle' : 'Raphael’s takes'}, ${takes.length}) in ${Math.round(performance.now() - t0)} ms`);
+      shell.status(`${a.own ? '' : `${a.character} · `}${a.persona}: ${v!.slot} (${s.own ? 'her own idle' : 'Raphael’s takes'}, ${takes.length}) in ${Math.round(performance.now() - t0)} ms`);
       void shell.invoke('log', { msg: `avatars: ${a.id} with ${v!.slot} (${takes.length} takes${s.own ? ', own' : ''}) in ${Math.round(performance.now() - t0)} ms` });
     } catch (e) {
       note.hidden = false; note.textContent = `The 3D preview failed: ${String(e)}`;
     }
   }
 
+  const f0 = (a: Json) => a.character === 'Raphael';
   function card(a: Json) {
     const src = a.icon || a.portrait; // the game's roster icon, as GAA's persona list shows it
-    const img = src ? `<img src="${convertFileSrc(src)}" alt="" loading="lazy">` : `<span class="avatar-blank"></span>`;
-    const sub = `${a.id.replace(/_hd$/, '')}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}`;
+    const img = a.own ? face({ picture: src, character: a.id }) : src ? `<img src="${convertFileSrc(src)}" alt="" loading="lazy">` : `<span class="avatar-blank"></span>`;
+    const sub = `${a.own ? (f0(a) ? 'her own' : 'ships with Raphael') : a.id.replace(/_hd$/, '')}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}`;
     return `<button class="avatar-card${a.selected ? ' selected' : ''}${a.wearing ? ' wearing' : ''}" data-avatar="${escape(a.id)}" title="${escape(`${a.character} · ${a.persona}`)}">${img}<span class="avatar-text"><span class="avatar-name">${escape(a.persona)}</span><span class="avatar-sub">${escape(sub)}</span></span>${a.wearing ? '<span class="avatar-badge">wearing</span>' : ''}</button>`;
   }
 
   function scene() {
     const q = filter.trim().toLowerCase();
     const fams = ((v?.families ?? []) as Json[]).map((f): Json => ({ ...f, avatars: (f.avatars as Json[]).filter(a => !q || `${f.character} ${a.persona} ${a.id}`.toLowerCase().includes(q)) })).filter(f => f.avatars.length);
-    shell.sceneTitle.textContent = `Avatar selection · ${v?.count ?? 0}`;
-    const list = fams.map(f => `<div class="group-label">${f.family === 'raphael' ? 'RAPHAEL · her own bodies' : `${escape((f.character || f.family).toUpperCase())} · ${escape(f.family)}`}</div><div class="avatar-grid">${f.avatars.map(card).join('')}</div>`).join('')
+    shell.sceneTitle.textContent = `3D bodies · ${v?.count ?? 0}`;
+    const list = fams.map(f => `<div class="group-label">${f.family === 'raphael' ? 'Her own bodies' : escape(f.character || f.family)}</div><div class="avatar-grid">${f.avatars.map(card).join('')}</div>`).join('')
       || `<p class="note">${v?.count ? 'No avatar matches the filter' : escape(v?.note || 'No avatars yet: run overlay3d\\tools\\import_avatars.ps1')}</p>`;
     const keep = document.activeElement?.id === 'avatar-filter';
     shell.scene.innerHTML = `<div class="pane-section"><input id="avatar-filter" class="field-sm" placeholder="Filter by name…" value="${escape(filter)}"></div><div class="pane-section">${list}</div>`;
@@ -79,10 +80,10 @@ export function avatarsTab(shell: Shell): TabUi {
     const a = selected();
     const up = shell.live().up;
     const opt = (vals: string[], cur: string) => vals.map(x => `<option value="${escape(x)}"${x === cur ? ' selected' : ''}>${escape(x)}${x === 'Idle' && !a?.own ? ' (her own)' : ''}</option>`).join('');
-    shell.props.innerHTML = a ? `<div class="pane-section"><small>AVATAR</small>
-        ${a.portrait ? `<img class="avatar-portrait" src="${convertFileSrc(a.portrait)}" alt="">` : ''}
-        <div class="prop-row"><span>Character</span><span class="prop-value">${escape(a.character)}</span></div>
-        <div class="prop-row"><span>Persona</span><span class="prop-value">${escape(a.persona)}</span></div>
+    shell.props.innerHTML = a ? `<div class="pane-section"><small>Selected</small>
+        ${a.portrait && !a.own ? `<img class="avatar-portrait" src="${convertFileSrc(a.portrait)}" alt="">` : ''}
+        ${a.own ? '' : `<div class="prop-row"><span>Character</span><span class="prop-value">${escape(a.character)}</span></div>`}
+        <div class="prop-row"><span>${a.own ? 'Name' : 'Persona'}</span><span class="prop-value">${escape(a.persona)}</span></div>
         <div class="prop-row"><span>Model</span><span class="prop-value">${escape(a.own ? String(a.vrm).split(/[\\/]/).pop() : a.id)}${a.height_m ? ` · ${Number(a.height_m).toFixed(2)} m` : ''}</span></div>
         <div class="prop-row"><label for="av-slot">Preview clip</label><select id="av-slot" data-key="slot">${opt(v!.slots?.length ? v!.slots : ['Idle'], v!.slot)}</select></div>
         <div class="button-row"><button class="btn primary" data-action="avatar-wear"${up && !a.wearing ? '' : ' disabled'}>${a.wearing ? 'Wearing' : 'Wear'}</button>
@@ -94,14 +95,10 @@ export function avatarsTab(shell: Shell): TabUi {
   function render() {
     if (!v) return;
     const a = selected();
-    shell.title(a ? `${a.character} · ${a.persona}` : 'Avatars', a ? `${a.id} · ${v.slot}${v.slot === 'Idle' && !a.own ? ' (own idle)' : ''}` : 'Avatar selection');
+    shell.title(a ? (a.own ? a.persona : `${a.character} · ${a.persona}`) : 'Avatars', a ? `${v.slot}${v.slot === 'Idle' && !a.own ? ' (own idle)' : ''}` : '');
     scene(); props(); void preview();
-    shell.metrics([
-      ['AVATARS', String(v.count ?? 0), `${(v.families ?? []).length} families`],
-      ['WEARING', v.wearing ? (all().find(x => x.wearing)?.persona ?? v.wearing) : (v.worn || '—'), v.wearing ? (all().find(x => x.wearing)?.own ? 'her own body' : 'an avatar') : ''],
-      ['SELECTED', a?.persona ?? '—', a?.character ?? ''],
-      ['CLIP', v.slot ?? 'Idle', v.slot === 'Idle' && !a?.own ? 'the avatar’s own idle' : 'Raphael’s takes'],
-    ]);
+    shell.metrics([]); // the cards and Properties say it all
+    shell.hint(a ? 'Drag to turn · right-drag to move · scroll to zoom · double-click a card to wear it' : '');
   }
 
   /** The outfit "Back to Raphael" wears: raphael if she has it, else her first non-avatar outfit. */

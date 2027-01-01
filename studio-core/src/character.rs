@@ -282,6 +282,15 @@ impl CharacterTab {
         out
     }
 
+    /// What a card shows for an outfit: whose it is, the variant and its picture.
+    fn card(&self, outfit: &str, worn: &Worn) -> Value {
+        let who = crate::names::character_of(outfit);
+        let picture = self.rigs.get(outfit).and_then(|(c, s)| crate::names::picture(c).or_else(|| crate::names::picture(s)));
+        json!({"name": outfit, "kind": worn.kinds.get(outfit).cloned().unwrap_or_default(), "wearing": outfit == worn.outfit,
+            "character": who, "character_name": crate::names::character_name(who), "variant": crate::names::variant_name(outfit),
+            "picture": picture.map(|p| p.display().to_string())})
+    }
+
     /// Everything a UI shows for the tab, as JSON (moods re-read and the edit started first).
     pub fn view(&mut self) -> Value {
         self.refresh_moods();
@@ -290,13 +299,14 @@ impl CharacterTab {
         let rig = self.rig().unwrap_or_default();
         let look = self.edit.clone().unwrap_or_else(|| self.look());
         json!({
-            "outfits": self.outfits().iter().map(|n| json!({"name": n, "kind": worn.kinds.get(n).cloned().unwrap_or_default(), "wearing": *n == worn.outfit})).collect::<Vec<_>>(),
+            "outfits": self.outfits().iter().map(|n| self.card(n, &worn)).collect::<Vec<_>>(),
             "selected": self.selected,
-            "worn": {"outfit": worn.outfit, "body": worn.body, "form": worn.form},
+            "worn": {"outfit": worn.outfit, "body": worn.body, "form": worn.form, "card": self.card(&worn.outfit, &worn)},
             "form": self.form,
             "mood": self.mood,
             "moods": self.moods.iter().map(|m| json!({"name": m.0, "motion": m.1, "expression": m.2})).collect::<Vec<_>>(),
             "rig": {"kind": rig.kind, "path": rig.path, "map": rig.map},
+            "has_sword": rig.kind == "sprites" && Path::new(&rig.path).join("extras").join("sword_sheathed.png").is_file(),
             "preview_image": self.preview_path().map(|p| p.display().to_string()),
             "look": {"height": look.height, "walk": look.walk, "sword": look.sword, "font_size": look.font_size},
             "has_character": self.character.is_some(),
