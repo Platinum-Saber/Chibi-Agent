@@ -53,4 +53,4 @@ A character's 2D chibi (a sprite pack, like Raphael's casual coat) is made from 
 
 Drawn art (replacing the three steps above, one character at a time): `ChibiAgent\gemini-chibis` holds the prompts, references and pose guides (`START-HERE.html`) and each character's finished sheets in `<id>\from-gemini`. `overlay3d/tools/gemini_pack.py <from-gemini> <pack> --face … --eyes … --mouth … --shared <casual-coat pack>` cuts them into a pack; the boxes round the face are pixels of `1-master.png`, kept in `<id>\boxes.txt`.
 
-Then add an outfit named `<id>-chibi` (see `kit-chibi` in `config.toml`). Models whose eyes are painted on (Kit, Singer) get no eye follow.
+Then add an outfit named `<id>-chibi` (see `kit-chibi` in `config.toml`). Made from the VRM, models whose eyes are painted on (Kit, Singer) get no eye follow; drawn art has it for everyone.

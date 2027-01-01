@@ -240,6 +240,7 @@ class Pack:
         self.sprites: dict[str, Sprite] = {}
         self.svgs: dict[str, QSvgRenderer] = {}
         self._mouth: QRect | None = None
+        self.drawn_mouth = self._pack_json().get("mouth")  # x, y, w, h as shares of the image
         self._patches: dict[str, QImage | None] = {}
         self.canvas_h = self._load_canvas_h()
         neutral = self.get(NEUTRAL)
@@ -421,6 +422,12 @@ class Pack:
         self.sequences = {**self.sequences, "Walk": Seq(tuple((k, total / n) for k in built), walk.loop,
                                                        walk.effect, walk.prop, walk.drawn_left, walk.seat)}
 
+    def _pack_json(self) -> dict:
+        try:
+            return dict(json.loads((self.root / "pack.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return {}
+
     def _load_canvas_h(self) -> float | None:
         """pack.json's `canvas_h`: the canvas its images stand for when they are saved smaller (at
         STORE_H already); None: each image is its own canvas."""
@@ -514,6 +521,11 @@ class Pack:
         if self._mouth is None:
             self._mouth = QRect()
             base, wide = self.get(NEUTRAL), self.get("states/mouth_open_3")
+            if self.drawn_mouth:  # the pack says where
+                x, y, w, h = self.drawn_mouth
+                iw, ih = base.image.width(), base.image.height()
+                self._mouth = QRect(round(x * iw), round(y * ih), round(w * iw), round(h * ih))
+                return self._mouth
             if wide is not None and wide.image.size() == base.image.size():
                 img = base.image
                 shape = (img.height(), img.bytesPerLine() // 4, 4)
@@ -718,7 +730,8 @@ class SpriteModel:
             elif closed or self._blinking(now):
                 key = "states/blink_closed" if closed or self._blink_phase(now) == 1 else "states/blink_half"
         elif key.startswith("expressions/") and level:
-            patch = level
+            # a drawn pack's crying mouth is wider than the talking one: it stays as it is
+            patch = None if self.expression == "upset" and self.pack.drawn_mouth else level
         elif self.expression in OPEN_EYES and key.startswith("expressions/"):
             self._blinking(now)  # keep the blink clock running
         sp = self.pack.get(key) or self.pack.get(NEUTRAL)

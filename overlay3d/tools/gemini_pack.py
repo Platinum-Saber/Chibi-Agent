@@ -58,7 +58,7 @@ def keyed(im):
     cover = np.where(near, 1 - ((much - .04) / .88).clip(0, 1), 1)[..., None]
     rgb = ((a - (1 - cover) * key) / np.maximum(cover, .05)).clip(0, 255)
     # a gap too small for flat background (between a boot and a coat) comes out tinted: it becomes outline
-    tint = np.asarray(Image.fromarray(((much > .24) & (cover[..., 0] > .5)).astype(np.uint8) * 255)
+    tint = np.asarray(Image.fromarray(((much > (.24 if green else .15)) & (cover[..., 0] > .5)).astype(np.uint8) * 255)
                       .filter(ImageFilter.MaxFilter(9))) > 0
     rgb[tint & (much > .07)] = (33, 26, 43)
     return np.concatenate([rgb, cover * 255], 2)
@@ -189,7 +189,9 @@ def main():
         soft[box] = np.asarray(Image.fromarray(m).filter(ImageFilter.GaussianBlur(feather))).astype(np.float32)[..., None] / 255
     for name in ("expressions/neutral", "poses/idle", "poses/idle_breath"):
         save(base, o.pack / f"{name}.png")
-    (o.pack / "pack.json").write_text(json.dumps({"version": 1, "canvas_h": CANVAS[1]}) + "\n", encoding="utf-8")
+    x0, y0, x1, y1 = boxes["mouth"]  # a little wider when it's laid over another expression: smiles are wide
+    talk = [round(v, 4) for v in ((x0 - 11) / w, (y0 - 5) / h, (x1 - x0 + 22) / w, (y1 - y0 + 13) / h)]
+    (o.pack / "pack.json").write_text(json.dumps({"version": 1, "canvas_h": CANVAS[1], "mouth": talk}) + "\n", encoding="utf-8")
 
     def face(cell, key, box):
         head, miss, grow = fit(cell, base, boxes["face"])

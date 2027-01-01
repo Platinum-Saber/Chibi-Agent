@@ -324,3 +324,21 @@ def test_drawn_dances_get_no_added_sway(pack):
 
     assert draw("DanceExcited", 10.0) == draw("DanceExcited", 0.0)
     assert draw("Idle", 10.0) != draw("Idle", 0.0)
+
+
+def test_pack_json_places_the_mouth(tmp_path):
+    """A drawn pack says where its mouth is; the patch is cut there, not searched for."""
+    import json
+
+    for name in ("expressions/neutral", "states/mouth_open_3"):
+        f = tmp_path / f"{name}.png"
+        f.parent.mkdir(exist_ok=True)
+        img = QImage(200, 300, QImage.Format.Format_ARGB32)
+        img.fill(0xFFFFEEDD)
+        img.save(str(f))
+    (tmp_path / "pack.json").write_text(json.dumps({"canvas_h": 1536, "mouth": [0.4, 0.5, 0.2, 0.1]}), encoding="utf-8")
+    pack = sprites.Pack(tmp_path)
+    w, h = pack.get(sprites.NEUTRAL).image.width(), pack.get(sprites.NEUTRAL).image.height()
+    r = pack.mouth_rect()
+    assert (r.x(), r.y(), r.width(), r.height()) == (round(.4 * w), round(.5 * h), round(.2 * w), round(.1 * h))
+    assert pack.mouth_patch(3).width() == r.width()
