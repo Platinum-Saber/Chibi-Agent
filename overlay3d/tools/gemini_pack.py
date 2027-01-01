@@ -1,22 +1,49 @@
 """Turns the sheets drawn from ChibiAgent/gemini-chibis prompts into a sprite pack (chibi_overlay/sprites.py).
 
     uv run --no-project --with numpy --with pillow python overlay3d/tools/gemini_pack.py FROM_GEMINI PACK
+        --face X0,Y0,X1,Y1 --eyes ... --mouth ... --shared CASUAL_COAT
 
-1-master.png is the neutral drawing; a face sheet's heads are laid over it, and only the face inside
-the hair is taken, so nothing else can shimmer when her expression changes.
+1-master.png is the neutral drawing. A face sheet's heads are laid over it and only a box of them is
+taken (the whole face; her eyes for blinks and looks; her mouth for talking), so nothing else shimmers
+when she changes. The boxes are 1-master.png pixels. Full-body sheets are scaled by their most upright
+head and cut by column. Sheets not drawn yet are skipped.
 """
 import argparse
 import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
 
-CANVAS = (1024, 1536)
-STORED = (507, 760)  # sprites.py's STORE_H
-SHEETS = {"2-faces": (4, 2, ["expressions/" + n for n in
-                             "happy surprised pout upset sleepy thinking focused warning".split()])}
+from chibi_pack import CANVAS, STORED, gaze
+
+ZOOM = .88            # the main drawing's size on the canvas: raised ears, arms and jumps need the rest
+SOLES = 1508 / 1536   # the floor row, x the canvas's height
+S, G, P = "states/", "gaze/eyes_look_", "poses/"
+VIBE, FAST = "dance-cycles/type-1-vibe/frames/dance_", "dance-cycles/type-2-excited/frames/dance_"
+# sheet: columns, rows, and for each drawing its image and the box taken from it
+FACES = {
+    "2-faces": (4, 2, [("expressions/" + n, "face") for n in
+                       "happy surprised pout upset sleepy thinking focused warning".split()]),
+    "3-blink-talk": (4, 2, [(S + "blink_half", "eyes"), (S + "blink_closed", "eyes"), (S + "mouth_open_1", "mouth"),
+                            (S + "mouth_open_2", "mouth"), (S + "mouth_open_3", "mouth"), (S + "dizzy", "face"),
+                            (G + "left", "eyes"), (G + "right", "eyes")]),
+    "4-eyes": (3, 2, [(G + n, "eyes") for n in "up down up_left up_right down_left down_right".split()]),
+}
+# sheet: its drawings in order (a tuple: one drawing under several names), and the one whose head is upright
+BODIES = {
+    "5-talk": ([P + "talk", P + "wave", P + "point"], 0),
+    "6-think": ([P + "notice", P + "think", P + "analyse"], 2),
+    "7-stretch": ([P + "stretch", P + "dance", P + "held"], 2),
+    "8-fall": ([P + "fall", P + "land_squash", P + "sit"], 2),
+    "9-sleep": ([P + "sit_legs", P + "sleep"], 0),
+    "10-walk": ([P + "walk_contact_left", P + "walk_pass_left", P + "walk_contact_right", P + "walk_pass_right"], 0),
+    "11-vibe": ([VIBE + "01", VIBE + "03", VIBE + "06"], 0),
+    # the app plays 01 02 03 04 06 07: three drawings swing there and back
+    "12-dance": ([(FAST + "01", FAST + "07"), (FAST + "02", FAST + "06"), (FAST + "03", FAST + "04")], 2),
+}
 
 
 def keyed(im):
@@ -30,6 +57,10 @@ def keyed(im):
     near = np.asarray(Image.fromarray((much > .35).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(7))) > 0
     cover = np.where(near, 1 - ((much - .04) / .88).clip(0, 1), 1)[..., None]
     rgb = ((a - (1 - cover) * key) / np.maximum(cover, .05)).clip(0, 255)
+    # a gap too small for flat background (between a boot and a coat) comes out tinted: it becomes outline
+    tint = np.asarray(Image.fromarray(((much > .24) & (cover[..., 0] > .5)).astype(np.uint8) * 255)
+                      .filter(ImageFilter.MaxFilter(9))) > 0
+    rgb[tint & (much > .07)] = (33, 26, 43)
     return np.concatenate([rgb, cover * 255], 2)
 
 
@@ -52,8 +83,9 @@ def lay(head, k, dx, dy, shape):
     """`head` scaled by k with its corner at (dx, dy) on a canvas of `shape`."""
     h, w = shape
     inv = (1 / k, 0, -dx / k, 0, 1 / k, -dy / k)
-    return np.stack([np.asarray(Image.fromarray(head[..., c]).transform((w, h), Image.AFFINE, inv, Image.BICUBIC))
-                     for c in range(4)], 2).clip(0, 255)
+    def one(a):
+        return np.asarray(Image.fromarray(a).transform((w, h), Image.AFFINE, inv, Image.BICUBIC))
+    return one(head) if head.ndim == 2 else np.stack([one(head[..., c]) for c in range(4)], 2).clip(0, 255)
 
 
 def fit(head, base, face):
@@ -61,13 +93,13 @@ def fit(head, base, face):
     hx0, hy0, hx1, _ = extent(head)
     bx0, by0, bx1, _ = extent(base)
     k0 = (bx1 - bx0) / (hx1 - hx0)
-    ref = base.mean(2)
+    ref, grey = base.mean(2), head.mean(2)
     judge = np.zeros(ref.shape, bool)
     judge[by0:face[3], bx0:bx1] = True
     judge[face[1]:face[3], face[0]:face[2]] = False
 
     def miss(k, x, y):
-        return np.abs(lay(head, k, x - hx0 * k, y - hy0 * k, ref.shape).mean(2) - ref)[judge].mean()
+        return np.abs(lay(grey, k, x - hx0 * k, y - hy0 * k, ref.shape) - ref)[judge].mean()
     best = (miss(k0, bx0, by0), k0, float(bx0), float(by0))
     for step in (4, 2, 1, .5):
         moved = True
@@ -89,37 +121,107 @@ def save(a, path):
     Image.fromarray(out).save(path, compress_level=9)
 
 
+def turned(a, degrees):
+    return np.stack([np.asarray(Image.fromarray(a[..., c]).rotate(degrees, Image.BICUBIC)) for c in range(4)], 2).clip(0, 255)
+
+
+def columns(a, n):
+    """`a` cut into n drawings at the emptiest column near each even split; says if one is touched there."""
+    ink = (a[..., 3] > 128).sum(0)
+    w, cuts, touch = a.shape[1] / n, [0], False
+    for i in range(1, n):
+        lo, hi = int((i - .12) * w), int((i + .12) * w)
+        empty = np.nonzero(ink[lo:hi] == ink[lo:hi].min())[0] + lo
+        cuts.append(int(empty[np.abs(empty - i * w).argmin()]))
+        touch |= bool(ink[cuts[-1]])
+    return list(zip(cuts, [*cuts[1:], a.shape[1]])), touch
+
+
+def bodies(sheet, names, upright, base, face, pack):
+    """The drawings of a full-body sheet at the main drawing's scale, her soles on its floor row."""
+    spans, touch = columns(sheet, len(names))
+    x0, x1 = spans[upright]
+    cell = sheet[:, x0:x1]
+    tries = []
+    for deg in (0, -4, 4, -8, 8):
+        _, miss, grow = fit(turned(cell, deg) if deg else cell, base, face)
+        tries.append((miss, grow))
+    grow = min(tries)[1]
+    h, w = base.shape[:2]
+    floor, cut = extent(base)[3], []
+    for i, (name, (x0, x1)) in enumerate(zip(names, spans)):
+        cell = sheet[:, x0:x1]
+        mid = (i + .5) * sheet.shape[1] / len(names) - x0  # the middle of its even share of the sheet
+        b = extent(cell)
+        left, right = (b[0] - mid) * grow + w / 2, (b[2] - mid) * grow + w / 2
+        slide = max(0, 2 - left) - max(0, right - (w - 2))  # a reaching arm stays on the canvas
+        out = lay(cell, grow, w / 2 - mid * grow + slide, floor - b[3] * grow, (h, w))
+        wide, tall = (b[2] - b[0]) * grow, (b[3] - b[1]) * grow
+        if wide > w - 2 or tall > floor:
+            cut.append(str(name))
+        for n in name if isinstance(name, tuple) else (name,):
+            save(out, pack / f"{n}.png")
+    return f"enlarged {grow:.2f}x" + (", drawings touch" if touch else "") + (f", too big: {cut}" if cut else "")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sheets", type=Path)
     ap.add_argument("pack", type=Path)
-    ap.add_argument("--face", default="", help="x0,y0,x1,y1 of her face in 1-master.png (eyes, brows, mouth)")
+    for box, what in (("face", "brows, eyes and mouth"), ("eyes", "eyes and lashes"), ("mouth", "mouth")):
+        ap.add_argument(f"--{box}", required=True, help=f"x0,y0,x1,y1 round her {what} in 1-master.png")
+    ap.add_argument("--shared", type=Path, required=True, help="Raphael's pack: effects, slime and orb")
     o = ap.parse_args()
     master = Image.open(o.sheets / "1-master.png")
-    base = sized(keyed(master), STORED)
-    k = STORED[0] / master.width
-    face = [round(float(v) * k) for v in o.face.split(",")]
-    save(base, o.pack / "expressions/neutral.png")
-    save(base, o.pack / "poses/idle.png")
+    drawn = sized(keyed(master), (round(STORED[0] * ZOOM), round(STORED[0] * ZOOM * master.height / master.width)))
+    w, h = STORED
+    k, left, top = ZOOM * w / master.width, w * (1 - ZOOM) / 2, round(h * SOLES) - extent(drawn)[3]
+    base = np.zeros((h, w, 4), np.float32)
+    x, y = round(left), max(0, -top)
+    part = drawn[y:y + h]
+    base[max(0, top):, x:x + drawn.shape[1]][:part.shape[0]] = part[:h - max(0, top)]
+    boxes, soft = {}, {}
+    for box, feather in (("face", 5), ("eyes", 3), ("mouth", 3)):
+        x0, y0, x1, y1 = boxes[box] = [
+            round(float(v) * k + (top if i % 2 else left)) for i, v in enumerate(getattr(o, box).split(","))]
+        m = np.zeros((h, w), np.uint8)
+        m[y0:y1, x0:x1] = 255
+        soft[box] = np.asarray(Image.fromarray(m).filter(ImageFilter.GaussianBlur(feather))).astype(np.float32)[..., None] / 255
+    for name in ("expressions/neutral", "poses/idle", "poses/idle_breath"):
+        save(base, o.pack / f"{name}.png")
     (o.pack / "pack.json").write_text(json.dumps({"version": 1, "canvas_h": CANVAS[1]}) + "\n", encoding="utf-8")
-    h, w = base.shape[:2]
-    soft = np.zeros((h, w), np.uint8)
-    soft[face[1]:face[3], face[0]:face[2]] = 255
-    soft = np.asarray(Image.fromarray(soft).filter(ImageFilter.GaussianBlur(5))).astype(np.float32)[..., None] / 255
-    for name, (cols, rows, keys) in SHEETS.items():
-        sheet = keyed(Image.open(o.sheets / f"{name}.png"))
-        ch, cw = sheet.shape[0] / rows, sheet.shape[1] / cols
 
-        def one(i):
-            r, c = divmod(i, cols)
-            cell = sheet[round(r * ch):round((r + 1) * ch), round(c * cw):round((c + 1) * cw)]
-            head, miss, grow = fit(cell, base, face)
-            out = base.copy()
-            out[..., :3] = base[..., :3] * (1 - soft) + head[..., :3] * soft
-            save(out, o.pack / f"{keys[i]}.png")
-            return f"{keys[i]}: enlarged {grow:.2f}x, hair off by {miss:.1f}/255"
-        with ThreadPoolExecutor(4) as ex:
-            print(*ex.map(one, range(len(keys))), sep="\n")
+    def face(cell, key, box):
+        head, miss, grow = fit(cell, base, boxes["face"])
+        out = base.copy()
+        out[..., :3] = base[..., :3] * (1 - soft[box]) + head[..., :3] * soft[box]
+        save(out, o.pack / f"{key}.png")
+        return f"{key}: enlarged {grow:.2f}x, hair off by {miss:.1f}/255"
+
+    with ThreadPoolExecutor(6) as ex:
+        jobs = {}
+        for name in [*FACES, *BODIES]:
+            path = o.sheets / f"{name}.png"
+            if not path.exists():
+                print(f"{name}: not drawn yet")
+                continue
+            sheet = keyed(Image.open(path))
+            if name in BODIES:
+                jobs[name] = ex.submit(bodies, sheet, *BODIES[name], base, boxes["face"], o.pack)
+                continue
+            cols, rows, cells = FACES[name]
+            ch, cw = sheet.shape[0] / rows, sheet.shape[1] / cols
+            for i, (key, box) in enumerate(cells):
+                r, c = divmod(i, cols)
+                cell = sheet[round(r * ch):round((r + 1) * ch), round(c * cw):round((c + 1) * cw)]
+                jobs[key] = ex.submit(face, cell, key, box)
+        for name, job in jobs.items():
+            print(job.result() if name not in BODIES else f"{name}: {job.result()}")
+    gaze(o.pack)
+    for f in [*o.shared.glob("effects/*.svg"), o.shared / "extras/slime.png", o.shared / "extras/orb.png"]:
+        to = o.pack / f.relative_to(o.shared)
+        to.parent.mkdir(exist_ok=True)
+        shutil.copyfile(f, to)
 
 
 if __name__ == "__main__":

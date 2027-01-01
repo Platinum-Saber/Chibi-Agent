@@ -51,4 +51,6 @@ A character's 2D chibi (a sprite pack, like Raphael's casual coat) is made from 
 2. `Godot --path overlay3d --fixed-fps 60 --disable-vsync res://tools/chibi_sprites.tscn -- --model=res://models/chibi/<id>.vrm --out=<renders>` poses it and draws every shot in two flat tones with ink lines. The poses and faces are listed in `_shots()`; `--only=poses/wave,expressions/happy` draws just those.
 3. `uv run --no-project --with numpy --with pillow python overlay3d/tools/chibi_pack.py <renders> <pack> --shared <casual-coat pack>` fits and outlines them, and measures the eye boxes and foot positions. The effects, orb and slime seat come from the casual-coat pack.
 
+Drawn art (replacing the three steps above, one character at a time): `ChibiAgent\gemini-chibis` holds the prompts, references and pose guides (`START-HERE.html`) and each character's finished sheets in `<id>\from-gemini`. `overlay3d/tools/gemini_pack.py <from-gemini> <pack> --face … --eyes … --mouth … --shared <casual-coat pack>` cuts them into a pack; the boxes round the face are pixels of `1-master.png`, kept in `<id>\boxes.txt`.
+
 Then add an outfit named `<id>-chibi` (see `kit-chibi` in `config.toml`). Models whose eyes are painted on (Kit, Singer) get no eye follow.
