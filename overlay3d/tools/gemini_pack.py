@@ -79,10 +79,11 @@ def extent(a):
     return xs[0], ys[0], xs[-1] + 1, ys[-1] + 1
 
 
-def lay(head, k, dx, dy, shape):
-    """`head` scaled by k with its corner at (dx, dy) on a canvas of `shape`."""
+def lay(head, k, dx, dy, shape, ky=None):
+    """`head` scaled by k (ky: its height) with its corner at (dx, dy) on a canvas of `shape`."""
     h, w = shape
-    inv = (1 / k, 0, -dx / k, 0, 1 / k, -dy / k)
+    ky = ky or k
+    inv = (1 / k, 0, -dx / k, 0, 1 / ky, -dy / ky)
     def one(a):
         return np.asarray(Image.fromarray(a).transform((w, h), Image.AFFINE, inv, Image.BICUBIC))
     return one(head) if head.ndim == 2 else np.stack([one(head[..., c]) for c in range(4)], 2).clip(0, 255)
@@ -112,6 +113,46 @@ def fit(head, base, face):
                     best, moved = (m, *t), True
     m, k, x, y = best
     return lay(head, k, x - hx0 * k, y - hy0 * k, ref.shape), m, k
+
+
+def seam(head, base, boxes, reach=9):
+    """`head` (already laid on `base`) nudged, its width and height apart, until the drawings agree along the
+    border of `boxes`, where one is joined to the other: a sheet's heads can be drawn a little flatter."""
+    x0, y0, x1, y1 = boxes[0]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    near = np.zeros(base.shape[:2], bool)
+    for a, b, c, d in boxes:
+        ring = np.zeros_like(near)
+        ring[b - reach:d + reach, a - reach:c + reach] = True
+        ring[b + reach:d - reach, a + reach:c - reach] = False
+        near |= ring
+    m = 40  # only this far round the face is looked at
+    part = np.s_[y0 - m:y1 + m, x0 - m:x1 + m]
+    grey = (head[..., :3] * head[..., 3:] / 255).mean(2)[part]
+    ref = (base[..., :3] * base[..., 3:] / 255).mean(2)[part]
+    near, cx, cy = near[part], cx - x0 + m, cy - y0 + m
+
+    def miss(kx, ky, x, y):
+        return np.abs(lay(grey, kx, cx + x - cx * kx, cy + y - cy * ky, ref.shape, ky) - ref)[near].mean()
+    found = []
+    for y in (-8, 0, 8):
+        best = (miss(1, 1, 0, y), 1, 1, 0, y)
+        for step in (4, 2, 1, .5):
+            moved = True
+            while moved:
+                moved = False
+                for dx, dy, x, y in ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (0, 1, 0, 1), (0, 1, 0, -1)):
+                    for s in (step, -step):
+                        t = best[1] + dx * s * .005, best[2] + dy * s * .005, best[3] + x * s, best[4] + y * s
+                        if max(abs(t[0] - 1), abs(t[1] - 1)) > .1:
+                            continue
+                        v = miss(*t)
+                        if v < best[0] - 1e-4:
+                            best, moved = (v, *t), True
+        found.append(best)
+    _, kx, ky, x, y = min(found)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return lay(head, kx, cx + x - cx * kx, cy + y - cy * ky, base.shape[:2], ky), min(found)[0], ky / kx
 
 
 def save(a, path):
@@ -148,7 +189,10 @@ def bodies(sheet, names, upright, base, face, pack):
         tries.append((miss, grow))
     grow = min(tries)[1]
     h, w = base.shape[:2]
-    floor, cut = extent(base)[3], []
+    floor = extent(base)[3]
+    sizes = [extent(sheet[:, x0:x1]) for x0, x1 in spans]  # a wide or high pose makes its whole sheet smaller
+    room = min(grow, *((w - 4) / (b[2] - b[0]) for b in sizes), *((floor - 2) / (b[3] - b[1]) for b in sizes))
+    shrunk, grow = room / grow, room
     for i, (name, (x0, x1)) in enumerate(zip(names, spans)):
         cell = sheet[:, x0:x1]
         mid = (i + .5) * sheet.shape[1] / len(names) - x0  # the middle of its even share of the sheet
@@ -156,12 +200,9 @@ def bodies(sheet, names, upright, base, face, pack):
         left, right = (b[0] - mid) * grow + w / 2, (b[2] - mid) * grow + w / 2
         slide = max(0, 2 - left) - max(0, right - (w - 2))  # a reaching arm stays on the canvas
         out = lay(cell, grow, w / 2 - mid * grow + slide, floor - b[3] * grow, (h, w))
-        wide, tall = (b[2] - b[0]) * grow, (b[3] - b[1]) * grow
-        if wide > w - 2 or tall > floor:
-            cut.append(str(name))
         for n in name if isinstance(name, tuple) else (name,):
             save(out, pack / f"{n}.png")
-    return f"enlarged {grow:.2f}x" + (", drawings touch" if touch else "") + (f", too big: {cut}" if cut else "")
+    return f"enlarged {grow:.2f}x" + (", drawings touch" if touch else "") + (f", shrunk to {shrunk:.0%} to fit" if shrunk < 1 else "")
 
 
 def main():
@@ -194,11 +235,13 @@ def main():
     (o.pack / "pack.json").write_text(json.dumps({"version": 1, "canvas_h": CANVAS[1], "mouth": talk}) + "\n", encoding="utf-8")
 
     def face(cell, key, box):
-        head, miss, grow = fit(cell, base, boxes["face"])
+        head, _, grow = fit(cell, base, boxes["face"])
+        head, miss, tall = seam(head, base, [boxes["face"]] + [boxes[box]] * (box == "eyes"))
         out = base.copy()
-        out[..., :3] = base[..., :3] * (1 - soft[box]) + head[..., :3] * soft[box]
+        take = soft[box] * (head[..., 3:] > 250)  # between locks of hair the sheet's head has no colour
+        out[..., :3] = base[..., :3] * (1 - take) + head[..., :3] * take
         save(out, o.pack / f"{key}.png")
-        return f"{key}: enlarged {grow:.2f}x, hair off by {miss:.1f}/255"
+        return f"{key}: enlarged {grow:.2f}x, {tall:.2f} as tall, border off by {miss:.1f}/255"
 
     with ThreadPoolExecutor(6) as ex:
         jobs = {}

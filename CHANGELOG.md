@@ -8,7 +8,7 @@ Raphael Studio, tidied up:
 - Larger text, calmer glass and a readable light theme. The sword switch only shows for characters who have one.
 
 New chibi drawings:
-- Kit is redrawn as proper anime chibi art in the style of Raphael's own, and now follows the cursor with their eyes. The other four characters are to follow.
+- All five characters (Vita, Victoria, Shibu, Kit and Singer) are redrawn as proper anime chibi art in the style of Raphael's own, and all of them now follow the cursor with their eyes.
 
 ## 0.2.1 (2027-01-01)
 - The five 3D characters have chibi drawings too: Vita, Victoria, Shibu, Kit and Singer (tray → Outfit → "Kit chibi" and so on). Each set has the moods, blinks, lip sync, walk, dances and poses Raphael's own chibi has, and Vita, Victoria and Shibu follow the cursor with their eyes. Their serious form is their 3D model.
