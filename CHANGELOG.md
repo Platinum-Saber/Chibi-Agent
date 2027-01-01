@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.2 (not published yet)
+## 0.2.2 (2027-01-01)
 Raphael Studio, tidied up:
 - Character: a card per character with her face, full name and variants (Chibi, 3D, Casual, Short sleeves), and one Wear button. Her moods are buttons under the picture, which fills the stage.
 - Avatars: Vita, Victoria Rubin, Darkness Shibu, Kit and Singer have their own group after Raphael and Rimuru.
