@@ -205,6 +205,31 @@ def test_near_duplicate_walk_frames_are_dropped(pack):
     assert len(walk.frames) == 2 and walk.length == pytest.approx(0.375)  # the copy is gone, the cycle keeps its time
 
 
+@pytest.mark.parametrize("rust", [True, False])
+def test_a_pack_saved_small_measures_like_its_canvas(tmp_path, monkeypatch, rust):
+    if not rust:
+        monkeypatch.setattr(sprites, "_rs_decode", None)
+    full, small = tmp_path / "full" / "v01", tmp_path / "small" / "v01"
+    _png(full, "expressions/neutral", 1400, 1024, 1536)
+    big = QImage(str(full / "expressions/neutral.png"))
+    (small / "expressions").mkdir(parents=True)
+    big.scaledToHeight(sprites.STORE_H, Qt.TransformationMode.SmoothTransformation).save(str(small / "expressions/neutral.png"))
+    (small / "pack.json").write_text('{"canvas_h": 1536}', encoding="utf-8")
+    a, b = sprites.Pack(full), sprites.Pack(small)
+    assert b.canvas == pytest.approx(a.canvas, abs=2) and b.feet == pytest.approx(a.feet, abs=3)
+    assert b.get(sprites.NEUTRAL).k == a.get(sprites.NEUTRAL).k
+
+
+def test_head_lock_off_leaves_each_walk_frame_as_drawn(pack):
+    _walk_pack(pack)
+    f = pack / "walk-cycle" / "walk.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "head_lock": False}), encoding="utf-8")
+    p = sprites.Pack(pack)
+    k = [f"{sprites.WALK_LOCK}{i}" for i in range(2)]
+    assert [round(p.get(x).top) for x in k] == [80, 70]  # each as drawn
+    assert p.anchors[k[0]] == (0, 140) and p.anchors[k[1]] == (2, 130)  # soles on the anchor row, no bob
+
+
 def test_pack_without_walk_json_keeps_the_built_in_walk(pack):
     assert sprites.Pack(pack).sequences["Walk"] == sprites.SEQUENCES["Walk"]
 
@@ -299,3 +324,21 @@ def test_drawn_dances_get_no_added_sway(pack):
 
     assert draw("DanceExcited", 10.0) == draw("DanceExcited", 0.0)
     assert draw("Idle", 10.0) != draw("Idle", 0.0)
+
+
+def test_pack_json_places_the_mouth(tmp_path):
+    """A drawn pack says where its mouth is; the patch is cut there, not searched for."""
+    import json
+
+    for name in ("expressions/neutral", "states/mouth_open_3"):
+        f = tmp_path / f"{name}.png"
+        f.parent.mkdir(exist_ok=True)
+        img = QImage(200, 300, QImage.Format.Format_ARGB32)
+        img.fill(0xFFFFEEDD)
+        img.save(str(f))
+    (tmp_path / "pack.json").write_text(json.dumps({"canvas_h": 1536, "mouth": [0.4, 0.5, 0.2, 0.1]}), encoding="utf-8")
+    pack = sprites.Pack(tmp_path)
+    w, h = pack.get(sprites.NEUTRAL).image.width(), pack.get(sprites.NEUTRAL).image.height()
+    r = pack.mouth_rect()
+    assert (r.x(), r.y(), r.width(), r.height()) == (round(.4 * w), round(.5 * h), round(.2 * w), round(.1 * h))
+    assert pack.mouth_patch(3).width() == r.width()

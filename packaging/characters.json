@@ -1,0 +1,42 @@
+[
+  {
+    "id": "vita",
+    "name": "Vita",
+    "author": "VRoid Project (pixiv)",
+    "licence": "CC0 1.0",
+    "source": "https://github.com/madjin/vrm-samples/raw/master/vroid/beta/Vita.vrm",
+    "sha256": "f2bf78f28a24e2f75f5ca0b6c3b646654c394e4b03592dfaa0d0633ef0972b4d"
+  },
+  {
+    "id": "victoria",
+    "name": "Victoria Rubin",
+    "author": "VRoid Project (pixiv)",
+    "licence": "CC0 1.0",
+    "source": "https://github.com/madjin/vrm-samples/raw/master/vroid/beta/Victoria_Rubin.vrm",
+    "sha256": "b1372131bdbf233f46320146d565f342a7e4f6f4b8f2aefb301f1a283ec07e1e"
+  },
+  {
+    "id": "shibu",
+    "name": "Darkness Shibu",
+    "author": "VRoid Project (pixiv)",
+    "licence": "CC0 1.0",
+    "source": "https://github.com/madjin/vrm-samples/raw/master/vroid/beta/Darkness_Shibu.vrm",
+    "sha256": "0b50573d2d054d98c0a6fc5a5ce872e1b2c8bff8718476ff72a9a68c48674fd8"
+  },
+  {
+    "id": "kit",
+    "name": "Kit",
+    "author": "Almighty (https://almighty.you), made with AI",
+    "licence": "Free to use, change and pass on; credit Almighty; no sexual or violent content",
+    "source": "https://github.com/founden-bot/free-vrm-avatars/raw/main/avatars/fox.vrm",
+    "sha256": "027f7cf4ce71a028c9d0d5d134af9f4f65702c3eadf08f4a05309e7711cd52bd"
+  },
+  {
+    "id": "singer",
+    "name": "Singer",
+    "author": "Almighty (https://almighty.you), made with AI",
+    "licence": "Free to use, change and pass on; credit Almighty; no sexual or violent content",
+    "source": "https://github.com/founden-bot/free-vrm-avatars/raw/main/avatars/singer.vrm",
+    "sha256": "827973a0de61ad3e4005796e7231770a0784de56e83c2e7fef4b530ee4e6a919"
+  }
+]

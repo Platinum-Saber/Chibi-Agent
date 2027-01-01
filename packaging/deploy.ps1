@@ -39,9 +39,18 @@ foreach ($m in "raphael.vrm", "rimuru.vrm") {
     $src = Join-Path $Models $m
     if (-not (Test-Path $src)) { throw "missing $src" }
     Copy-Item $src "$Dest\overlay3d\models\$m" -Force
+    $icon = [IO.Path]::ChangeExtension($src, ".png")  # her card in Studio → Avatars
+    if (Test-Path $icon) { Copy-Item $icon "$Dest\overlay3d\models\" -Force }
 }
+Copy-Item "$Stage\overlay3d\models\*" "$Dest\overlay3d\models\" -Force  # the characters that ship with her
 robocopy $Anims "$Dest\overlay3d\anims" /E /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "copying the motions failed" }
+# Avatars from overlay3d\tools\import_avatars.ps1 (VRMs, portraits, avatars.json), when converted
+$avatars = Join-Path $Models "avatars"
+if (Test-Path "$avatars\avatars.json") {
+    robocopy $avatars "$Dest\overlay3d\models\avatars" /E /NFL /NDL /NJH /NJS /XD logs | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying the avatars failed" }
+}
 
 # 4. F5 for her cloned voice (setup reads voice\extras.txt)
 Set-Content "$Dest\voice\extras.txt" -Value "f5"

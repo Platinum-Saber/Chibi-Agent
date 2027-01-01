@@ -16,7 +16,7 @@ from pathlib import Path
 
 from chibi_shared.protocol import (Bubble, Confirm, ConfirmResult, FormReq, Hud, Lip, MoodAck,
                                    MoodReq, OutfitReq, OutfitState, Quit, React, Touch, VoiceSet, Visibility,
-                                   BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload)
+                                   BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload, Hand, Pose)
 
 from .body import motion, music
 from .body.brain import Brain, Moment, Mood, moment_ms
@@ -27,7 +27,7 @@ from chibi_shared import paths
 from .character import FILE_NAME, Character, VoiceSettings, apply_to_map, save as save_character
 from .core_fx import CoreFX
 from .env import Ground, MediaWatcher
-from .outfits import Wardrobe
+from .outfits import CHIBI_OF, Wardrobe
 from .sounds import Sfx, reaction_for
 from .wheel import PoseWheel, poses_from
 
@@ -135,6 +135,8 @@ class Stage:
         self._style = music.VIBE
         self._was_pressed = False
         self.cursor_on_her = False  # set by the window under the cursor (alpha test)
+        self.hand: tuple[float, float, bool] | None = None  # webcam hand cursor (x, y, pinch), desktop px
+        self.hand_grab = False  # that hand is holding her
         self.size = {"chibi": (0.0, 0.0), "serious": (0.0, 0.0)}  # (height, half width) px
         self.geom: dict = {}  # rig -> puppet.Geom, measured once by the primary window
         self.last_touch = time.monotonic()
@@ -537,9 +539,13 @@ class Stage:
         return self.wardrobe.outfits[self.outfit].body
 
     def other_body_outfit(self) -> str | None:
-        """The outfit to wear for the other body: the last one worn of that kind this session (e.g.
-        her ruby-eyed 3D variant), else [overlay.bodies], else the first of that kind."""
+        """The outfit to wear for the other body: the same character's (`kit` <-> `kit-chibi`), else
+        the last one worn of that kind this session (e.g. her ruby-eyed 3D variant), else
+        [overlay.bodies], else the first of that kind."""
         want = "2d" if self.body == "3d" else "3d"
+        twin = self.outfit.removesuffix(CHIBI_OF) if self.outfit.endswith(CHIBI_OF) else self.outfit + CHIBI_OF
+        if twin in self.wardrobe.outfits and self.wardrobe.outfits[twin].body == want:
+            return twin
         name = self._last_of.get(want) or self.bodies.get(want)
         if name in self.wardrobe.outfits and self.wardrobe.outfits[name].body == want:
             return name
@@ -682,8 +688,40 @@ class Stage:
                 self.ov.confirm = None
         elif isinstance(msg, Visibility):
             self.hidden = msg.hidden
+        elif isinstance(msg, Hand):
+            self.on_hand(msg)
+        elif isinstance(msg, Pose):
+            if msg.name in PERFORM and not self.dragging:
+                self.perform(msg.name)
         elif isinstance(msg, Quit) and self._quit_cb:
             self._quit_cb()
+
+    def hand_over_her(self, x: float, y: float) -> bool:
+        """The webcam cursor is on her: her box, a little generous (a hand is less precise than a mouse)."""
+        h, hw = self.size[self.form]
+        ph = self.physics
+        pad = 0.15 * h
+        return ph.x - hw - pad <= x <= ph.x + hw + pad and ph.y - h - pad <= y <= ph.y + pad
+
+    def on_hand(self, msg: Hand) -> None:
+        """Pinch over her = press, move = drag, open the hand = release (throw at the hand's speed)."""
+        if not msg.visible:
+            if self.hand_grab and self.hand:
+                self.release_at(self.hand[0], self.hand[1])
+            self.hand, self.hand_grab = None, False
+            return
+        was_pinch = bool(self.hand and self.hand[2])
+        x, y = msg.x, msg.y
+        self.hand = (x, y, msg.pinch)
+        if msg.pinch and not was_pinch and not self.press and self.hand_over_her(x, y):
+            self.press_at(x, y)
+            self.hand_grab = True
+        elif self.hand_grab and msg.pinch:
+            self.move_to(x, y)
+        elif self.hand_grab and not msg.pinch:
+            self.move_to(x, y)
+            self.release_at(x, y)
+            self.hand_grab = False
 
     def _answer_confirm(self, ok: bool) -> None:
         c = self.ov.confirm

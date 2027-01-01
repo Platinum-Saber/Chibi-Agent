@@ -8,10 +8,12 @@ import { installCommands } from './commands';
 import { initAppearance, openAppearance, resetWallpaper, setDefaultWallpaper } from './appearance';
 import { ribbon, tabs, TABS, type Tab } from './ribbon';
 import './studio.css';
-import type { Shell, TabUi } from './tabs';
+import { face, type Shell, type TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
+import { visionTab } from './vision';
 import { characterTab } from './character';
+import { avatarsTab } from './avatars';
 import { animsTab } from './anims';
 import { wheelTab } from './wheel';
 import { CoreCanvas } from './core';
@@ -28,24 +30,22 @@ const live = { up: false, why: 'connecting…', last: {} as Record<string, Json>
 $('#app').innerHTML = `
 <svg class="filter-defs" aria-hidden="true"><defs><filter id="refraction"><feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="8" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>
 <header class="glass ribbon-shell">
-  <div class="tab-row"><img class="app-logo" src="/studio.png" alt="" width="20" height="20"><nav class="ribbon-tabs" role="tablist" aria-label="Ribbon">${tabs(tab)}</nav><span id="title-context">Raphael · Studio</span></div>
+  <div class="tab-row"><img class="app-logo" src="/studio.png" alt="" width="20" height="20"><nav class="ribbon-tabs" role="tablist" aria-label="Ribbon">${tabs(tab)}</nav></div>
   <div class="ribbon" id="ribbon">${ribbon(tab)}</div>
 </header>
 <div class="workspace">
-  <aside class="glass pane project-pane" aria-label="Project"><header class="pane-header">Project</header><div class="pane-body">
-    <section class="pane-section"><small>PROJECT</small><h2>Raphael</h2><p id="project-line">Waiting for Raphael…</p></section>
-    <section class="pane-section"><small>PIPELINE</small><nav id="pipeline-nav" aria-label="Pipeline">${TABS.filter(([id]) => id !== 'home').map(([id, label], i) => `<button class="tree-row" data-nav="${id}"><span class="stage-number">0${i + 1}</span><span class="stage-label">${label}</span><span class="stage-meta" data-stage-meta="${id}"></span></button>`).join('')}</nav></section>
-    <section class="pane-section"><small>LIVE PROCESSES</small><div id="live-procs"></div></section>
-    <section class="pane-section"><small>LATER</small><p>Keyed clip editor · planned for a later phase</p></section>
+  <aside class="glass pane project-pane" aria-label="Right now"><header class="pane-header">Right now</header><div class="pane-body">
+    <section id="wearing-card" class="wearing-card"></section>
+    <section class="pane-section"><small>Running</small><div id="live-procs"></div></section>
   </div></aside>
   <main>
-    <div class="glass view-tabs"><span class="view-modes" role="group" aria-label="View" id="view-modes"></span><span id="view-title">The studio and Raphael at a glance</span><span id="link-badge" class="badge">Connecting…</span></div>
+    <div class="glass view-tabs"><span id="view-title">The studio and Raphael at a glance</span><span class="view-modes" role="group" aria-label="View" id="view-modes"></span></div>
     <section id="viewport" class="viewport" aria-label="Viewport">
       <div class="view-body"><div id="primary-view" class="render-host"></div>
         <div class="view-caption"><strong id="camera-label">Raphael Studio</strong><span id="object-label">Home</span></div>
         <div id="viewer-message" role="status"></div>
       </div>
-      <div class="viewport-footer"><span id="footer-left">Splat to Model's panels · the rebuild moves each tab over in turn</span><span id="footer-right"></span></div>
+      <div class="viewport-footer" id="view-hint" hidden></div>
     </section>
     <section id="metrics" class="glass metrics"></section>
   </main>
@@ -54,7 +54,7 @@ $('#app').innerHTML = `
     <section class="glass pane inspector"><header class="pane-header">Properties</header><div class="pane-body" id="props-body"></div></section>
   </aside>
 </div>
-<footer class="status-bar glass"><span id="status" role="status">Ready</span><span class="local-pill" id="link-pill">● Connecting…</span><span id="frame-info"></span></footer>
+<footer class="status-bar glass"><span id="status" role="status">Ready</span><span class="local-pill" id="link-pill">● Connecting…</span></footer>
 <dialog id="modal"><div class="dialog-header"><h2 id="modal-title"></h2><button class="btn" data-action="close-modal" aria-label="Close dialog">×</button></div><div id="modal-content"></div></dialog>
 <div id="toast" role="alert" hidden></div>`;
 installCommands();
@@ -69,6 +69,7 @@ function notify(message: string, error = false) {
 }
 const status = (s: string) => { $('#status').textContent = s; };
 const metrics = (cards: [string, string, string][]) => {
+  $('#metrics').hidden = cards.length === 0;
   $('#metrics').innerHTML = cards.map(([k, v, d]) => `<div><small>${escape(k)}</small><p><strong>${escape(v)}</strong><span>${escape(d)}</span></p></div>`).join('');
 };
 
@@ -76,13 +77,15 @@ const metrics = (cards: [string, string, string][]) => {
 const shell: Shell = {
   invoke: (cmd, args) => invoke(cmd, args),
   view: $('#primary-view'), scene: $('#scene-body'), sceneTitle: $('#scene-title'), props: $('#props-body'),
+  modes: $('#view-modes'),
+  hint: text => { $('#view-hint').textContent = text; $('#view-hint').hidden = !text; },
   title: (caption, sub) => { $('#camera-label').textContent = caption; $('#object-label').textContent = sub; },
   metrics: cards => metrics(cards),
   status: s => status(s),
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), animations: animsTab(shell), wheel: wheelTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell), vision: visionTab(shell) };
 
 let core: CoreCanvas | null = null; // her thinking core, idling on the Home page
 
@@ -95,15 +98,15 @@ function selectTab(next: Tab) {
     const on = b.dataset.tab === next; b.classList.toggle('selected', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
   });
   document.querySelectorAll<HTMLElement>('.ribbon-panel').forEach(p => { p.hidden = p.id !== `tools-${next}`; });
-  document.querySelectorAll<HTMLButtonElement>('#pipeline-nav [data-nav]').forEach(b => b.classList.toggle('selected', b.dataset.nav === next));
   // leaving a tab: its panes and handlers go
-  shell.view.innerHTML = ''; shell.scene.innerHTML = ''; shell.props.innerHTML = '';
+  shell.view.innerHTML = ''; shell.scene.innerHTML = ''; shell.props.innerHTML = ''; shell.modes.innerHTML = '';
+  shell.hint(''); status('Ready');
   shell.props.oninput = shell.props.onchange = shell.view.onkeydown = shell.scene.onclick = shell.view.onclick = shell.scene.ondblclick = shell.props.onclick = null;
   render();
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Her bodies, outfits and forms', animations: 'Clip slots, Mixamo takes and keyed clips', wheel: '8 fixed slots · a pose, a clip slot or one take each' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Pick a character, try her moods, then wear her', avatars: 'Every 3D body she can wear', animations: 'Her 3D clips and the Mixamo takes that play them', wheel: 'The eight poses on her right-click wheel', vision: 'What the webcam sees and the gestures it knows' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }
@@ -112,55 +115,56 @@ function render() {
   renderLive();
   if (uis[tab]) return; // a tab module draws its own panes
   const label = TABS.find(([id]) => id === tab)![1];
+  const s = live.last['studio_status'];
   $('#object-label').textContent = label;
   if (tab === 'home') {
-    $('#view-title').textContent = 'The studio and Raphael at a glance';
+    $('#view-title').textContent = 'Choose where to go on the right';
     if (!core) core = new CoreCanvas(shell.view);
     $('#viewer-message').hidden = false;
     $('#viewer-message').classList.add('home-status');
     $('#viewer-message').innerHTML = live.up
-      ? `<strong>Connected to Raphael</strong><span>${escape(clientsLine())}</span>`
+      ? `<strong>Connected to Raphael</strong>${s?.gaming || s?.muted ? `<span>${[s.gaming ? 'Gaming mode is on' : '', s.muted ? 'her voice is muted' : ''].filter(Boolean).join(' · ')}</span>` : ''}`
       : `<strong>Not connected</strong><span>${escape(live.why)}</span>`;
-    $('#scene-title').textContent = 'Scene';
-    $('#scene-body').innerHTML = `<div class="pane-section"><small>STUDIO</small><p>Rebuilt on Tauri with Splat to Model's glass panels and icons. The old studio's tabs move over one by one.</p></div>`;
-    $('#props-body').innerHTML = `<div class="pane-section"><small>APPEARANCE</small><div class="prop-row"><span>Theme</span><button class="prop-value link" data-action="appearance">Appearance…</button></div></div>`;
+    $('#scene-title').textContent = 'Go to';
+    if (!$('#scene-body').childElementCount) $('#scene-body').innerHTML = `<nav class="go-list" aria-label="Go to">${GO.map(([id, what]) => `<button class="go-row" data-nav="${id}"><span class="go-text"><strong>${TABS.find(t => t[0] === id)![1]}</strong><span>${what}</span></span></button>`).join('')}</nav>`;
+    if (!$('#props-body').childElementCount) $('#props-body').innerHTML = `<div class="pane-section"><small>Studio</small><p>Theme, glass and the background picture.</p><div class="button-row"><button class="btn" data-action="appearance">Appearance…</button></div></div>`;
   } else {
-    $('#view-title').textContent = `${label}: moving over from the old studio`;
-    $('#viewer-message').hidden = false;
-    $('#viewer-message').innerHTML = `<strong>${escape(label)}</strong><span>This tab moves over in the next steps of the rebuild; until then the old studio (studio-rs) has it.</span>`;
+    $('#view-title').textContent = label;
     $('#scene-body').innerHTML = ''; $('#props-body').innerHTML = '';
   }
-  const s = live.last['studio_status'];
-  metrics([
-    ['RAPHAEL', live.up ? 'Connected' : 'Offline', live.up ? `agent pid ${s?.agent_pid ?? '—'}` : live.why],
-    ['CLIENTS', String(s?.clients?.length ?? 0), (s?.clients ?? []).join(', ') || 'none yet'],
-    ['MODEL', s?.model ? String(s.model).split(':').pop()!.toUpperCase() : '—', s?.model ? `${s.model}${s.llm_host ? ` · on the ${s.llm_host}` : ''}` : 'from the agent'],
-    ['STUDIO', `${Math.round(firstPaint)} ms`, 'to first paint'],
-  ]);
+  metrics([]); // the left pane says what runs
 }
 
-function clientsLine() {
-  const s = live.last['studio_status'];
-  return s ? `Clients: ${(s.clients ?? []).join(', ') || 'none'} · Ollama ${s.ollama ? 'up' : 'down'}` : 'Waiting for its first status…';
+/** What each tab is for, on Home. */
+const GO: [Tab, string][] = [['character', 'Her characters, moods and size'], ['avatars', 'Every 3D body'], ['voice', 'Engine, voice and speed'],
+  ['animations', 'Clips and Mixamo takes'], ['wheel', 'The right-click poses'], ['agent', 'Chat model and tools'], ['vision', 'Webcam gestures']];
+
+/** Who she is on the desktop right now (left pane). */
+let wearing = '';
+async function renderWearing() {
+  const v = live.up && isTauri() ? await invoke<Json>('character_view').catch(() => null) : null;
+  const c = v?.worn?.outfit ? v.worn.card : null;
+  const html = c ? `${face(c)}
+      <span class="wearing-text"><small>Wearing</small><strong>${escape(c.character_name)}</strong><span>${escape(c.variant)}${v!.worn.form === 'serious' ? ' · serious form' : ''}</span></span>`
+    : `<span class="face blank"></span><span class="wearing-text"><small>${live.up ? 'Wearing' : 'Offline'}</small><strong>Raphael</strong><span>${escape(live.up ? 'waiting for her overlay' : live.why)}</span></span>`;
+  if (html !== wearing) { wearing = html; $('#wearing-card').innerHTML = html; }
 }
 
-/** The Live processes pane, from studio_status (as the old studio's left pane). */
+/** The Running list, from studio_status. */
 function renderLive() {
   const s = live.last['studio_status'] ?? {};
   const pid = (name: string) => (s.procs ?? []).find((p: Json) => p.name === name)?.pid;
   const has = (role: string) => (s.clients ?? []).includes(role);
   const rows: [string, boolean, string][] = [
-    ['raphael-agent', live.up, live.up ? `hub · pid ${s.agent_pid ?? '—'}` : 'not running'],
-    ['overlay', has('overlay'), has('overlay') ? `connected${pid('overlay') ? ` · pid ${pid('overlay')}` : ''}` : 'not connected'],
-    ['raphael-voice', has('voice'), has('voice') ? `connected${pid('voice') ? ` · pid ${pid('voice')}` : ''}` : 'not connected'],
-    ['raphael-cat', !!pid('cat'), pid('cat') ? `running · pid ${pid('cat')}` : 'not running'],
-    ['Ollama', !!s.ollama, s.ollama ? `${s.model ?? 'up'}${s.llm_host ? ` · ${s.llm_host}` : ''}` : 'not answering'],
-    ...(pid('tunnel') ? [['home server tunnel', true, `ssh · pid ${pid('tunnel')}`] as [string, boolean, string]] : []),
+    ['Agent', live.up, live.up ? `raphael-agent · pid ${s.agent_pid ?? '—'}` : 'raphael-agent'],
+    ['On the desktop', has('overlay'), `overlay${pid('overlay') ? ` · pid ${pid('overlay')}` : ''}`],
+    ['Voice', has('voice'), `raphael-voice${pid('voice') ? ` · pid ${pid('voice')}` : ''}`],
+    ['Cat', !!pid('cat'), `raphael-cat${pid('cat') ? ` · pid ${pid('cat')}` : ''}`],
+    ['Chat model', !!s.ollama, s.ollama ? `${s.model ?? 'Ollama'}${s.llm_host ? ` · on the ${s.llm_host}` : ''}` : 'Ollama'],
+    ...(pid('tunnel') ? [['Home server', true, `ssh tunnel · pid ${pid('tunnel')}`] as [string, boolean, string]] : []),
   ];
-  $('#live-procs').innerHTML = rows.map(([n, on, d]) => `<div class="tree-row"><span class="stage-number" style="color:${on ? 'var(--good)' : 'var(--warn)'}">●</span><span class="stage-label">${escape(n)}</span><span class="stage-meta">${escape(d)}</span></div>`).join('');
-  $('#project-line').textContent = live.up ? 'Connected to her agent' : live.why;
+  $('#live-procs').innerHTML = rows.map(([n, on, d]) => `<div class="proc${on ? ' on' : ''}" title="${escape(d)}"><i></i><span class="proc-name">${escape(n)}</span><span class="proc-state">${on ? 'on' : 'off'}</span><span class="proc-detail">${escape(d)}</span></div>`).join('');
   const pill = $('#link-pill'); pill.textContent = live.up ? '● Connected to Raphael' : `● ${live.why}`; pill.style.color = live.up ? 'var(--good)' : 'var(--warn)';
-  const badge = $('#link-badge'); badge.textContent = live.up ? 'Live' : 'Offline'; badge.className = `badge ${live.up ? 'good' : 'bad'}`;
 }
 
 // --- the hub -------------------------------------------------------------------------------------
@@ -174,6 +178,7 @@ async function connectHub() {
     else if (p.kind === 'down') { live.up = false; live.why = p.why; live.last = {}; status(`Raphael: ${p.why}`); }
     else if (p.kind === 'msg' && p.m?.t) { live.last[p.m.t] = p.m; }
     render();
+    if (p.kind !== 'msg' || ['outfit_state', 'studio_character'].includes(p.m?.t)) void renderWearing();
     if (p.kind === 'msg' && p.m?.t) uis[tab]?.hub(p.m);
     else uis[tab]?.hub({ t: 'studio_status' });
   });
@@ -182,6 +187,7 @@ async function connectHub() {
   const wp = await invoke<string | null>('windows_wallpaper');
   if (wp) setDefaultWallpaper(convertFileSrc(wp));
   render();
+  void renderWearing();
 }
 
 // --- commands ------------------------------------------------------------------------------------
@@ -203,16 +209,13 @@ document.addEventListener('click', e => {
 });
 
 // --- timing: first paint, then frame pacing for the first 20 s (studio.log) -------------------------
-let firstPaint = 0;
 requestAnimationFrame(() => {
-  firstPaint = performance.now() - t0;
-  log(`first paint ${Math.round(firstPaint)} ms after the page script started`);
+  log(`first paint ${Math.round(performance.now() - t0)} ms after the page script started`);
   let frames = 0, worst = 0, last = performance.now(), windowStart = last, reports = 0;
   const tick = (now: number) => {
     frames++; worst = Math.max(worst, now - last); last = now;
     if (now - windowStart >= 10_000) {
       const fps = frames * 1000 / (now - windowStart);
-      $('#frame-info').textContent = `${fps.toFixed(0)} fps`;
       log(`frames: ${fps.toFixed(1)} fps over 10 s, longest frame ${worst.toFixed(1)} ms`);
       frames = 0; worst = 0; windowStart = now;
       if (++reports >= 2) return;

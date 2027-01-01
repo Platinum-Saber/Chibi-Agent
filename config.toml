@@ -127,6 +127,76 @@ chibi_map = 'rigs/raphael_3d.toml'
 serious_rig = 'godot:overlay3d#raphael-casual.vrm'
 serious_map = 'rigs/raphael_3d.toml'
 
+[overlay.outfits.vita]
+# Vita, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#vita.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#vita.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.vita-chibi]
+# Vita as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\vita\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#vita.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.victoria]
+# Victoria Rubin, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#victoria.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#victoria.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.victoria-chibi]
+# Victoria Rubin as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\victoria\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#victoria.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.shibu]
+# Darkness Shibu, by VRoid Project: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#shibu.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#shibu.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.shibu-chibi]
+# Darkness Shibu as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\shibu\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#shibu.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.kit]
+# Kit, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#kit.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#kit.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.kit-chibi]
+# Kit as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\kit\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#kit.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.singer]
+# Singer, by Almighty: a 3D character that ships with Raphael (packaging/characters.json).
+chibi_rig = 'godot:overlay3d#singer.vrm'
+chibi_map = 'rigs/raphael_3d.toml'
+serious_rig = 'godot:overlay3d#singer.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
+[overlay.outfits.singer-chibi]
+# Singer as a chibi: drawings made from her 3D model (overlay3d/tools/chibi_sprites.gd). Serious: the 3D model.
+chibi_rig = 'sprites:assets\chibi\singer\v01'
+chibi_map = 'rigs/raphael_sprites.toml'
+serious_rig = 'godot:overlay3d#singer.vrm'
+serious_map = 'rigs/raphael_3d.toml'
+
 [memory_relief]
 # When physical RAM stays at or above `threshold` % (two samples in a row), she gives memory
 # back, cheapest first: F5 if it is loaded and she has been quiet, her Ollama model, working-set
@@ -200,3 +270,37 @@ max_labels_per_poll = 5
 # Display names as Windows shows them. Mail apps are here because the mail watch covers mail.
 ignore_apps = ["Flow.Launcher", "NVIDIA App", "Claude", "ChatGPT", "Snipping Tool", "Camera",
                "PowerToys (Preview)", "Notification Suggestions", "Outlook", "Mail", "Thunderbird"]
+
+[vision]
+# Webcam hand gestures (bin\raphael-vision.exe, vision-rs/). Off by default: tray -> Webcam gestures,
+# or Raphael Studio -> Vision. Paused in gaming mode. Frames never leave memory; training samples are
+# landmark numbers only (data_dir).
+enabled = false
+camera = 0           # device index or name (raphael-vision.exe --list); Studio → Vision picks one by name
+fps = 30
+ep = "cpu"           # "cuda" puts the two small models on the GPU (CPU is ~16 ms per palm search, 1 thread)
+mirror = true        # selfie view: your right hand moves right on screen
+# models_dir = ""    # default: the app's models\vision
+# data_dir = ""      # recorded samples and trained classifiers; default: ChibiAgent\vision
+# ort_dll = ""       # default: the voice's ONNX Runtime
+# hold_s = 0.35      # how long a sign is held before it fires
+
+[vision.bindings]
+# gesture = action. Gestures: a held sign (thumbs_up, thumbs_down, victory, point, fist, open, ok, or a
+# trained name), "<sign>_hold" for a longer hold, motions (wave, circle_cw, circle_ccw, a trained
+# shape), swipes with the sign they were made with ("swipe_left:open").
+# Actions: confirm_yes, confirm_no, happy, wave_back, ptt, stop, play_pause, next_track, prev_track,
+# desktop_left, desktop_right, window_prev, window_next, "keys:ctrl+alt+x", none.
+# Always on: thumbs up/down answer her confirm card; pinch over her picks her up (open the hand to
+# toss); both hands pinching move and resize the active window.
+thumbs_up = "happy"
+open_hold = "ptt"
+fist_hold = "stop"
+victory = "play_pause"
+wave = "wave_back"
+"swipe_left:open" = "desktop_left"
+"swipe_right:open" = "desktop_right"
+"swipe_left:victory" = "window_prev"
+"swipe_right:victory" = "window_next"
+circle_cw = "next_track"
+circle_ccw = "prev_track"

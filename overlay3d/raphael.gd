@@ -16,6 +16,7 @@ extends Node
 const Clips = preload("res://clips.gd")
 const Mixamo = preload("res://mixamo.gd")
 const CoatClearance = preload("res://coat_clearance.gd")
+const AvatarShading = preload("res://avatar_shading.gd")
 const SOURCES := "res://clip_sources.cfg"
 ## Raphael Studio's Animations tab keeps a full copy here (deploy mirrors the app folder, so an edit
 ## to the shipped file wouldn't survive); when it exists it is read instead of SOURCES.
@@ -28,6 +29,11 @@ const CROSSFADE := 0.25  # s between clips
 const FADE := 8.0  # expression weight change per second
 
 var model: Node3D
+## An avatar (res://models/avatars/<id>.vrm, overlay3d/tools/import_avatars.ps1): its own idle clips,
+## exported Mixamo-named as anims/mixamo/avatars/<id>/*.glb, replace the Idle slot's takes, and the
+## Mixamo takes play without her shoulder fit (_fit_shoulders is for Raphael's rigs).
+var avatar := ""
+const AVATAR_TAKES := "res://anims/mixamo/avatars/%s"
 var skeleton: Skeleton3D
 var coat_clearance: CoatClearance
 var talking := false  # fake lip sync (standalone key M)
@@ -42,6 +48,7 @@ var _clip_t := 0.0
 var _src: Mixamo.Baked = null  # the Mixamo take playing now; null: the keyed clip
 var _prev_pose := {}  # the pose when the last clip change started, faded out from
 var _last_pose := {}
+var _extra_bones := {}  # avatars: face/chest bone index -> [rest rotation, rest position] (driven by their idles)
 var _fade := 1.0  # 0 -> 1 from _prev_pose to the clip
 var _hips_rest := Vector3.ZERO
 var _sources := {}  # slot -> {"takes": [Baked...], "loop": bool}
@@ -79,6 +86,10 @@ func attach(m: Node3D, keyed := false, clearance_enabled := true) -> void:
 	_fit_shoulders()
 	_read_expressions(m)
 	_fix_alpha(m)
+	if avatar != "":  # GAA's skin and hair shaders, from the avatar's shading sidecar
+		AvatarShading.apply(m, avatar)
+	else:
+		_fill_light(m)
 	load_sources(keyed)
 	coat_clearance = CoatClearance.new()
 	if not coat_clearance.setup(skeleton, model):
@@ -98,6 +109,8 @@ var _shoulder_turn := {}  # bone index -> Quaternion, skeleton space
 const ARM_PITCH := 6.0  # degrees the UpperArm swings back on such rigs
 
 func _fit_shoulders() -> void:
+	if avatar != "":  # a game rig: the Mixamo takes play as they are (Saber, 2026-12-08)
+		return
 	if not (_bone.has("Neck") and _bone.has("LeftShoulder") and _bone.has("RightShoulder")):
 		return
 	var neck_z := skeleton.get_bone_global_rest(_bone["Neck"]).origin.z
@@ -143,6 +156,24 @@ func _fix_alpha(m: Node3D) -> void:
 			print("RAPHAEL3D unlit alpha-cut material: ", mat.resource_name)
 
 
+## A plain PBR model (Kit) under the scene's single key light: its shaded side would be black, since
+## there's no ambient. Let it give back part of its own colour, as the toon models' shade colour does.
+func _fill_light(m: Node3D) -> void:
+	for mesh in m.find_children("*", "MeshInstance3D", true, false):
+		for s in mesh.mesh.get_surface_count():
+			var mat := mesh.mesh.surface_get_material(s) as StandardMaterial3D
+			if mat == null or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED or mat.emission_enabled:
+				continue
+			mat.emission_enabled = true
+			mat.emission = Color.BLACK if mat.albedo_texture else mat.albedo_color
+			mat.emission_texture = mat.albedo_texture
+			mat.emission_energy_multiplier = FILL
+			mat.albedo_color = mat.albedo_color.darkened(FILL * 0.5)
+
+
+const FILL := 0.45
+
+
 func _read_expressions(m: Node3D) -> void:
 	var player: AnimationPlayer = m.get_node_or_null("AnimationPlayer")
 	if player == null:
@@ -175,6 +206,7 @@ func _read_expressions(m: Node3D) -> void:
 			_weight[key] = 0.0
 			_target[key] = 0.0
 	_add_smile()
+	_add_stand_ins()
 	print("RAPHAEL3D expressions: ", ", ".join(_binds.keys()))
 
 
@@ -186,7 +218,7 @@ func _add_smile() -> void:
 	var face: MeshInstance3D = _binds["happy"][0][0]
 	var binds := []
 	for shape in ["Fcl_BRW_Joy", "Fcl_MTH_Joy"]:
-		var idx := face.find_blend_shape_by_name(shape)
+		var idx := _shape_ending(face, shape)
 		if idx >= 0:
 			binds.append([face, idx, 1.0])
 			_shapes["%d:%d" % [face.get_instance_id(), idx]] = [face, idx]
@@ -194,6 +226,29 @@ func _add_smile() -> void:
 		_binds["smile"] = binds
 		_weight["smile"] = 0.0
 		_target["smile"] = 0.0
+
+
+## A shape by the end of its name: VRoid's beta exports prefix them ("Face.M_F00_000_00_Fcl_BRW_Joy").
+static func _shape_ending(mesh: MeshInstance3D, ending: String) -> int:
+	for i in mesh.mesh.get_blend_shape_count():
+		if String(mesh.mesh.get_blend_shape_name(i)).ends_with(ending):
+			return i
+	return -1
+
+
+## Moods the model has no shape for borrow one it has, so her face still moves
+## (the Almighty models have only happy and sad): [mood, borrowed, how much of it].
+const STAND_INS := [["smile", "happy", 1.0], ["relaxed", "happy", 0.12], ["angry", "sad", 0.6],
+		["surprised", "oh", 0.6]]
+
+
+func _add_stand_ins() -> void:
+	for s in STAND_INS:
+		if _binds.has(s[0]) or not _binds.has(s[1]):
+			continue
+		_binds[s[0]] = _binds[s[1]].map(func(b): return [b[0], b[1], b[2] * s[2]])
+		_weight[s[0]] = 0.0
+		_target[s[0]] = 0.0
 
 
 ## The clip_sources.cfg in use: the studio's copy in %APPDATA%\ChibiAgent, else the shipped one.
@@ -215,6 +270,7 @@ func load_sources(keyed := false) -> void:
 		return
 	if src != SOURCES:
 		print("RAPHAEL3D clips: reading the studio's %s" % src)
+	_avatar_idles(cfg)
 	var t0 := Time.get_ticks_msec()
 	var cache := BAKE_CACHE % _bake_key(cfg)
 	if _load_baked(cache):
@@ -236,7 +292,7 @@ func load_sources(keyed := false) -> void:
 					o[key] = cfg.get_value(slot, key)
 			o.merge(per_file.get(f, {}), true)
 			var b := Mixamo.bake(path, skeleton, o.get("start", 0.0), o.get("end", 0.0),
-					o.get("lift", 0.0), o.get("keep_height", false))
+					o.get("lift", 0.0), o.get("keep_height", false), avatar != "")
 			if b:
 				b.meta = o
 				takes.append(b)
@@ -246,8 +302,33 @@ func load_sources(keyed := false) -> void:
 			used.append("%s(%d)" % [slot, takes.size()])
 	print("RAPHAEL3D clips: Mixamo for %s; keyed for the rest; baked in %d ms" % [
 		", ".join(used), Time.get_ticks_msec() - t0])
+	if avatar != "" and _sources.has("Idle"):
+		print("RAPHAEL3D clips: avatar %s face/chest bones in its idle: %s" % [avatar, ", ".join(_sources["Idle"]["takes"][0].extra.keys())])
 	_save_baked(cache)
 	_src = _take(_clip)
+
+
+## "pc_a01_hd" for res://models/avatars/pc_a01_hd.vrm, else "" (Raphael's own models).
+static func avatar_of(model_path: String) -> String:
+	return model_path.get_file().get_basename() if model_path.get_base_dir().ends_with("/avatars") else ""
+
+
+## An avatar plays its own idles in the Idle slot (the game's clips, not Raphael's takes).
+func _avatar_idles(cfg: ConfigFile) -> void:
+	if avatar == "":
+		return
+	var dir := AVATAR_TAKES % avatar
+	var files := []
+	for f in ResourceLoader.list_directory(dir) if ResourceLoader.has_method("list_directory") else DirAccess.get_files_at(dir):
+		if f.to_lower().ends_with(".glb"):
+			files.append("avatars/%s/%s" % [avatar, f])
+	if files.is_empty():
+		return
+	for key in ["start", "end", "lift", "keep_height", "per_file"]:
+		if cfg.has_section_key("Idle", key):
+			cfg.erase_section_key("Idle", key)
+	cfg.set_value("Idle", "files", files)
+	print("RAPHAEL3D clips: avatar %s idles with its own %s" % [avatar, ", ".join(files)])
 
 
 ## What the bake reads: the take list and settings, each take file (size, time), the bake code and
@@ -270,7 +351,7 @@ func _save_baked(path: String) -> void:
 	for slot in _sources:
 		var takes := []
 		for b in _sources[slot]["takes"]:
-			takes.append({"name": b.name, "meta": b.meta, "frames": b.frames, "length": b.length, "bones": b.bones, "drop": b.drop})
+			takes.append({"name": b.name, "meta": b.meta, "frames": b.frames, "length": b.length, "bones": b.bones, "drop": b.drop, "extra": b.extra})
 		data[slot] = {"takes": takes, "loop": _sources[slot]["loop"], "vary": _sources[slot]["vary"]}
 	for old in DirAccess.get_files_at("user://"):  # one cache: an older bake is stale
 		if old.begins_with("baked-takes-"):
@@ -299,6 +380,7 @@ func _load_baked(path: String) -> bool:
 			b.length = t["length"]
 			b.bones = t["bones"]
 			b.drop = t["drop"]
+			b.extra = t.get("extra", {})
 			takes.append(b)
 		_sources[slot] = {"takes": takes, "loop": data[slot]["loop"], "vary": data[slot]["vary"]}
 	return true
@@ -449,6 +531,7 @@ func _pose(delta: float) -> void:
 			q = (pg.inverse() * _shoulder_turn[i] * pg * q).normalized()
 		skeleton.set_bone_pose_rotation(i, q)
 	skeleton.set_bone_pose_position(_bone["Hips"], _hips_rest - Vector3(0, p.get("_drop", 0.0), 0))
+	_pose_extras(p.get("_extra", {}))
 	# Last humanoid layer: preserve Mixamo/keyed motion while keeping hands outside the coat.
 	# Spring-bone hair/scarf run later, and read this final arm pose.
 	if coat_clearance != null:
@@ -456,6 +539,19 @@ func _pose(delta: float) -> void:
 		coat_clearance.apply(delta)
 		if profile:
 			cost["coat"] += Time.get_ticks_usec() - tc
+
+
+## An avatar's face and chest bones from its own idle (blinks, lips, brows, breathing); every bone
+## its idles ever drove goes back to rest when the clip has none, so nothing sticks.
+func _pose_extras(ex: Dictionary) -> void:
+	for b in ex:
+		var i := skeleton.find_bone(b)
+		if i >= 0 and not _extra_bones.has(i):
+			_extra_bones[i] = [skeleton.get_bone_rest(i).basis.get_rotation_quaternion(), skeleton.get_bone_rest(i).origin]
+	for i in _extra_bones:
+		var v = ex.get(skeleton.get_bone_name(i), _extra_bones[i])
+		skeleton.set_bone_pose_rotation(i, v[0])
+		skeleton.set_bone_pose_position(i, v[1])
 
 
 ## A keyed clip (clips.gd degrees) as local rotations.
@@ -479,6 +575,19 @@ func _blend(a: Dictionary, b: Dictionary, w: float) -> Dictionary:
 		if a.has(bone) or b.has(bone):
 			var r: Quaternion = _rest[_bone[bone]]
 			out[bone] = (a.get(bone, r) as Quaternion).slerp(b.get(bone, r), w)
+	var ea: Dictionary = a.get("_extra", {})
+	var eb: Dictionary = b.get("_extra", {})
+	if not ea.is_empty() or not eb.is_empty():
+		var ex := {}
+		for bone in ea.keys() + eb.keys():
+			if ex.has(bone):
+				continue
+			var i := skeleton.find_bone(bone)
+			var r: Array = [skeleton.get_bone_rest(i).basis.get_rotation_quaternion(), skeleton.get_bone_rest(i).origin]
+			var x: Array = ea.get(bone, r)
+			var y: Array = eb.get(bone, r)
+			ex[bone] = [(x[0] as Quaternion).slerp(y[0], w), (x[1] as Vector3).lerp(y[1], w)]
+		out["_extra"] = ex
 	return out
 
 

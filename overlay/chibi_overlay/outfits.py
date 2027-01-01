@@ -8,6 +8,7 @@ Pure Python; the stage loads the maps, the windows load the models.
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,6 +22,9 @@ from .vector import PREFIX as VECTOR
 log = logging.getLogger(__name__)
 FORMS = ("chibi", "serious")
 LEGACY = "default"
+CHIBI_OF = "-chibi"  # `kit-chibi`: the drawings of the 3D character in outfit `kit`
+AVATAR = "avatar-"  # outfits made from <overlay3d>/models/avatars/avatars.json
+AVATARS = Path("models") / "avatars" / "avatars.json"
 
 
 @dataclass(frozen=True)
@@ -97,9 +101,40 @@ def parse(cfg: dict) -> Wardrobe:
                 raise ValueError(f"outfit {name!r} has no {form}_map (and [overlay] has no shared one)")
             rigs[form], maps[form] = str(rig), str(mp)
         outfits[name] = Outfit(name, rigs, maps)
+    for name, o in avatars(outfits).items():
+        outfits.setdefault(name, o)
     current = cfg.get("outfit") or next(iter(outfits))
     if current not in outfits:
         first = next(iter(outfits))
         log.warning("unknown outfit %r in config; wearing %r", current, first)
         current = first
     return Wardrobe(current, outfits)
+
+
+def avatars(outfits: dict[str, Outfit]) -> dict[str, Outfit]:
+    """One 3D outfit `avatar-<id>` per entry of the 3D project's models/avatars/avatars.json
+    (overlay3d/tools/import_avatars.ps1), worn in both forms with the 3D outfits' rig map. The
+    project and map come from the first configured outfit with a Godot rig; none, no avatars."""
+    rig = next((o.rigs[f] for o in outfits.values() for f in FORMS if o.rigs[f].startswith(GODOT)), None)
+    if rig is None:
+        return {}
+    form = next(f for o in outfits.values() for f in FORMS if o.rigs[f] == rig)
+    mp = next(o.maps[form] for o in outfits.values() if o.rigs[form] == rig)
+    project = rig.removeprefix(GODOT).partition("#")[0]
+    path = Path(project) / AVATARS
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8-sig")).get("avatars") or []
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        log.warning("avatars: can't read %s: %s", path, e)
+        return {}
+    out = {}
+    for a in entries:
+        if not isinstance(a, dict) or not a.get("id"):
+            continue
+        spec = f"{GODOT}{project}#avatars/{a.get('vrm') or a['id'] + '.vrm'}"
+        out[AVATAR + a["id"]] = Outfit(AVATAR + a["id"], {f: spec for f in FORMS}, {f: mp for f in FORMS})
+    if out:
+        log.info("avatars: %d from %s", len(out), path)
+    return out

@@ -20,8 +20,8 @@ export const panel = (id: string, selected: boolean, content: string) =>
   `<div id="tools-${id}" class="ribbon-panel" role="tabpanel" aria-labelledby="tab-${id}"${selected ? '' : ' hidden'}>${content}</div>`;
 
 /** The studio's tabs in display order (plan B). */
-export const TABS: [id: string, label: string][] = [['home', 'Home'], ['character', 'Character'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent']];
-export type Tab = 'home' | 'character' | 'voice' | 'animations' | 'wheel' | 'agent';
+export const TABS: [id: string, label: string][] = [['home', 'Home'], ['avatars', 'Avatars'], ['character', 'Character'], ['voice', 'Voice'], ['animations', 'Animations'], ['wheel', 'Wheel'], ['agent', 'Agent'], ['vision', 'Vision']];
+export type Tab = 'home' | 'character' | 'avatars' | 'voice' | 'animations' | 'wheel' | 'agent' | 'vision';
 export const tabs = (selected: string) => TABS.map(([id, label]) =>
   `<button id="tab-${id}" role="tab" data-tab="${id}" aria-controls="tools-${id}" aria-selected="${id === selected}" tabindex="${id === selected ? 0 : -1}" class="${id === selected ? 'selected' : ''}">${label}</button>`).join('');
 
@@ -29,10 +29,12 @@ export const tabs = (selected: string) => TABS.map(([id, label]) =>
 export function ribbon(selected: string) {
   const home = group('Studio', large('Appearance…', 'appearance'), column(small('Windows wallpaper', 'wallpaper-default'), small('Reload', 'reload')));
   return panel('home', selected === 'home', home)
-    + panel('character', selected === 'character', group('Body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
-      + group('Outfit', column(small('Wear outfit', 'char-wear')))
-      + group('Form', large('Chibi', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
+    + panel('character', selected === 'character', group('Her body', large('2D art', 'char-body', { 'data-body': '2d' }), large('3D body', 'char-body', { 'data-body': '3d' }))
+      + group('Outfit', large('Wear', 'char-wear'))
+      + group('Her form', large('Everyday', 'char-form', { 'data-form': 'chibi' }), large('Serious', 'char-form', { 'data-form': 'serious' }))
       + group('Preview', large('Frame her', 'char-frame'), column(small('Floor grid', 'char-grid', { class: 'checked' }))))
+    + panel('avatars', selected === 'avatars', group('Avatar', large('Wear avatar', 'avatar-wear'), column(small('Back to Raphael', 'avatar-back'), small('Rescan avatars', 'avatar-reload')))
+      + group('Preview', large('Frame her', 'avatar-frame'), column(small('Floor grid', 'avatar-grid', { class: 'checked' }))))
     + panel('voice', selected === 'voice', group('Engine', large('F5 clone', 'voice-engine', { 'data-engine': 'f5' }), large('Kokoro', 'voice-engine', { 'data-engine': 'kokoro' }))
       + group('Test', large('Say line', 'voice-say'), column(small('Replay last', 'voice-replay'), small('Clear history', 'voice-clear')))
       + group('Apply', large('Apply voice', 'voice-apply'), column(small('Use config.toml’s voice', 'voice-reset'))))
@@ -42,5 +44,7 @@ export function ribbon(selected: string) {
     + panel('wheel', selected === 'wheel', group('Wheel', large('Apply wheel', 'wheel-apply'), column(small('Reset all 8', 'wheel-reset'), small('Revert', 'wheel-revert')))
       + group('Icon', large('Render icon', 'wheel-render')))
     + panel('agent', selected === 'agent', group('Test', large('Send test turn', 'agent-send'))
-      + group('Models', column(small('Refresh from Ollama', 'agent-refresh'))));
+      + group('Models', column(small('Refresh from Ollama', 'agent-refresh'))))
+    + panel('vision', selected === 'vision', group('Camera', large('Webcam on/off', 'vision-toggle'))
+      + group('Teach', large('Record samples', 'vision-record'), column(small('Train signs', 'vision-train-sign'), small('Train shapes', 'vision-train-motion'))));
 }

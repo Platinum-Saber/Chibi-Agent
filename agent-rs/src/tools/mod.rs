@@ -8,7 +8,7 @@ mod clipboard;
 mod difflib;
 mod files;
 pub mod google;
-mod media;
+pub(crate) mod media;
 mod memory_tools;
 mod network;
 mod recycle_bin;
@@ -17,7 +17,7 @@ pub mod select;
 mod shell;
 mod system;
 mod web;
-mod win;
+pub(crate) mod win;
 
 use std::io::Write;
 use std::time::{Duration, Instant};

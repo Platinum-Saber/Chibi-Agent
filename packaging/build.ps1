@@ -37,9 +37,26 @@ foreach ($f in $files) {
 }
 New-Item -ItemType Directory -Force "$Stage\overlay3d\models" | Out-Null
 Set-Content "$Stage\overlay3d\models\README.txt" -Value @"
-Put VRM models here (none ship with Raphael): raphael.vrm is her serious form and the
-"Raphael" outfit, rimuru.vrm the "Rimuru" outfit. See docs\add-3d-model.md.
+The five characters that ship with Raphael are credited in CHARACTERS.txt. Put your own VRMs here
+too: raphael.vrm is her serious form and the "Raphael" outfit. See docs\add-3d-model.md.
 "@
+# The 3D characters whose licences allow passing them on (packaging\characters.json), each checked
+# against its SHA256. Kept in ChibiAgent\models\characters; a missing one is downloaded from its source.
+$characters = Get-Content "$Root\packaging\characters.json" -Raw | ConvertFrom-Json
+$charDir = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\characters"
+$credits = "The 3D characters that ship with Raphael`n"
+foreach ($c in $characters) {
+    $src = Join-Path $charDir "$($c.id).vrm"
+    if (-not (Test-Path $src)) {
+        New-Item -ItemType Directory -Force $charDir | Out-Null
+        Invoke-WebRequest $c.source -OutFile $src -UseBasicParsing
+    }
+    if ((Get-FileHash $src -Algorithm SHA256).Hash -ne $c.sha256) { throw "$src is not the file in packaging\characters.json" }
+    Copy-Item $src "$Stage\overlay3d\models\$($c.id).vrm"
+    Copy-Item "$Root\packaging\characters\$($c.id).png" "$Stage\overlay3d\models\"  # its card in Studio -> Avatars
+    $credits += "`n$($c.name)`n  By: $($c.author)`n  Licence: $($c.licence)`n  Source: $($c.source)`n"
+}
+Set-Content "$Stage\overlay3d\models\CHARACTERS.txt" -Value $credits -Encoding UTF8
 
 # 2. Her chibi: the sprite pack and its sibling sets (no previews, zips or review notes)
 $packDest = Join-Path $Stage "assets\chibi\casual-coat"
@@ -50,6 +67,14 @@ foreach ($sib in Get-ChildItem $packParent -Directory | Where-Object { $_.FullNa
     robocopy $sib.FullName (Join-Path $packDest $sib.Name) /E /NFL /NDL /NJH /NJS /XF *.html *.zip | Out-Null
 }
 if ($LASTEXITCODE -ge 8) { throw "copying the sprite pack failed" }
+
+# The characters' chibi drawings (overlay3d\tools\chibi_sprites.gd), kept in ChibiAgent\models\chibi
+foreach ($c in $characters) {
+    $src = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\chibi\$($c.id)\v01"
+    if (-not (Test-Path "$src\expressions\neutral.png")) { throw "no chibi drawings at $src (docs\add-3d-model.md, Chibi drawings)" }
+    robocopy $src "$Stage\assets\chibi\$($c.id)\v01" /E /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying the drawings of $($c.id) failed" }
+}
 
 # 3. Tools she runs: uv (sets up Python) and Godot (the 3D body)
 New-Item -ItemType Directory -Force "$Stage\bin", "$Stage\godot" | Out-Null
@@ -93,6 +118,23 @@ if (Test-Path $cargo) {
         if ($LASTEXITCODE -ne 0) { throw "building raphael-cat failed" }
         Copy-Item target\release\raphael-cat.exe "$Stage\bin\raphael-cat.exe"
     } finally { Pop-Location }
+    # Webcam gestures (vision-rs/): bin\raphael-vision.exe, started by the agent only while the camera is on.
+    # Its two MediaPipe hand models (opencv_zoo, Apache-2.0, 8 MB) ship in models\vision when present in
+    # ChibiAgent\models\vision; ONNX Runtime is the voice's (config points at it).
+    Push-Location (Join-Path $Root "vision-rs")
+    try {
+        & $cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "building raphael-vision failed" }
+        Copy-Item target\release\raphael-vision.exe "$Stage\bin\raphael-vision.exe"
+    } finally { Pop-Location }
+    $visionModels = Join-Path (Split-Path $Root -Parent) "ChibiAgent\models\vision"
+    if (Test-Path (Join-Path $visionModels "palm_detection_mediapipe_2023feb.onnx")) {
+        New-Item -ItemType Directory -Force "$Stage\models\vision" | Out-Null
+        Copy-Item (Join-Path $visionModels "*.onnx") "$Stage\models\vision\"
+        Set-Content "$Stage\models\vision\NOTICE.txt" -Value "palm_detection_mediapipe_2023feb.onnx and handpose_estimation_mediapipe_2023feb.onnx: MediaPipe hand models converted by OpenCV Zoo (https://github.com/opencv/opencv_zoo), Apache License 2.0."
+    } else {
+        Write-Warning "No hand models in ${visionModels}: raphael-vision needs [vision] models_dir"
+    }
     # Raphael Studio (studio-app/, Tauri + WebView2): bin\raphael-studio.exe, opened by the cat's double-click.
     # Its page (TypeScript, Splat to Model's panels) is built with npm first and embedded in the exe.
     Push-Location (Join-Path $Root "studio-app")
@@ -111,11 +153,12 @@ if (Test-Path $cargo) {
     Write-Warning "No cargo ($cargo): the installer has no Rust agent, so Raphael runs the Python agent"
 }
 
-# 4. Nothing private: her cloned voice, the VRMs (Rimuru is rurune's), Blender files, Mixamo
-#    takes, fonts (not ours to ship), Live2D samples
-$bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
+# 4. Nothing private: her cloned voice, any VRM but the ones in characters.json (rurune's licence),
+#    Blender files, Mixamo takes, fonts (not ours to ship), Live2D samples
+$shipped = $characters | ForEach-Object { "$Stage\overlay3d\models\$($_.id).vrm" }
+$bad = Get-ChildItem $Stage -Recurse -File | Where-Object { $_.FullName -notin $shipped } | Where-Object {
     $_.Extension -in ".vrm", ".blend", ".blend1", ".otf", ".ttf", ".moc3", ".fbx", ".safetensors", ".pt" -or
-    $_.Name -match '^(voice_|ref_)\w*\.(wav|txt)$' -or $_.FullName -match '\\overlay3d\\anims\\'
+    $_.Name -match '^(voice_|ref_)\w*\.(wav|txt)$' -or $_.FullName -match '\\overlay3d\\(anims|models\\avatars)\\'
 }
 if ($bad) { throw "private files in the build:`n$($bad.FullName -join "`n")" }
 

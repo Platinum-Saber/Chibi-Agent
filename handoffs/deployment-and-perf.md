@@ -11,7 +11,7 @@
 - **CUDA libraries:** `env.cuda_dll_dirs` puts torch's lib first when F5 is installed, so the voice loads one copy (two cost +250–620 MB RAM).
 - **Radeon 780M:** not used by Raphael. Embeddings there aren't worth it. Moving the 3D body there (about 580 MB VRAM back) is an idea Saber said not to test yet.
 - **NVIDIA App overlay:** Saber turned it off (it held 830 MB of VRAM).
-- **The VRMs never ship.** Rimuru is under rurune's licence, and its metadata stays rurune's. Raphael is Saber's own, made from a CC0 model.
+- **The VRMs never ship** (rurune's licence); their metadata stays rurune's.
 
 ## Files
 - `packaging/deploy.ps1`: builds or updates the deployment (quit Raphael first).

@@ -52,7 +52,14 @@ class AgentLink:
                 if self.on_connect:
                     self.on_connect()
                 async for raw in self._ws:
-                    yield decode(raw)
+                    # one message this side can't read is skipped, never the end of the link:
+                    # a raise here would leave the process deaf to the agent (and to quit)
+                    try:
+                        msg = decode(raw)
+                    except ValueError as e:  # pydantic's ValidationError, bad JSON
+                        log.warning("skipped a message from the agent: %s; %.200s", e, raw)
+                        continue
+                    yield msg
             except websockets.ConnectionClosed as e:
                 if e.rcvd and e.rcvd.reason == "replaced":
                     log.warning("another %s process took over the link; stopping", self.role)

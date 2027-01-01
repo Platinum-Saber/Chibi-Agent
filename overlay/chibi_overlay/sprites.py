@@ -240,7 +240,9 @@ class Pack:
         self.sprites: dict[str, Sprite] = {}
         self.svgs: dict[str, QSvgRenderer] = {}
         self._mouth: QRect | None = None
+        self.drawn_mouth = self._pack_json().get("mouth")  # x, y, w, h as shares of the image
         self._patches: dict[str, QImage | None] = {}
+        self.canvas_h = self._load_canvas_h()
         neutral = self.get(NEUTRAL)
         if neutral is None:
             raise FileNotFoundError(f"sprite pack has no {NEUTRAL}.png: {self.root}")
@@ -252,6 +254,7 @@ class Pack:
         self.walk_dir: Path | None = None
         self._walk_src: list = []
         self._walk_anchor = 1508.0
+        self._head_lock = True  # walk.json "head_lock": false = don't put frame 01's head on the others
         self.dance_dirs: list[Path] = []
         self.use_walk()
         if background:  # every pose now, off the drawing thread: first use doesn't stall a frame
@@ -334,6 +337,7 @@ class Pack:
             log.warning("walk set %s unreadable: %s", pick, e)
             return
         self.walk_dir, self._walk_src, self._walk_anchor = pick, src, ay
+        self._head_lock = bool(w.get("head_lock", True))
         frames = tuple((f"{WALK_LOCK}{i}", sec) for i, (_, _, _, sec) in enumerate(src))
         left = "left" in str(w.get("facing", "left")).split(";")[0]
         self.sequences["Walk"] = Seq(frames, loop=bool(w.get("loop", True)), drawn_left=left)
@@ -349,7 +353,7 @@ class Pack:
             log.warning("walk set %s: missing frames", self.walk_dir)
             self._walk_src = []
             return
-        canvas_h = float(src_imgs[0].height())
+        canvas_h = self.canvas_h or float(src_imgs[0].height())
         kk = STORE_H / canvas_h
         imgs = [im.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
                 .convertToFormat(QImage.Format.Format_ARGB32) for im in src_imgs]
@@ -357,10 +361,12 @@ class Pack:
                 [:, :im.width()].astype(np.float32) for im in imgs]
         heads = [_head(a[:, :, 3].astype(np.uint8)) for a in arrs]
         ref, rh = arrs[0], heads[0]
+        if not self._head_lock:
+            rh = None  # one model drew every frame: her own head stays on each
         n = len(arrs)
         ref_scarf = _scarf_top(ref)
         ref_seam = ref_scarf if ref_scarf is not None else HEAD_SEAM * kk
-        keep = _distinct_steps(arrs, [dy * kk for _, _, dy, _ in self._walk_src])
+        keep = _distinct_steps(arrs, [dy * kk for _, _, dy, _ in self._walk_src]) if self._head_lock else list(range(n))
         if len(keep) < n:
             log.info("walk %s: dropped near-duplicate frames %s", self.walk_dir.name,
                      [i + 1 for i in range(n) if i not in keep])
@@ -372,6 +378,8 @@ class Pack:
         # the body: half planted on its support sole, half its own head on the even bob (canvas px down)
         drops =[round(WALK_PLANT * dy + (1 - WALK_PLANT) * ((tops[0] - top) / kk + up))
                  for top, up, (_, _, dy, _) in zip(tops, ups, src)]
+        if not self._head_lock:
+            drops = [dy for _, _, dy, _ in src]  # her soles on the floor, and nothing else moved
         built, anchors = {}, {}
         for i, (a, h, (_, dx, _, _)) in enumerate(zip(arrs, heads, src)):
             out = a
@@ -413,6 +421,20 @@ class Pack:
         walk = self.sequences["Walk"]
         self.sequences = {**self.sequences, "Walk": Seq(tuple((k, total / n) for k in built), walk.loop,
                                                        walk.effect, walk.prop, walk.drawn_left, walk.seat)}
+
+    def _pack_json(self) -> dict:
+        try:
+            return dict(json.loads((self.root / "pack.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return {}
+
+    def _load_canvas_h(self) -> float | None:
+        """pack.json's `canvas_h`: the canvas its images stand for when they are saved smaller (at
+        STORE_H already); None: each image is its own canvas."""
+        try:
+            return float(json.loads((self.root / "pack.json").read_text(encoding="utf-8"))["canvas_h"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def _load_gaze(self) -> tuple[dict[tuple[int, int], str], list[QRectF], float]:
         """(x, y) direction -> image key, the eye rectangles (canvas px), the centre dead zone."""
@@ -463,13 +485,18 @@ class Pack:
             k = STORE_H / h
             b = b or (0, 0, w, h)
             small = img.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
+            if self.canvas_h:  # bounds were measured on the saved size: to canvas px
+                k, up = STORE_H / self.canvas_h, self.canvas_h / h
+                b, head = tuple(v * up for v in b), tuple(v * up for v in head) if head else None
             return Sprite(small.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied), k, b[3], b[1],
                           tuple(map(float, b)), head)
         img = QImage(str(path))
         if img.isNull():
             log.warning("sprite pack: missing %s", key)
             return None
-        return self._make(img, figure)
+        if self.canvas_h:
+            img = img.scaledToHeight(STORE_H, Qt.TransformationMode.SmoothTransformation)
+        return self._make(img, figure, self.canvas_h)
 
     @staticmethod
     def _make(img: QImage, figure: bool = True, canvas_h: float | None = None) -> Sprite:
@@ -494,6 +521,11 @@ class Pack:
         if self._mouth is None:
             self._mouth = QRect()
             base, wide = self.get(NEUTRAL), self.get("states/mouth_open_3")
+            if self.drawn_mouth:  # the pack says where
+                x, y, w, h = self.drawn_mouth
+                iw, ih = base.image.width(), base.image.height()
+                self._mouth = QRect(round(x * iw), round(y * ih), round(w * iw), round(h * ih))
+                return self._mouth
             if wide is not None and wide.image.size() == base.image.size():
                 img = base.image
                 shape = (img.height(), img.bytesPerLine() // 4, 4)
@@ -698,7 +730,8 @@ class SpriteModel:
             elif closed or self._blinking(now):
                 key = "states/blink_closed" if closed or self._blink_phase(now) == 1 else "states/blink_half"
         elif key.startswith("expressions/") and level:
-            patch = level
+            # a drawn pack's crying mouth is wider than the talking one: it stays as it is
+            patch = None if self.expression == "upset" and self.pack.drawn_mouth else level
         elif self.expression in OPEN_EYES and key.startswith("expressions/"):
             self._blinking(now)  # keep the blink clock running
         sp = self.pack.get(key) or self.pack.get(NEUTRAL)

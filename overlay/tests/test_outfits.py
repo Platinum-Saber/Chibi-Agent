@@ -86,7 +86,14 @@ def test_repo_config_parses():
     import tomllib
     cfg = tomllib.loads((PKG.parent / "config.toml").read_text(encoding="utf-8"))["overlay"]
     w = outfits.parse(cfg)
-    assert w.current in w.names and set(w.names) == {"chibi", "rimuru", "raphael"}
+    assert w.current in w.names and {n for n in w.names if not n.startswith(outfits.AVATAR)} == {
+        "chibi", "rimuru", "raphael", "rimuru-shortsleevs", "raphael-casual",
+        "vita", "victoria", "shibu", "kit", "singer",
+        "vita-chibi", "victoria-chibi", "shibu-chibi", "kit-chibi", "singer-chibi"}
+    for name in ("vita", "victoria", "shibu", "kit", "singer"):  # each has a 2D twin whose serious form is itself
+        twin = w.outfits[name + outfits.CHIBI_OF]
+        assert twin.body == "2d" and w.outfits[name].body == "3d"
+        assert twin.rigs["serious"] == w.outfits[name].rigs["chibi"]
     for o in w.outfits.values():
         o.load_maps(PKG)
 
@@ -110,3 +117,23 @@ def test_an_outfit_without_its_serious_vrm_stays_chibi_only(tmp_path):
     u = outfits.usable(w)
     assert u.names == ["chibi", "raphael"] and u.current == "raphael"
     assert not u.outfits["chibi"].chibi_only
+
+
+def test_avatars_join_as_3d_outfits(tmp_path):
+    (tmp_path / "models" / "avatars").mkdir(parents=True)
+    (tmp_path / "models" / "avatars" / "avatars.json").write_text(
+        '{"avatars": [{"id": "pc_a01_hd", "vrm": "pc_a01_hd.vrm"}, {"id": "raphael"}]}', encoding="utf-8")
+    spec = f"godot:{tmp_path}#raphael.vrm"
+    cfg = _cfg(outfits={"raphael": {"chibi_rig": spec, "serious_rig": spec,
+                                    "chibi_map": "rigs/raphael_3d.toml", "serious_map": "rigs/raphael_3d.toml"}},
+               outfit="avatar-pc_a01_hd")
+    w = outfits.parse(cfg)
+    assert w.names == ["raphael", "avatar-pc_a01_hd", "avatar-raphael"]
+    assert w.current == "avatar-pc_a01_hd"
+    a = w.outfits["avatar-pc_a01_hd"]
+    assert a.rigs == {"chibi": f"godot:{tmp_path}#avatars/pc_a01_hd.vrm", "serious": f"godot:{tmp_path}#avatars/pc_a01_hd.vrm"}
+    assert a.maps["serious"] == "rigs/raphael_3d.toml" and a.body == "3d"
+
+
+def test_no_avatars_without_a_godot_outfit():
+    assert outfits.avatars(outfits.parse(_cfg()).outfits) == {}

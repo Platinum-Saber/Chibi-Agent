@@ -35,8 +35,6 @@ How Raphael looks and moves on the desktop: her 2D and 3D bodies, how the overla
 The sources of truth stay `docs/character.md` (her design and the mood table), `docs/architecture.md` (the processes, messages and internals), `overlay3d/README.md` (the 3D body) and `docs/perf-report-2026-11-08.md` (the measurements). These pages pull them together and add the details from the code.
 
 ## Licences, in short
-- **Raphael's 3D model** is Saber's custom one, made from "Raphael (fanmodel)" by ruru, which is CC0.
-- **The Rimuru 3D model** is rurune's "Rimuru Tempest (fanmodel)" with Saber's edits: personal use only, no redistribution, no commercial use.
-- Neither VRM goes into git or a release. This wiki shows them in GIFs because Saber decided to (2026-10-27).
+- The 3D models are rurune's "Rimuru Tempest (fanmodel)" with Saber's edits: personal use only, no redistribution, no commercial use. The VRMs never go into git or a release. This wiki shows them in GIFs because Saber decided to (2026-10-27).
 - Mixamo takes are Adobe content: fine to use here, but never committed or shipped as raw files.
 - Her 2D art and rigs may be shown on Saber's portfolio. Her cloned voice may not, so the GIFs are silent and the voice lines appear only as text.

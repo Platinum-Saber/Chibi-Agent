@@ -73,6 +73,8 @@ class Painter:
             r = CORE_SIZE_DIP * scale
             st.core.paint(p, QPointF(fx, top - r * 1.15), scale)
         half_w = st.size[st.form][1] / self.dpr
+        if getattr(st, "hand", None) and not st.hidden:  # test stand-ins have no hand
+            self._hand(p, st)
         if not self.owns_her():
             # Another monitor's window shows her words and panel. One she's merely near (within
             # _near_me's 700 px) used to draw a second copy clamped to its own edge and record its
@@ -91,6 +93,18 @@ class Painter:
             for k in ("hud", "yes", "no"):
                 st.ov.rects.pop(k, None)
         p.end()
+
+    def _hand(self, p: QPainter, st) -> None:
+        """The webcam hand cursor: a ring, filled while pinching, brighter over her."""
+        x, y = self.to_local(st.hand[0], st.hand[1])
+        if not (-40 <= x <= self.w.width() + 40 and -40 <= y <= self.w.height() + 40):
+            return
+        over = st.hand_grab or st.hand_over_her(st.hand[0], st.hand[1])
+        c = QColor(255, 214, 110, 230) if over else QColor(170, 210, 255, 200)
+        p.setPen(QPen(c, 2.5))
+        p.setBrush(QColor(c.red(), c.green(), c.blue(), 110) if st.hand[2] else Qt.BrushStyle.NoBrush)
+        r = 9.0 if st.hand[2] else 14.0
+        p.drawEllipse(QPointF(x, y), r, r)
 
     def owns_her(self) -> bool:
         """This window's monitor has her feet: it draws (and records the rects of) her words and panel."""

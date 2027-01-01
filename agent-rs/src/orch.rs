@@ -362,6 +362,9 @@ pub struct Agent {
     pub models: Mutex<Vec<String>>,
     /// the current turn was typed in Raphael Studio: its reply and tool pick go to the studio too
     pub studio_turn: std::sync::atomic::AtomicBool,
+    /// the webcam process and what its gestures do (set by main)
+    pub vision: OnceLock<Arc<crate::vision::Vision>>,
+    pub gestures: OnceLock<Arc<crate::gestures::Gestures>>,
 }
 
 impl Agent {
@@ -371,7 +374,7 @@ impl Agent {
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
                          vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
                          procs: OnceLock::new(), voice_cfg: OnceLock::new(), character_cfg: OnceLock::new(), models: Mutex::new(Vec::new()),
-                         studio_turn: std::sync::atomic::AtomicBool::new(false) })
+                         studio_turn: std::sync::atomic::AtomicBool::new(false), vision: OnceLock::new(), gestures: OnceLock::new() })
     }
 
     /// The Agent tab's facts: the model and sampling in use, the tool picker's settings, Ollama's models,
@@ -565,6 +568,47 @@ impl Agent {
                     return true;
                 }
                 "text_input" => self.studio_turn.store(true, std::sync::atomic::Ordering::Relaxed),
+                // Vision tab: camera on/off, the live picture, recording samples and training
+                "vision_set" => {
+                    self.set_vision(m["on"].as_bool().unwrap_or(false));
+                    return true;
+                }
+                "vision_get" | "vision_cameras" => {
+                    // the camera list: on the first look, and when the Studio asks again
+                    let me = self.clone();
+                    let fresh = t == "vision_cameras";
+                    tokio::task::spawn_blocking(move || {
+                        if let Some(v) = me.vision.get() {
+                            if fresh || !v.has_cameras() {
+                                v.refresh_cameras();
+                            }
+                        }
+                        me.push_vision();
+                    });
+                    return true;
+                }
+                "vision_camera" => {
+                    if let Some(v) = self.vision.get() {
+                        if let Err(e) = v.set_camera(&s("camera")) {
+                            self.hub.send("studio", msg("vision_status", json!({"error": e})));
+                        }
+                    }
+                    self.push_vision();
+                    return true;
+                }
+                "vision_watch" => {
+                    let on = m["on"].as_bool().unwrap_or(false);
+                    self.hub.studio_watch.store(on, std::sync::atomic::Ordering::Relaxed);
+                    self.hub.send("vision", msg("vision_watch", json!({"on": on})));
+                    return true;
+                }
+                "vision_record" | "vision_train" => {
+                    let kind = if s("kind") == "motion" { "motion" } else { "sign" };
+                    let label: String = s("label").chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == ' ').take(32).collect();
+                    let count = m["count"].as_u64().unwrap_or(200).min(2000);
+                    self.hub.send("vision", msg(t, json!({"kind": kind, "label": label, "count": count})));
+                    return true;
+                }
                 // Step 5 (Character tab): outfit, form, body and her customization go to the overlay,
                 // which checks them (unknown outfits, bad values) and answers with outfit_state / character_state
                 // Step 7 (Animations tab): its clip changes reach the overlay's 3D renderers
@@ -581,6 +625,40 @@ impl Agent {
                     return true;
                 }
             }
+        }
+        // the webcam process: hand states (every frame), its status; nothing else it says counts
+        if role == "vision" {
+            match t {
+                "vis" => {
+                    if let Some(v) = self.vision.get() {
+                        v.saw_vis();
+                    }
+                    if let Some(g) = self.gestures.get() {
+                        g.on_vis(self, m);
+                    }
+                }
+                "vision_ready" => {
+                    info!("vision", "webcam: {}", s("camera"));
+                    if let Some(v) = self.vision.get() {
+                        *v.ready.lock().unwrap() = Some(m.clone());
+                    }
+                    if self.hub.studio_watch.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.hub.send("vision", msg("vision_watch", json!({"on": true})));
+                    }
+                    self.push_vision();
+                }
+                "vision_status" => {
+                    if let Some(e) = m.get("error").and_then(|e| e.as_str()) {
+                        warn!("vision", "{e}");
+                    }
+                    if m.get("trained").is_some() {
+                        info!("vision", "trained: {}", m["trained"]);
+                    }
+                    self.hub.send("studio", m.clone());
+                }
+                _ => {}
+            }
+            return true;
         }
         // Each side only says its own messages: the voice can't answer a confirm card or send a
         // tray command, and the overlay can't claim Saber said something.
@@ -705,6 +783,7 @@ impl Agent {
                         self.voice("speak", json!({"utt_id": utt, "text": text}));
                     }
                 }
+                "vision_on" | "vision_off" => self.set_vision(s("name") == "vision_on"),
                 "mute" | "unmute" => {
                     self.st.lock().unwrap().muted = s("name") == "mute";
                     self.push_state();
@@ -743,7 +822,8 @@ impl Agent {
             let st = self.st.lock().unwrap();
             (st.muted, st.gaming, if st.notif_access.is_empty() { "unknown".to_string() } else { st.notif_access.clone() })
         };
-        let state = json!({"muted": muted, "gaming": gaming, "autostart": crate::control::autostart(),
+        let vision = self.vision.get().map(|v| v.wanted.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(false);
+        let state = json!({"muted": muted, "gaming": gaming, "vision": vision, "autostart": crate::control::autostart(),
                            "google_accounts": crate::google::accounts(), "notif_access": access});
         self.overlay("state", state.clone());
         self.hub.send("studio", msg("state", state));
@@ -765,6 +845,54 @@ impl Agent {
             info!("notifywatch", "notification access: {access}");
             self.push_state();
         }
+    }
+
+    // --- the webcam (vision.rs, gestures.rs) -----------------------------------------------------
+    pub fn is_confirming(&self) -> bool {
+        self.confirming()
+    }
+
+    /// Thumbs up/down on a confirm card: as a spoken yes/no (a click-only card still wants the click).
+    pub(crate) fn gesture_answer(self: &Arc<Self>, ok: bool) {
+        if !self.confirming() {
+            return;
+        }
+        let click_only = self.gate.lock().unwrap().last().is_some_and(|p| p.click_only);
+        if ok && click_only {
+            self.say("Please confirm on the panel, Sir.", false);
+        } else {
+            self.answer(None, ok);
+        }
+    }
+
+    /// Saber waved: she waves back (and says hello, if she isn't busy).
+    pub(crate) fn wave_back(&self) {
+        self.overlay("pose", json!({"name": "wave"}));
+        self.react("wave", true);
+    }
+
+    pub fn set_vision(&self, on: bool) {
+        if let Some(v) = self.vision.get() {
+            v.wanted.store(on, std::sync::atomic::Ordering::Relaxed);
+            info!("vision", "camera {} by Saber", if on { "on" } else { "off" });
+        }
+        self.push_state();
+        self.push_vision();
+    }
+
+    /// The camera process ended: release whatever its hands were doing.
+    pub(crate) fn vision_stopped(self: &Arc<Self>) {
+        if let Some(g) = self.gestures.get() {
+            g.reset(self);
+        }
+        self.push_vision();
+    }
+
+    /// The Studio's Vision tab: camera state and the bindings.
+    pub fn push_vision(&self) {
+        let Some(v) = self.vision.get() else { return };
+        let bindings = self.gestures.get().map(|g| g.bindings()).unwrap_or_default();
+        self.hub.send("studio", msg("vision_state", json!({"vision": v.status(self.gaming()), "bindings": bindings})));
     }
 
     pub fn gaming(&self) -> bool {

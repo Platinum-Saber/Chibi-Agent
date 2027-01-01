@@ -41,10 +41,11 @@ The overlay sets it; `main.gd` `_set_fps` applies it as `Engine.max_fps` (clampe
 - **5 fps while hidden:** hiding the window (another form, the tray, a fullscreen app) sends an `fps` message with `HIDDEN_FPS` = 5.
 - **Why:** Godot's CPU follows its frame rate almost linearly (off-screen bench: 502 ms of CPU a second at 60 fps, 253 at 30). Live in 3D mode, together with the coat clearance work below: 686 → 256 ms/s. Bench `spikes/perf/bench_godot_cpu.ps1`; full numbers in `docs/perf-report-2026-11-08.md`.
 
-## Licences: the two models differ
-- **Rimuru** (`rimuru.vrm`) is "Rimuru Tempest (fanmodel)" by rurune, with Saber's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**, so it's for personal use only: no exported build may include it, and it can't go on the portfolio.
-- **Raphael** (`raphael.vrm`) is Saber's custom model, made from "Raphael (fanmodel)" by ruru, which is **CC0**. It may be shared, and it's on the portfolio (sansikawaduge.dev/lab/raphael).
-- `models/` and every `*.vrm` stay out of git, whichever model it is.
+## Licence: her own model is personal use only
+The five characters in `packaging/characters.json` may be passed on and ship with the installer. Raphael's own model may not: it is "Rimuru Tempest (fanmodel)" by rurune, with Kryo's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**. Therefore:
+- `models/` and every `*.vrm` stay out of git;
+- no exported build of this project may include the model;
+- unlike the 2D art, it can't go on the portfolio.
 
 ## Export the model
 The master is Kryo's Blender file in `D:\Character Design\output\3d\teen\vrm-appearance\v01\source\Raphael_VRM_Appearance_v01.blend`. Check that project's handoff (`docs/handoff/CURRENT.md`) for the current version first.
@@ -85,6 +86,38 @@ X:/Blender/blender.exe -b "D:/Character Design/output/3d/teen/vrm-appearance/v01
   - **Answering:** talking straight after thinking opens with `answer_point` → `AnswerPoint` (Mixamo "Pointing", `stage.py` `ANSWER_POINT_S` 2.7 s), then `answer` → `Answer` ("Talking-normal") for the rest of the answer. Other talking (briefings, announcements) keeps the varied `Talk` takes.
   - **Landings** (Saber, 2026-10-26): a drop of under half the screen's height lands softly (`soft_landing` → `Land`, "Falling To Landing"); a higher one lands hard feet first (`hard_landing_high` → `HardLand`, "Hard Landing" from touchdown at 0.6 s, since she already fell with `Fall`; 2.1 s back to standing, `brain.py` `HIGH_LANDING_MS`). She cries (`Upset`) only when thrown (let go faster than `stage.py` `THROW_SPEED`) or slammed into a screen edge (`WALL_HURT`). No dizziness after falls.
   - **Dropped while carried:** she falls face down (`falling_flat` → `FallFlat`, Mixamo "Falling-facedown"), hits the floor flat (`hard_landing` → `FlatImpact`, "Falling Flat Impact" from touchdown) and after `stage.py` `FLAT_IMPACT_S` (1.6 s) gets up (`hard_landing_up` → `GetUp`, the end of "Hard Landing", from all fours). The brain's `HARD_LANDING` lasts 2.7 s whatever the speed: no dizziness or tears. `stage.py` `fall_flat` remembers the carried drop until she lands.
+
+## Avatars (2026-12-08)
+Extra bodies from Rise of Eros, extracted with Game Asset Analysis (GAA). **Personal use only**:
+their VRM meta says redistribution prohibited, non-commercial. They stay out of git, and
+`build.ps1` refuses `models/avatars/`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File overlay3d\tools\import_avatars.ps1   # -PerFamily 4 -Only pc_a01_hd -Parallel 3 -Force
+```
+
+- **Input:** the GAA studio library `D:\Projects\Game Asset Analysis\workspace\rise_of_eros\studio`. The driver takes the first `-PerFamily` exported personas of each family from `index.json`.
+- **Per persona,** `tools/import_avatar.py` runs in Blender headless and does the following:
+  - rebuilds the materials from `studio.json`;
+  - maps the Biped rig to the VRM humanoid and re-parents its clavicles, thighs and twist helpers;
+  - drops weapons and props, and adds hair and skirt spring bones;
+  - writes `models/avatars/<id>.vrm` beside `<id>.jpg` / `<id>.png`;
+  - exports the game's own idle clips as Mixamo-named GLBs into `anims/mixamo/avatars/<id>/`.
+
+  Logs are in `models/avatars/logs/`. Each ends with an `AVATAR check` line.
+- **Studio:** Avatars is the first pipeline step. Her own 3D bodies (the 3D outfits without a `-variant` suffix: Raphael, Rimuru) head the list, with icons `models/<name>.png` rendered from the VRMs; their variants and forms are in Character.
+- **Outfits:** `models/avatars/avatars.json` lists them. The overlay turns each entry into an outfit `avatar-<id>` (`outfits.py`), and Raphael Studio → Avatars wears one.
+- **Motion:**
+  - Idle plays the avatar's own idles (`raphael.gd` `_avatar_idles`).
+  - Every other slot plays her original Mixamo takes. They skip Raphael's shoulder fit and get a T-pose calibration instead (`mixamo.gd` `align`), because the game rigs rest with their forearms about 15° forward. The studio preview does the same (`viewer3d.ts` `calibrate`).
+- **Shading:** GAA's skin and hair shaders, ported from Game Asset Analysis:
+  - skin: pre-integrated LUT, with curvature in the ORM alpha, fresnel translucency and pore detail;
+  - hair: Kajiya-Kay dual lobe.
+
+  `import_avatars.ps1` writes `models/avatars/<id>.shading.json` from the persona's studio.json, and copies the shared LUT, shift and detail maps to `models/avatars/tex/`. `-ShadingOnly` rewrites them without Blender. Godot applies them in `avatar_shading.gd` (`shaders/avatar_*.gdshader`) and adds GAA's fill and rim lights, a soft ambient and AgX (`main.gd` `_avatar_lights`). The studio preview does the same in `viewer3d.ts` `gaaShading`. Raphael's own models are unchanged.
+- **Limits:**
+  - no blinks or expressions: the faces are bone-driven, with no blend shapes;
+  - weapons are dropped.
 
 ## Run it on its own (preview)
 ```bash

@@ -133,6 +133,23 @@ class Cloud(Msg):
     items: list[str] = []
 
 
+class Hand(Msg):
+    """The webcam hand cursor (raphael-vision via the agent's gestures.rs), desktop px. Pinching
+    over her picks her up like a mouse press; opening the hand lets go (a fast move throws her)."""
+    t: Literal["hand"] = "hand"
+    visible: bool = True
+    x: float = 0.0
+    y: float = 0.0
+    pinch: bool = False
+    hand: int = 0  # the tracked hand (not `id`: every message's own id is a string)
+
+
+class Pose(Msg):
+    """Play one of the pose wheel's performances (stage.PERFORM), e.g. waving back at a wave."""
+    t: Literal["pose"] = "pose"
+    name: str
+
+
 class Visibility(Msg):
     t: Literal["visibility"] = "visibility"
     hidden: bool
@@ -237,6 +254,7 @@ class State(Msg):
     t: Literal["state"] = "state"
     muted: bool = False
     gaming: bool = False
+    vision: bool = False  # webcam gestures on (raphael-vision)
     autostart: bool = False
     google_accounts: list[str] = []  # signed-in Google accounts (M5)
     notif_access: str = "unknown"  # Windows notification access: allowed | denied | unspecified | unknown
@@ -292,7 +310,7 @@ class Lip(Msg):
 
 
 Message = Annotated[
-    Union[Hello, Welcome, Quit, MoodReq, FormReq, OutfitReq, Bubble, Hud, Confirm, Cloud, Visibility,
+    Union[Hello, Welcome, Quit, MoodReq, FormReq, OutfitReq, Bubble, Hud, Confirm, Cloud, Visibility, Hand, Pose,
           MoodAck, ConfirmResult, Touch, React, TextInput, FileDrop, Fullscreen, OutfitState, Command, State,
           MemoryItems, VoiceTune, VoiceSet, BodyReq, CharacterGet, CharacterPatch, CharacterState, ClipsReload,
           Ptt, Transcript, Speak, SpeakState, Stop, Load, Lip],

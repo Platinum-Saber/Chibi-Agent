@@ -68,3 +68,117 @@
 /* Home: her thinking core fills the viewport; the link status sits under it */
 .core-canvas{position:absolute;inset:0;width:100%;height:100%}
 #viewer-message.home-status{top:auto;bottom:24px;transform:translateX(-50%);background:#1d2d40cc}
+
+/* the Avatars tab: portrait cards by family */
+.avatar-grid{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.avatar-card{position:relative;display:flex;align-items:center;gap:10px;padding:5px 8px 5px 5px;border:1px solid var(--field-line);border-radius:7px;background:#ffffff0a;color:var(--ink);cursor:pointer;text-align:left}
+.avatar-card img,.avatar-card .avatar-blank{flex:none;width:46px;height:46px;object-fit:cover;object-position:50% 12%;border-radius:5px;background:#0c1620}
+.avatar-card:hover{background:#ffffff1a}
+.avatar-card.selected{border-color:var(--checked-line);background:var(--checked)}
+.avatar-card.wearing{box-shadow:0 0 0 1px var(--good) inset}
+.avatar-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.avatar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;font-size:12px}
+.avatar-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--muted,#9fb0c0)}
+.avatar-badge{position:absolute;top:5px;right:6px;padding:0 4px;border-radius:3px;background:#1d2d40e0;color:var(--good);font-size:9px}
+.avatar-portrait{display:block;width:100%;max-width:180px;aspect-ratio:1;object-fit:cover;border-radius:6px;margin:4px 0 8px}
+
+/* --- Raphael Studio's own look over Splat's shell: larger text, calmer glass, fewer boxes ------------ */
+:root{font-size:13px;--pane-alpha:.88;--muted:#33495e;--faint:#50677d}
+:root[data-theme=dark]{--tint:17,26,38;--pane-alpha:.93;--pane-sheen:rgba(52,72,98,.35);--muted:#b4c5d6;--faint:#93a7ba;--section:#ffffff0b;--on-accent:#08182c}
+:root{--on-accent:#fff}
+p,.note{font-size:12px}
+small{font-size:11px;letter-spacing:0}
+.btn,.prop-row,.check-row,select,input[type=number],#view-title{font-size:12px}
+.pane-header{height:32px;line-height:31px;padding:0 12px;font-size:13px;background:none}
+.pane-body{padding:10px;gap:10px}
+.pane-section{padding:10px;gap:6px;border-radius:8px}
+.tree-row{height:28px;font-size:12.5px;padding:0 8px;border-radius:6px}
+.tree-row .meta,.stage-meta,.range-cell output,.group-label,.turn .meta{font-size:11px;letter-spacing:0}
+.group-label{color:var(--muted);margin:8px 2px 4px}
+.prop-row{grid-template-columns:84px minmax(0,1fr);min-height:28px}
+.range-cell{grid-template-columns:minmax(0,1fr) 54px}
+.range-cell output{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.tab-row{height:36px;align-items:center}
+.ribbon-tabs,.ribbon-tabs button{height:28px}
+.ribbon-tabs button{border-radius:6px;border-bottom:1px solid transparent;font-size:13px}
+.ribbon-tabs .selected{box-shadow:none;background:var(--checked);border-color:transparent}
+#link-badge{margin-left:auto}
+.ribbon{border-top-color:var(--line)}
+.workspace{grid-template-columns:216px minmax(0,1fr) 308px}
+.view-tabs{height:34px;padding:0 6px 0 12px;border-radius:8px}
+.view-modes{align-items:center}
+.modes-label{font-size:12px;color:var(--muted);margin-right:6px}
+.btn.plain>.command-icon{display:none}
+.btn.plain.checked{font-weight:600}
+.metrics strong{font-size:16px}
+.metrics small,.metrics span{font-size:11px}
+.viewport-footer{justify-content:center;background:#16212d;font-size:11.5px;color:#a9bccd}
+.view-caption{top:14px;left:16px;gap:2px}
+#camera-label{font-size:17px;font-weight:600}
+#object-label{font-size:12px}
+.inspector-column .outliner{max-height:62%}
+
+/* Right now: who she is, and what runs */
+.face{flex:none;display:block;position:relative;overflow:hidden;width:46px;height:46px;border-radius:8px;background:#dfe7f1}
+.face img{position:absolute;left:0;top:0;width:100%}
+.face.drawn{background:#2b3c52}
+.face.body img{width:380%;left:-140%;top:-3%}
+.avatar-card .face img{height:auto;border-radius:0;background:none}
+.face.blank{background:var(--section)}
+.wearing-card{display:flex;align-items:center;gap:12px;padding:2px 2px 4px}
+.wearing-card .face{width:64px;height:64px;border-radius:10px}
+.wearing-text{display:flex;flex-direction:column;min-width:0;gap:1px}
+.wearing-text strong{font-size:15px;overflow:hidden;text-overflow:ellipsis}
+.wearing-text>span{font-size:12px;color:var(--muted)}
+.wearing-text small{font-weight:400}
+.proc{display:grid;grid-template-columns:8px minmax(0,1fr) auto;column-gap:9px;align-items:center;padding:5px 0;font-size:12.5px}
+.proc i{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--faint)}
+.proc.on i{background:var(--good);border-color:var(--good)}
+.proc-state{font-size:11.5px;color:var(--muted)}
+.proc-detail{grid-column:2/4;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proc:not(.on) .proc-name{color:var(--muted)}
+
+/* Home: the tabs, with what each is for */
+.go-list{display:flex;flex-direction:column;gap:2px}
+.go-row{display:flex;align-items:center;gap:12px;padding:8px;border-radius:8px;text-align:left}
+.go-row:hover{background:var(--hover)}
+.go-row .command-icon{width:22px;height:22px}
+.go-text{display:flex;flex-direction:column}
+.go-text span{font-size:12px;color:var(--muted)}
+
+/* Character: the cards, the stage and the moods under it */
+#scene-body:has(.char-list){overflow:hidden}
+.char-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;margin:0 -4px;padding:0 4px}
+.char-card{display:grid;grid-template-columns:46px minmax(0,1fr);column-gap:11px;align-items:center;padding:4px 6px;border-radius:10px;position:relative}
+.char-card:hover{background:var(--section)}
+.char-card.selected{background:var(--checked)}
+.char-pick{position:absolute;inset:0;border-radius:10px}
+.char-pick:focus-visible{outline-offset:-2px}
+.char-card .face{grid-row:1/3}
+.char-card strong{font-size:13px;align-self:end}
+.char-card>.face,.char-card>strong{pointer-events:none}
+.chips{display:flex;flex-wrap:wrap;gap:4px;padding-top:3px;position:relative;width:fit-content}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:11px;background:#8fb0d01f;color:var(--muted);font-size:11.5px;white-space:nowrap;transition:background 140ms ease-out}
+.chip:hover{background:#8fb0d040;color:var(--ink)}
+.chip.on{background:var(--accent);color:var(--on-accent);font-weight:600}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--good)}
+.chip.on i{background:currentColor}
+.btn.wear{flex:none;justify-content:center;height:34px;border-radius:8px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:600}
+.btn.wear:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.btn.wear:disabled{background:var(--section);color:var(--muted);opacity:1}
+.btn.wear .command-icon{display:none}
+#primary-view:has(.char-stage){display:flex;flex-direction:column}
+.char-stage{position:relative;flex:1;min-height:0;background:radial-gradient(ellipse 55% 60% at 50% 46%,#34495f,#1c2936 75%)}
+.char-stage .sprite-view{inset:28px 0 0;padding-bottom:22px}
+.char-stage .sprite-view:before{content:"";position:absolute;bottom:14px;left:50%;width:300px;height:30px;transform:translateX(-50%);background:radial-gradient(closest-side,#0009,transparent)}
+.char-stage .sprite-view img{position:relative;height:100%;max-height:100%;max-width:92%;filter:none}
+.mood-bar{flex:none;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;padding:10px 14px;background:#16212d}
+.mood-bar .chip{height:26px;padding:0 11px;border-radius:13px;font-size:12px;color:#b9cadb}
+.mood-bar .chip:hover{color:#fff}
+.mood-bar .chip.on{background:#7db4ff;color:#08182c}
+.avatar-card{border-color:transparent;padding:6px}
+.avatar-card .face{width:46px;height:46px}
+.doc-view{padding-top:72px}
+.seg .btn{padding:3px 8px}
+.avatar-name{font-size:13px}.avatar-sub{font-size:11.5px}.avatar-badge{font-size:11px}
+@media(max-width:1400px){.workspace{grid-template-columns:196px minmax(0,1fr) 272px}}

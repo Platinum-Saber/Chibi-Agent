@@ -41,13 +41,10 @@ agent ──WS (unchanged)── overlay (Python, Qt)                     Godot 
 | **Raphael** | `overlay3d/models/raphael.vrm` (was `raphael_teen_ruby.vrm`) | ruby-red eyes; her serious form in the `chibi` outfit |
 | **Rimuru** | `overlay3d/models/rimuru.vrm` (was `raphael_teen.vrm`) | the base look |
 
-Both are exported from Saber's Blender master (`D:\Character Design\output\3d\teen\vrm-appearance\…\Raphael_VRM_Appearance_v01.blend`) by `overlay3d/tools/export_vrm.py`. Their licences differ:
-- **Raphael** is Saber's custom model, made from "Raphael (fanmodel)" by ruru, which is **CC0**. It may be shared, and it's on the portfolio.
-- **Rimuru** is rurune's "Rimuru Tempest (fanmodel)" with Saber's edits. Its VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**, so it's for personal use only and can't go on the portfolio.
-
-Neither comes with the app:
+Both are rurune's "Rimuru Tempest (fanmodel)" with Saber's edits, exported from Saber's Blender master (`D:\Character Design\output\3d\teen\vrm-appearance\…\Raphael_VRM_Appearance_v01.blend`) by `overlay3d/tools/export_vrm.py`. Their VRM metadata says **Redistribution_Prohibited** and **commercial use: Disallow**, so:
 - `models/` and every `*.vrm` stay out of git, and `packaging\build.ps1` refuses to ship them;
-- a fresh install has no 3D model and stays in the chibi form until one is added (`docs/add-3d-model.md`).
+- a fresh install has no 3D model and stays in the chibi form until one is added (`docs/add-3d-model.md`);
+- unlike the 2D art, they can't go on the portfolio.
 
 Any humanoid VRM 0.x or 1.0 works in their place. Switching between 3D variants restarts the renderer (about 3 s).
 

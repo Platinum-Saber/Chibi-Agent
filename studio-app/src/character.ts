@@ -1,8 +1,9 @@
-// The Character tab: her outfits (Wear keeps one in character.toml), body and form, the selected
-// outfit's look (character_patch), and a preview: the sprite pack image for a drawn outfit, her VRM in
-// three.js for a 3D one, playing the mood's clip. The logic is studio-core::character in the backend.
+// The Character tab: a card per character with its variants (Wear keeps one in character.toml), the
+// selected outfit's look (character_patch), and a stage: the sprite pack image for a drawn outfit, her
+// VRM in three.js for a 3D one, playing the mood picked under it. Her body and form on the desktop are
+// in the ribbon. The logic is studio-core::character in the backend.
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { busy, escape, range, type Json, type Shell, type TabUi } from './tabs';
+import { busy, escape, face, range, type Json, type Shell, type TabUi } from './tabs';
 import { VrmViewer, msaaSetting, saveMsaa, type Take } from './viewer3d';
 
 export function characterTab(shell: Shell): TabUi {
@@ -37,6 +38,44 @@ export function characterTab(shell: Shell): TabUi {
     }
   }
 
+  const words = (s: string) => { const t = s.replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+  /** The outfits by character, in the overlay's order, Raphael first; avatars stay in their own tab. */
+  function characters(): { id: string; name: string; card: Json; outfits: Json[] }[] {
+    const out = new Map<string, { id: string; name: string; card: Json; outfits: Json[] }>();
+    for (const o of v!.outfits as Json[]) {
+      if (String(o.name).startsWith('avatar-') && !o.wearing) continue;
+      const c = out.get(o.character) ?? { id: o.character, name: o.character_name, card: o, outfits: [] as Json[] };
+      c.outfits.push(o);
+      if (/[\\/]expressions[\\/]/.test(o.picture ?? '') || !c.card.picture) c.card = o; // a drawn face reads best small
+      out.set(o.character, c);
+    }
+    for (const c of out.values()) c.outfits.sort((a, b) => Number(b.kind === '2d') - Number(a.kind === '2d')); // drawn, then 3D
+    const first = ['raphael', 'rimuru'];
+    return [...out.values()].sort((a, b) => (first.indexOf(a.id) + 1 || 9) - (first.indexOf(b.id) + 1 || 9));
+  }
+
+  function gallery(): string {
+    return characters().map(c => {
+      const on = c.outfits.some(o => o.name === v!.selected);
+      // a card picks the kind (drawn or 3D) shown now, when the character has it
+      const like = c.outfits.find(o => o.kind === (v!.outfits as Json[]).find(o => o.name === v!.selected)?.kind) ?? c.outfits[0];
+      return `<div class="char-card${on ? ' selected' : ''}"><button class="char-pick" data-outfit="${escape(on ? v!.selected : like.name)}" aria-pressed="${on}" aria-label="${escape(c.name)}"></button>${face(c.card)}<strong>${escape(c.name)}</strong>
+        <span class="chips">${c.outfits.map(o => `<button class="chip${o.name === v!.selected ? ' on' : ''}" data-outfit="${escape(o.name)}"${o.wearing ? ' title="She wears this now"' : ''}>${o.wearing ? '<i></i>' : ''}${escape(o.variant)}</button>`).join('')}</span></div>`;
+    }).join('');
+  }
+
+  /** The moods under the stage: one chip per look (walking and wander are the same one). */
+  function moodBar(): string {
+    const seen = new Set<string>();
+    return (v!.moods as Json[]).filter(m => { const k = `${m.motion}|${m.expression}`; const dup = seen.has(k) && m.name !== v!.mood; seen.add(k); return !dup; })
+      .map(m => `<button class="chip${m.name === v!.mood ? ' on' : ''}" data-mood="${escape(m.name)}">${escape(words(m.name))}</button>`).join('');
+  }
+
+  function stage(html: string) {
+    shell.view.innerHTML = `<div class="char-stage">${html}</div><div class="mood-bar" role="group" aria-label="Mood"></div>`;
+  }
+
   function dropViewer() { viewer?.dispose(); viewer = null; }
 
   /** The viewport: the sprite image, the 3D viewer, or a note. Rebuilt only when that changes. */
@@ -47,21 +86,21 @@ export function characterTab(shell: Shell): TabUi {
       const want = `img:${v.preview_image ?? ''}`;
       if (want === shown) return;
       dropViewer(); shown = want;
-      shell.view.innerHTML = v.preview_image
+      stage(v.preview_image
         ? `<div class="sprite-view"><img src="${convertFileSrc(v.preview_image)}" alt="${escape(v.selected)} · ${escape(v.mood)}"></div>`
-        : `<div id="viewer-message-2" class="note-center">No image in the sprite pack for this mood</div>`;
+        : `<div class="note-center">No image in the sprite pack for this mood</div>`);
       return;
     }
     if (rig.kind !== 'godot') {
       dropViewer(); shown = `note:${rig.kind}`;
-      shell.view.innerHTML = `<div class="note-center">${rig.kind ? `A ${escape(rig.kind)} rig: no preview in the studio` : 'No rig for this outfit and form'}</div>`;
+      stage(`<div class="note-center">${rig.kind ? `A ${escape(rig.kind)} rig: no preview in the studio` : 'No model for this outfit and form'}</div>`);
       return;
     }
     const want = `vrm:${rig.path}|${v.mood}`;
     if (want === shown) return;
     shown = want;
     if (!viewer) {
-      shell.view.innerHTML = `<div class="render-host" id="vrm-host"></div>${gizmoMarkup()}<div class="note-center" id="vrm-note">Loading her 3D body…</div>`;
+      stage(`<div class="render-host" id="vrm-host"></div>${gizmoMarkup()}<div class="note-center" id="vrm-note">Loading her 3D body…</div>`);
       viewer = new VrmViewer(shell.view.querySelector('#vrm-host')!);
       viewer.onFrame = updateGizmo;
       viewer.setGrid(grid); viewer.setYaw(yaw);
@@ -90,39 +129,46 @@ export function characterTab(shell: Shell): TabUi {
 
   function render(force: boolean) {
     if (!v) return;
-    const w = v.worn, rig = v.rig, l = v.look;
-    const mood = (v.moods as Json[]).find(m => m.name === v!.mood);
-    shell.title(v.selected || 'Character', `${v.selected} · ${v.form} form · ${rig.kind || 'no'} rig ${String(rig.path).split(/[\\/]/).pop() ?? ''}${mood ? ` · ${mood.name} (${mood.motion} / ${mood.expression})` : ''}`);
+    const w = v.worn, rig = v.rig, l = v.look, up = shell.live().up;
+    const all = v.outfits as Json[], sel = all.find(o => o.name === v!.selected);
+    const name = sel ? `${sel.character_name} · ${sel.variant}` : v.selected;
+    shell.title(sel?.character_name ?? 'Character', sel ? `${sel.variant}${v.form === 'serious' ? ' · serious form' : ''} · ${words(v.mood)}` : '');
     void preview();
-    // Scene: the outfits
-    shell.sceneTitle.textContent = 'Outfits';
-    shell.scene.innerHTML = `<div class="pane-section">${(v.outfits as Json[]).map(o => `<button class="tree-row${o.name === v!.selected ? ' selected' : ''}" data-outfit="${escape(o.name)}"><span class="label">${escape(o.name)}</span><span class="meta">${escape(o.kind)}${o.wearing ? ' · wearing' : ''}</span></button>`).join('') || `<p>${shell.live().up ? 'Waiting for the overlay…' : 'Not connected to Raphael'}</p>`}
-      <div class="button-row"><button class="btn primary" data-action="char-wear"${v.selected && v.selected !== w.outfit && shell.live().up ? '' : ' disabled'}>Wear</button><span class="note">and keep it (character.toml)</span></div></div>`;
-    if (force || !busy(shell.props)) {
-      const opt = (vals: string[], cur: string) => vals.map(x => `<option value="${escape(x)}"${x === cur ? ' selected' : ''}>${escape(x)}</option>`).join('');
-      const has = v.has_character;
-      shell.props.innerHTML = `<div class="pane-section"><small>HER</small>
-        <div class="prop-row"><span>Body</span><span class="seg"><button class="btn${w.body === '2d' ? ' checked' : ''}" data-action="char-body" data-body="2d">2D</button><button class="btn${w.body === '3d' ? ' checked' : ''}" data-action="char-body" data-body="3d">3D</button></span></div>
-        <div class="prop-row"><span>Form</span><span class="seg"><button class="btn${w.form !== 'serious' ? ' checked' : ''}" data-action="char-form" data-form="chibi">Chibi</button><button class="btn${w.form === 'serious' ? ' checked' : ''}" data-action="char-form" data-form="serious">Serious</button></span></div></div>
-        <div class="pane-section"><small>OUTFIT · ${escape(v.selected || '—')}</small>
-        <div class="prop-row"><span>Preview</span><span class="seg"><button class="btn${v.form !== 'serious' ? ' checked' : ''}" data-action="char-preview" data-form="chibi">Chibi</button><button class="btn${v.form === 'serious' ? ' checked' : ''}" data-action="char-preview" data-form="serious">Serious</button></span></div>
-        <div class="prop-row"><label for="c-mood">Mood</label><select id="c-mood" data-key="mood">${opt((v.moods as Json[]).map(m => m.name), v.mood)}</select></div>
-        ${rig.kind === 'godot' ? `<div class="prop-row"><span>Turn</span>${range('yaw', yaw, 0, 359, 1, '°')}</div>
-        <div class="prop-row"><span>Antialias</span><span class="seg">${[[0, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']].map(([n, l]) => `<button class="btn${msaaSetting() === n ? ' checked' : ''}" data-action="char-msaa" data-msaa="${n}">${l}</button>`).join('')}</span></div>` : ''}
-        <div class="prop-row"><span>Height</span>${range('height', l.height, 160, 640, 1, ' dip', !has)}</div>
-        <div class="prop-row"><span>Walk pace</span>${range('walk', l.walk, 30, 240, 1, ' dip/s', !has)}</div>
-        ${rig.kind === 'sprites' ? `<label class="check-row"><input type="checkbox" data-key="sword"${l.sword ? ' checked' : ''}${has ? '' : ' disabled'}> Sheathed sword at her hip</label>` : ''}</div>
-        <div class="pane-section"><small>TEXT PANEL</small>
-        <div class="prop-row"><span>Font size</span>${range('font_size', l.font_size, 8, 20, 0.5, ' pt', !has)}</div>
-        <p class="note">Changes apply to her at once and are saved in her character.toml. Double-click an outfit to wear it.</p>
-        ${v.note ? `<p class="note warn">${escape(v.note)}</p>` : ''}</div>`;
+    const bar = shell.view.querySelector('.mood-bar'); // drawn with the stage (preview builds it before its first await)
+    if (bar) bar.innerHTML = moodBar();
+    shell.modes.innerHTML = `<span class="modes-label">Preview</span>${[['chibi', 'Everyday'], ['serious', 'Serious']].map(([f, t]) => `<button class="btn plain${(v!.form === 'serious') === (f === 'serious') ? ' checked' : ''}" data-action="char-preview" data-form="${f}">${t}</button>`).join('')}`;
+    shell.hint(rig.kind === 'godot' ? 'Drag to turn · right-drag to move · scroll to zoom' : '');
+    // the ribbon shows what she is on the desktop
+    for (const b of document.querySelectorAll<HTMLElement>('#tools-character [data-body], #tools-character [data-form]')) {
+      b.classList.toggle('checked', up && (b.dataset.body ? b.dataset.body === w.body : (b.dataset.form === 'serious') === (w.form === 'serious')));
     }
-    shell.metrics([
-      ['WEARING', w.outfit || '—', `${w.body || '?'} · ${w.form || 'chibi'}`],
-      ['HEIGHT', `${l.height} dip`, `${v.selected} (selected)`],
-      ['WALK', `${l.walk} dip/s`, 'walking home, wandering'],
-      ['PREVIEW', rig.kind === 'godot' ? '3D' : rig.kind === 'sprites' ? '2D' : '—', rig.kind === 'godot' ? 'three.js + three-vrm, Mixamo takes' : rig.kind === 'sprites' ? 'the sprite pack image' : 'no preview'],
-    ]);
+    const can = up && !!sel && !sel.wearing;
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#tools-character [data-action=char-wear]')) b.disabled = !can;
+    shell.sceneTitle.textContent = 'Characters';
+    const at = shell.scene.querySelector('.char-list')?.scrollTop ?? 0;
+    shell.scene.innerHTML = all.length ? `<div class="char-list">${gallery()}</div>
+      <button class="btn wear" data-action="char-wear"${can ? '' : ' disabled'}>${sel?.wearing ? `Wearing ${escape(name)}` : `Wear ${escape(name)}`}</button>`
+      : `<p class="note">${up ? 'Waiting for her overlay…' : 'Start Raphael to see her characters.'}</p>`;
+    const list = shell.scene.querySelector('.char-list');
+    if (list) {
+      list.scrollTop = at;
+      if (force) list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (force || !busy(shell.props)) {
+      const has = v.has_character;
+      shell.props.innerHTML = `<div class="pane-section"><small>${escape(name || 'Look')}</small>
+        <div class="prop-row"><span>Height</span>${range('height', l.height, 160, 640, 1, ' px', !has)}</div>
+        <div class="prop-row"><span>Walk speed</span>${range('walk', l.walk, 30, 240, 1, ' px/s', !has)}</div>
+        ${v.has_sword ? `<label class="check-row"><input type="checkbox" data-key="sword"${l.sword ? ' checked' : ''}${has ? '' : ' disabled'}> Sheathed sword at her hip</label>` : ''}</div>
+        ${rig.kind === 'godot' ? `<div class="pane-section"><small>3D preview</small>
+        <div class="prop-row"><span>Turn</span>${range('yaw', yaw, 0, 359, 1, '°')}</div>
+        <div class="prop-row"><span>Smooth edges</span><span class="seg">${[[0, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']].map(([n, l]) => `<button class="btn plain${msaaSetting() === n ? ' checked' : ''}" data-action="char-msaa" data-msaa="${n}">${l}</button>`).join('')}</span></div></div>` : ''}
+        <div class="pane-section"><small>Her text panel</small>
+        <div class="prop-row"><span>Font size</span>${range('font_size', l.font_size, 8, 20, 0.5, ' pt', !has)}</div></div>
+        <p class="note">Height, walk speed and font size change on the desktop at once and are kept.</p>
+        ${v.note ? `<p class="note warn">${escape(v.note)}</p>` : ''}`;
+    }
+    shell.metrics([]);
   }
 
   return {
@@ -131,18 +177,20 @@ export function characterTab(shell: Shell): TabUi {
       shell.props.oninput = ev => {
         const r = ev.target as HTMLInputElement;
         if (r.type !== 'range') return;
-        const o = r.parentElement?.querySelector('output'); if (o) o.textContent = r.value + (r.dataset.key === 'yaw' ? '°' : r.dataset.key === 'height' ? ' dip' : r.dataset.key === 'walk' ? ' dip/s' : ' pt');
+        const o = r.parentElement?.querySelector('output'); if (o) o.textContent = r.value + (r.dataset.key === 'yaw' ? '°' : r.dataset.key === 'height' ? ' px' : r.dataset.key === 'walk' ? ' px/s' : ' pt');
         if (r.dataset.key === 'yaw') { yaw = Number(r.value); viewer?.setYaw(yaw); }
       };
       shell.props.onchange = ev => {
         const el = ev.target as HTMLInputElement | HTMLSelectElement;
         const key = el.dataset.key; if (!key || key === 'yaw') return;
-        if (key === 'mood') return void pick({ mood: el.value });
         void look({ [key]: el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : Number(el.value) });
       };
       shell.scene.onclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-outfit]'); if (b) void pick({ selected: b.dataset.outfit }); };
       shell.scene.ondblclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-outfit]'); if (b && shell.live().up) void send({ t: 'outfit', outfit: b.dataset.outfit, keep: true }); };
-      shell.view.onclick = ev => { const b = (ev.target as Element).closest<HTMLElement>('[data-axis]'); if (b && viewer) viewer.view(b.dataset.axis as any, Number(b.dataset.sign)); };
+      shell.view.onclick = ev => {
+        const m = (ev.target as Element).closest<HTMLElement>('[data-mood]'); if (m) return void pick({ mood: m.dataset.mood });
+        const b = (ev.target as Element).closest<HTMLElement>('[data-axis]'); if (b && viewer) viewer.view(b.dataset.axis as any, Number(b.dataset.sign));
+      };
       await load();
     },
     leave() { dropViewer(); shown = ''; shell.scene.ondblclick = null; shell.view.onclick = null; },

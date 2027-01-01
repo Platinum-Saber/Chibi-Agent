@@ -100,7 +100,7 @@ def missing(spec: str) -> list[str]:
     return [str(f) for f in (p / "project.godot", p / "models" / model) if not f.exists()]
 
 
-IMPORT_TIMEOUT_S = 300
+IMPORT_TIMEOUT_S = 900  # 49 avatar VRMs took 267 s on Saber's laptop (2026-12-08)
 ASSETS = (".vrm", ".glb", ".fbx", ".png", ".jpg")
 
 
