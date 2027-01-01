@@ -29,17 +29,31 @@ Current version: **0.2.2** ([changelog](CHANGELOG.md)).
 - **Tray icon:** show/hide, mute, gaming mode, outfit, Customize Raphael (moods, look, behaviour, voice), memory, Google accounts, restart, quit.
 - **Settings:** `%APPDATA%\ChibiAgent\config.toml` overrides the defaults in the app's `config.toml` (copy a `[section]` and the keys you want to change).
 
+## Characters
+Besides Raphael's own chibi, five characters ship with her. Each comes as a 3D model and as a set of chibi drawings.
+
+| | Vita | Victoria Rubin | Darkness Shibu | Kit | Singer |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **3D** | <img src="packaging/characters/vita.png" alt="Vita, 3D model" width="140"> | <img src="packaging/characters/victoria.png" alt="Victoria Rubin, 3D model" width="140"> | <img src="packaging/characters/shibu.png" alt="Darkness Shibu, 3D model" width="140"> | <img src="packaging/characters/kit.png" alt="Kit, 3D model" width="140"> | <img src="packaging/characters/singer.png" alt="Singer, 3D model" width="140"> |
+| **Chibi** | <img src="docs/media/chibi-vita.png" alt="Vita, chibi drawing" width="140"> | <img src="docs/media/chibi-victoria.png" alt="Victoria Rubin, chibi drawing" width="140"> | <img src="docs/media/chibi-shibu.png" alt="Darkness Shibu, chibi drawing" width="140"> | <img src="docs/media/chibi-kit.png" alt="Kit, chibi drawing" width="140"> | <img src="docs/media/chibi-singer.png" alt="Singer, chibi drawing" width="140"> |
+| **Outfits** | `vita`, `vita-chibi` | `victoria`, `victoria-chibi` | `shibu`, `shibu-chibi` | `kit`, `kit-chibi` | `singer`, `singer-chibi` |
+| **Model by** | VRoid Project (pixiv) | VRoid Project (pixiv) | VRoid Project (pixiv) | [Almighty](https://almighty.you), made with AI | [Almighty](https://almighty.you), made with AI |
+| **Licence** | CC0 1.0 | CC0 1.0 | CC0 1.0 | free with credit¹ | free with credit¹ |
+
+¹ Free to use, change and pass on; credit Almighty; no sexual or violent content. Sources and checksums of all five: [packaging/characters.json](packaging/characters.json).
+
+- **Choose one:** tray → **Outfit** ("Kit" is the 3D model, "Kit chibi" the drawings), or Raphael Studio → **Character**. **Switch to 2D art / 3D model** goes between the two.
+- **Chibi drawings:** 53 per character: nine moods, blinking, talking, looking at the cursor, walking, sitting, sleeping and two dances. In serious mode a chibi turns into its 3D model. They were made with Google Gemini from the 3D models.
+- **3D models:** Vita, Victoria and Shibu follow the cursor with their eyes; Kit's and Singer's eyes are painted on.
+- **Raphael herself** stays in her chibi form unless you add a `raphael.vrm` ([how](docs/add-3d-model.md)): the task panel and confirm buttons show beside the chibi.
+
 ## What ships, and what you can add
 | Part | Shipped | Add your own |
 |---|---|---|
-| Chibi (2D sprite art) | yes | — |
+| Chibi (2D sprite art) | Raphael and the five characters above | — |
 | Voice | Kokoro (54 preset voices, Customize → Voice) | a custom F5-TTS voice: [docs/custom-voice.md](docs/custom-voice.md) |
-| 3D body | five characters: Vita, Victoria, Shibu, Kit, Singer ([credits](packaging/characters.json)) | your own VRM: [docs/add-3d-model.md](docs/add-3d-model.md) |
+| 3D body | the five characters above | your own VRM: [docs/add-3d-model.md](docs/add-3d-model.md) |
 | Panel font | system fonts | Customize → Look → Add font file |
-
-<p align="center"><img src="docs/media/characters.png" alt="The chibi drawings of Vita, Victoria, Shibu, Kit and Singer" width="760"></p>
-
-Tray → Outfit wears one of the 3D characters, or its chibi drawings ("Kit chibi"); Switch to 2D art / 3D model goes between the two. In the chibi outfit she stays in her chibi form unless you add a `raphael.vrm`: the task panel and confirm buttons show beside the chibi.
 
 ## Privacy
 Everything runs locally. Nothing leaves the PC except the Google Calendar/Gmail reads you sign in to (read-only), web searches you ask for, and model downloads. Memory, chats and settings are in `%APPDATA%\ChibiAgent`; logs in `%LOCALAPPDATA%\ChibiAgent\logs`. Uninstalling keeps them.
