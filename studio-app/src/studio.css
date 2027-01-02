@@ -182,3 +182,16 @@ small{font-size:11px;letter-spacing:0}
 .seg .btn{padding:3px 8px}
 .avatar-name{font-size:13px}.avatar-sub{font-size:11.5px}.avatar-badge{font-size:11px}
 @media(max-width:1400px){.workspace{grid-template-columns:196px minmax(0,1fr) 272px}}
+
+/* the Server tab: setup steps with commands to copy, and how a test went */
+.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:14px;font-size:13px}
+.steps li>span{display:block;margin-top:3px;color:#b4c5d6;font-size:12px;line-height:1.45}
+.doc-view .note{color:#b4c5d6}
+.cmd{display:flex;gap:8px;align-items:center;margin-top:6px;padding:4px 4px 4px 10px;border:1px solid #9ab8d038;border-radius:6px;background:#0c1620b8}
+.cmd code{flex:1;min-width:0;overflow-wrap:anywhere;user-select:text;font-size:11.5px;color:#e6eef7}
+.cmd .btn{flex:none}
+.turn .asked{white-space:pre-line}
+.turn.good{border-color:#5fc98a99}.turn.bad{border-color:#e9b15c99}
+details.pane-section summary{cursor:pointer;font-size:12px}
+.button-row .btn[hidden]{display:none}
+#server-result:empty{display:none}#server-steps{display:flex;flex-direction:column;gap:14px}

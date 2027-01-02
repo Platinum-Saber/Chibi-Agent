@@ -11,6 +11,7 @@ import './studio.css';
 import { face, type Shell, type TabUi } from './tabs';
 import { voiceTab } from './voice';
 import { agentTab } from './agent';
+import { serverTab } from './server';
 import { visionTab } from './vision';
 import { characterTab } from './character';
 import { avatarsTab } from './avatars';
@@ -85,7 +86,7 @@ const shell: Shell = {
   notify: (m, e) => notify(m, e),
   live: () => live,
 };
-const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell), vision: visionTab(shell) };
+const uis: Partial<Record<Tab, TabUi>> = { voice: voiceTab(shell), agent: agentTab(shell), server: serverTab(shell), character: characterTab(shell), avatars: avatarsTab(shell), animations: animsTab(shell), wheel: wheelTab(shell), vision: visionTab(shell) };
 
 let core: CoreCanvas | null = null; // her thinking core, idling on the Home page
 
@@ -106,7 +107,7 @@ function selectTab(next: Tab) {
   const ui = uis[next];
   if (ui) {
     $('#viewer-message').hidden = true;
-    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Pick a character, try her moods, then wear her', avatars: 'Every 3D body she can wear', animations: 'Her 3D clips and the Mixamo takes that play them', wheel: 'The eight poses on her right-click wheel', vision: 'What the webcam sees and the gestures it knows' }[next as string] ?? '';
+    $('#view-title').textContent = { voice: 'Her voice: engine, voice, speed and test lines', agent: 'Her chat model, its settings and test turns', character: 'Pick a character, try her moods, then wear her', avatars: 'Every 3D body she can wear', animations: 'Her 3D clips and the Mixamo takes that play them', wheel: 'The eight poses on her right-click wheel', server: 'Let another computer at home do her thinking', vision: 'What the webcam sees and the gestures it knows' }[next as string] ?? '';
     if (isTauri()) void ui.enter().catch(e => notify(String(e), true));
   }
 }
@@ -137,7 +138,7 @@ function render() {
 
 /** What each tab is for, on Home. */
 const GO: [Tab, string][] = [['character', 'Her characters, moods and size'], ['avatars', 'Every 3D body'], ['voice', 'Engine, voice and speed'],
-  ['animations', 'Clips and Mixamo takes'], ['wheel', 'The right-click poses'], ['agent', 'Chat model and tools'], ['vision', 'Webcam gestures']];
+  ['animations', 'Clips and Mixamo takes'], ['wheel', 'The right-click poses'], ['agent', 'Chat model and tools'], ['server', 'A home server for her thinking'], ['vision', 'Webcam gestures']];
 
 /** Who she is on the desktop right now (left pane). */
 let wearing = '';

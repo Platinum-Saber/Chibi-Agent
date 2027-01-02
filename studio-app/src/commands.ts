@@ -13,6 +13,8 @@ const commands: Record<string, Command> = {
   animations: { icon: galley('run'), help: 'Her 3D clip slots and Mixamo takes.' },
   wheel: { icon: custom('boxes'), help: 'The pose wheel’s 8 slots.' },
   agent: { icon: galley('gpu'), help: 'The chat model and its settings.' },
+  server: { icon: galley('machine'), help: 'Let another computer at home run her chat model, so this one keeps its memory free.' },
+  'server-test': { icon: custom('verify'), help: 'Try the address, sign-in and models as filled in. Nothing is saved.' },
   vision: { icon: galley('video'), help: 'The webcam: what raphael-vision sees, the hands it tracks and the gestures it recognises.' },
   'vision-toggle': { icon: galley('video'), help: 'Turn the webcam gestures on or off (also in her tray menu). Paused in gaming mode.' },
   'vision-cameras': { icon: galley('video'), help: 'Look for connected cameras again (after plugging one in).' },

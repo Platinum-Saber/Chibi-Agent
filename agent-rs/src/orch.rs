@@ -362,6 +362,10 @@ pub struct Agent {
     pub models: Mutex<Vec<String>>,
     /// the current turn was typed in Raphael Studio: its reply and tool pick go to the studio too
     pub studio_turn: std::sync::atomic::AtomicBool,
+    /// the home server's settings: as saved (the Studio may have changed them) and as she started with
+    pub server_saved: Mutex<Value>,
+    pub server_running: OnceLock<Value>,
+    server_testing: std::sync::atomic::AtomicBool,
     /// the webcam process and what its gestures do (set by main)
     pub vision: OnceLock<Arc<crate::vision::Vision>>,
     pub gestures: OnceLock<Arc<crate::gestures::Gestures>>,
@@ -374,7 +378,8 @@ impl Agent {
                          voice_expected: std::sync::atomic::AtomicBool::new(true), last_active: Mutex::new(Instant::now()),
                          vram: Mutex::new(crate::vram::Vram::default()), restart: std::sync::atomic::AtomicBool::new(false),
                          procs: OnceLock::new(), voice_cfg: OnceLock::new(), character_cfg: OnceLock::new(), models: Mutex::new(Vec::new()),
-                         studio_turn: std::sync::atomic::AtomicBool::new(false), vision: OnceLock::new(), gestures: OnceLock::new() })
+                         studio_turn: std::sync::atomic::AtomicBool::new(false), server_saved: Mutex::new(Value::Null),
+                         server_running: OnceLock::new(), server_testing: std::sync::atomic::AtomicBool::new(false), vision: OnceLock::new(), gestures: OnceLock::new() })
     }
 
     /// The Agent tab's facts: the model and sampling in use, the tool picker's settings, Ollama's models,
@@ -391,6 +396,57 @@ impl Agent {
             "family_names": families,
             "last_pick": self.picker.last(),
         }))
+    }
+
+    /// The Server tab's facts: the saved settings, whether she runs with them, and where the setup script is.
+    pub fn studio_server(&self) -> Value {
+        let (saved, running) = (self.server_saved.lock().unwrap().clone(), self.server_running.get().cloned().unwrap_or(Value::Null));
+        msg("studio_server", json!({"restart": saved != running, "server": saved,
+                                    "script": crate::root_dir().join("packaging").join("homeserver").join("setup.sh").display().to_string()}))
+    }
+
+    /// Save the home server's settings (they apply after a restart), or try them first. The Studio hears
+    /// how it went as `server_state`.
+    fn server_message(self: &Arc<Self>, save: bool, form: &Value) {
+        let what = if save { "save" } else { "test" };
+        let fail = |e: String| { self.hub.send("studio", msg("server_state", json!({"what": what, "ok": false, "message": e}))); };
+        let settings = match crate::server::check(form, !save) {
+            Ok(s) => s,
+            Err(e) => return fail(e),
+        };
+        if save {
+            let mut saved = self.server_saved.lock().unwrap();
+            if let Err(e) = crate::server::write_user(&saved, &settings) {
+                warn!("controller", "studio couldn't save the home server: {e}");
+                drop(saved);
+                return fail(format!("Not saved: {e}"));
+            }
+            *saved = settings;
+            drop(saved);
+            info!("controller", "studio saved the home server's settings");
+            self.hub.send("studio", self.studio_server());
+            self.hub.send("studio", msg("server_state", json!({"what": what, "ok": true})));
+            return;
+        }
+        if self.server_testing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return; // one test at a time: its answer is on the way
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let m = me.llm.settings();
+            let name = |k: &str| m[k].as_str().unwrap_or("").to_string();
+            let mut models = vec![("chat", name("model"))];
+            if settings["embed"] == true {
+                models.push(("memory", name("embed_model")));
+            }
+            if settings["vision_on"] == "remote" {
+                models.push(("screen reading", name("vision_model")));
+            }
+            let mut out = crate::server::test(&settings, &models).await;
+            out["what"] = json!("test");
+            me.server_testing.store(false, std::sync::atomic::Ordering::SeqCst);
+            me.hub.send("studio", msg("server_state", out));
+        });
     }
 
     /// Raphael Studio changes a setting: checked, written into Saber's config.toml, applied live when
@@ -461,7 +517,7 @@ impl Agent {
         };
         msg("studio_status", json!({"clients": self.hub.roles(), "procs": procs, "ollama": ollama_up,
                                     "model": self.llm.model(), "llm_host": self.llm.host(crate::llm::Kind::Text).name(),
-                                    "muted": muted, "gaming": gaming,
+                                    "server": self.llm.server_status(), "muted": muted, "gaming": gaming,
                                     "agent": "rust", "agent_pid": std::process::id()}))
     }
 
@@ -529,6 +585,7 @@ impl Agent {
                 self.hub.send("voice", vt);
             }
         } else if role == "studio" {
+            self.hub.send("studio", self.studio_server());
             self.hub.send("studio", self.studio_voice());
             self.hub.send("studio", msg("studio_character", self.character_cfg.get().cloned().unwrap_or(json!({}))));
             if let Some(o) = self.st.lock().unwrap().outfit_state.clone() {
@@ -560,7 +617,12 @@ impl Agent {
                     self.hub.send("studio", self.studio_voice());
                     return true;
                 }
-                "command" if s("name") == "voice_test" => {} // handled below, as the overlay's
+                "command" if ["voice_test", "restart"].contains(&s("name").as_str()) => {} // handled below, as the overlay's
+                // Server tab: the home server's settings, tested or saved
+                "server_test" | "server_set" => {
+                    self.server_message(t == "server_set", &m["server"]);
+                    return true;
+                }
                 // Step 4 (Agent tab): its settings, and a test turn typed in the studio (the same as
                 // typing in her panel: tools still go through the confirmation gate on her HUD)
                 "config_set" => {

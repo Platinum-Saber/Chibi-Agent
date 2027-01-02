@@ -108,7 +108,7 @@ async fn preferred_back(prefer: Option<&(String, u16)>, every: Duration, idle: i
 }
 
 /// `ssh -N -L` to the home server's Ollama, one command line per host in `[ollama.remote] hosts`.
-fn tunnel_argvs(r: &crate::llm::RemoteCfg) -> Vec<Vec<String>> {
+pub fn tunnel_argvs(r: &crate::llm::RemoteCfg) -> Vec<Vec<String>> {
     r.hosts.iter().map(|h| {
         let mut a: Vec<String> = vec![crate::util::sys_exe("ssh").display().to_string(), "-N".into()];
         for o in ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=2", "ConnectTimeout=5"] {
@@ -154,7 +154,7 @@ impl Supervisor {
         }
         // the home server's Ollama through SSH (llm.rs routes to it while it answers); unlike Ollama
         // the tunnel is ours, so it goes with the agent
-        if let Some(r) = crate::llm::remote_cfg(cfg) {
+        if let Some(r) = crate::llm::remote_cfg(cfg).filter(|r| !r.direct) {
             let c = tunnel_child(&r);
             info!("supervisor", "tunnel to the home server's Ollama via {} on 127.0.0.1:{}", r.hosts.join(", then "), r.local_port);
             plan.push(c);
@@ -313,11 +313,11 @@ mod tests {
 
     #[test]
     fn the_tunnel_prefers_its_first_host() {
-        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["169.254.10.1", "192.168.1.10"], "user": "hanzo"}}});
+        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.0.2.1", "192.0.2.20"], "user": "sam"}}});
         let c = tunnel_child(&crate::llm::remote_cfg(&cfg).unwrap());
-        assert_eq!(c.prefer, Some(("169.254.10.1".to_string(), 22)));
+        assert_eq!(c.prefer, Some(("192.0.2.1".to_string(), 22)));
         assert_eq!(c.alts.len(), 1);
-        let one = json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.168.1.10"]}}});
+        let one = json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.0.2.20"]}}});
         assert_eq!(tunnel_child(&crate::llm::remote_cfg(&one).unwrap()).prefer, None, "nothing to go back to");
     }
 
@@ -347,14 +347,14 @@ mod tests {
 
     #[test]
     fn tunnel_command_lines() {
-        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["169.254.10.1", "192.168.1.10"], "user": "hanzo",
-                                               "host_key_alias": "192.168.1.10"}}});
+        let cfg = json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.0.2.1", "192.0.2.20"], "user": "sam",
+                                               "host_key_alias": "192.0.2.20"}}});
         let a = tunnel_argvs(&crate::llm::remote_cfg(&cfg).unwrap());
         assert_eq!(a.len(), 2);
         assert!(a[0][0].ends_with(r"OpenSSH\ssh.exe"));
-        assert_eq!(a[0].last().unwrap(), "hanzo@169.254.10.1");
-        assert_eq!(a[1].last().unwrap(), "hanzo@192.168.1.10");
-        for want in ["-N", "BatchMode=yes", "ExitOnForwardFailure=yes", "HostKeyAlias=192.168.1.10", "127.0.0.1:11436:127.0.0.1:11435"] {
+        assert_eq!(a[0].last().unwrap(), "sam@192.0.2.1");
+        assert_eq!(a[1].last().unwrap(), "sam@192.0.2.20");
+        for want in ["-N", "BatchMode=yes", "ExitOnForwardFailure=yes", "HostKeyAlias=192.0.2.20", "127.0.0.1:11436:127.0.0.1:11435"] {
             assert!(a[0].iter().any(|x| x == want), "{want}");
         }
     }

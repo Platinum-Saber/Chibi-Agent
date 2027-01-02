@@ -27,6 +27,7 @@ mod procs;
 mod orch;
 mod reactions;
 mod screen;
+mod server;
 mod studio_config;
 mod supervisor;
 mod tools;
@@ -218,6 +219,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(mining::run(agent.clone()));
     tokio::spawn(memrelief::run(agent.clone(), cfg.clone()));
     // Raphael Studio's Live processes pane: a status every 5 s while a studio is connected
+    *agent.server_saved.lock().unwrap() = server::view(&cfg);
+    let _ = agent.server_running.set(server::view(&cfg));
     let _ = agent.procs.set(sup.processes());
     let _ = agent.voice_cfg.set(voice_config(&cfg, &root));
     let _ = agent.character_cfg.set(character_config(&cfg, &root));
