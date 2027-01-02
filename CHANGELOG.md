@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2027-01-02)
 - Raphael Studio has a **Server** tab: connect your own home server to run her chat model, so your PC keeps its memory free. Fill in the address, test the connection (it says what to fix, and which models are missing), save and restart her. The setup commands are shown with your address filled in. Guide: `docs/home-server.md`.
 - `[ollama.remote] connect = "direct"` uses an Ollama on your network without an SSH tunnel.
 - The server setup script works for everyone now: it downloads and builds her models itself and also runs on 64-bit ARM.

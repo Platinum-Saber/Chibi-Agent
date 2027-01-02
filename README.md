@@ -4,10 +4,10 @@
 
 Raphael is a desktop companion for Windows that runs entirely on your PC. She lives on your taskbar as a chibi, talks with you by voice or text, remembers what you tell her, reads your calendar and mail when you ask, looks at your screen on request, and uses desktop tools (always asking before anything with side effects).
 
-Current version: **0.2.2** ([changelog](CHANGELOG.md)).
+Current version: **0.2.3** ([changelog](CHANGELOG.md)).
 
 ## Install
-1. Download `Raphael-0.2.2-setup.exe` from the [Releases page](https://github.com/Platinum-Saber/Chibi-Agent/releases) and run it. It isn't code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
+1. Download `Raphael-0.2.3-setup.exe` from the [Releases page](https://github.com/Platinum-Saber/Chibi-Agent/releases) and run it. It isn't code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**. It installs for your Windows account only (no admin) into `%LOCALAPPDATA%\Programs\Raphael`.
 2. Leave **"Download her models now"** ticked. Setup opens a console and:
    - builds her Python environments (uv brings its own Python 3.12);
    - installs [Ollama](https://ollama.com) with winget if it isn't there, then pulls `qwen3.5:4b` and `nomic-embed-text` and builds `qwen3.5-text:4b` from `qwen3.5:4b` (the same model without its vision part: she uses it for everyday chat, and `qwen3.5:4b` only when she reads the screen or an image);
