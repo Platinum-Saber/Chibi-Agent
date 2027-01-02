@@ -3,7 +3,8 @@
 //! the embedding model on the CPU (memory/__init__.py Embedder).
 //!
 //! Two hosts: the laptop's Ollama (`[ollama] url`) and, when `[ollama.remote] enabled`, the home
-//! server's, reached through the SSH tunnel the supervisor keeps (`local_port`). `route` sends each
+//! server's, reached through the SSH tunnel the supervisor keeps (`local_port`) or, with `connect =
+//! "direct"`, at its own address on the home network. `route` sends each
 //! kind of request to the server while it answers and holds that kind's model; a request the server
 //! fails before answering goes to the laptop instead, never one that has started streaming.
 
@@ -61,7 +62,7 @@ pub fn route(kind: Kind, remote_up: bool, r: Routes) -> Host {
     if remote_up && takes { Host::Remote } else { Host::Local }
 }
 
-/// `[ollama.remote]`: the home server, seen through the tunnel.
+/// `[ollama.remote]`: the home server, seen through the tunnel or directly.
 struct Remote {
     url: String,
     keep_alive: String,
@@ -203,7 +204,7 @@ impl Ollama {
         Ollama {
             url: cfg_str(cfg, "ollama", "url", "http://127.0.0.1:11434").to_string(),
             remote: remote_cfg(cfg).map(|r| Remote {
-                url: format!("http://127.0.0.1:{}", r.local_port),
+                url: r.url(),
                 keep_alive: r.keep_alive, num_gpu: r.num_gpu.map(|n| json!(n)),
                 wanted: r.routes, routes: Mutex::new(r.routes), up: AtomicBool::new(false),
             }),
@@ -263,6 +264,15 @@ impl Ollama {
     /// True when the home server is configured.
     pub fn has_remote(&self) -> bool {
         self.remote.is_some()
+    }
+
+    /// The home server as the Studio shows it: null when it isn't used.
+    pub fn server_status(&self) -> Value {
+        match &self.remote {
+            Some(r) => json!({"up": r.up.load(Ordering::Relaxed), "chat": self.host(Kind::Text) == Host::Remote,
+                              "embed": self.host(Kind::Embed) == Host::Remote, "vision": self.host(Kind::Vision) == Host::Remote}),
+            None => Value::Null,
+        }
     }
 
     /// The server failed a request before answering: the laptop answers until the next probe sees it.
@@ -551,6 +561,19 @@ pub struct RemoteCfg {
     pub num_gpu: Option<i64>,
     pub probe_s: f64,
     pub routes: Routes,
+    /// no tunnel: plain HTTP to the first host's own address
+    pub direct: bool,
+}
+
+impl RemoteCfg {
+    /// Where its Ollama answers, as seen from here.
+    pub fn url(&self) -> String {
+        match self.hosts.first() {
+            Some(h) if self.direct && h.contains(':') => format!("http://[{h}]:{}", self.remote_port),
+            Some(h) if self.direct => format!("http://{h}:{}", self.remote_port),
+            _ => format!("http://127.0.0.1:{}", self.local_port),
+        }
+    }
 }
 
 pub fn remote_cfg(cfg: &Value) -> Option<RemoteCfg> {
@@ -572,6 +595,7 @@ pub fn remote_cfg(cfg: &Value) -> Option<RemoteCfg> {
         keep_alive: s("keep_alive", "-1"), num_gpu: r.get("num_gpu").and_then(|v| v.as_i64()),
         probe_s: r.get("probe_s").and_then(|v| v.as_f64()).unwrap_or(5.0),
         routes: Routes { text: true, vision: s("vision_on", "local") == "remote", embed: r.get("embed").and_then(|v| v.as_bool()).unwrap_or(true) },
+        direct: s("connect", "ssh") == "direct",
     })
 }
 
@@ -601,9 +625,12 @@ mod tests {
         assert!(remote_cfg(&json!({})).is_none());
         assert!(remote_cfg(&json!({"ollama": {"remote": {"enabled": false, "hosts": ["a"]}}})).is_none());
         assert!(remote_cfg(&json!({"ollama": {"remote": {"enabled": true}}})).is_none(), "no hosts");
-        let r = remote_cfg(&json!({"ollama": {"remote": {"enabled": true, "hosts": ["169.254.10.1", "192.168.1.10"], "num_gpu": 99}}})).unwrap();
+        let r = remote_cfg(&json!({"ollama": {"remote": {"enabled": true, "hosts": ["192.0.2.1", "192.0.2.20"], "num_gpu": 99}}})).unwrap();
         assert_eq!((r.remote_port, r.local_port, r.keep_alive.as_str(), r.num_gpu), (11435, 11436, "-1", Some(99)));
         assert_eq!(r.routes, Routes { text: true, vision: false, embed: true });
+        assert_eq!(r.url(), "http://127.0.0.1:11436", "through the tunnel");
+        let d = |h: &str| remote_cfg(&json!({"ollama": {"remote": {"enabled": true, "connect": "direct", "hosts": [h], "remote_port": 11434}}})).unwrap().url();
+        assert_eq!((d("192.0.2.10").as_str(), d("fe80::1").as_str()), ("http://192.0.2.10:11434", "http://[fe80::1]:11434"));
         let r = remote_cfg(&json!({"ollama": {"remote": {"enabled": true, "hosts": ["h"], "vision_on": "remote", "embed": false}}})).unwrap();
         assert_eq!(r.routes, Routes { text: true, vision: true, embed: false });
     }

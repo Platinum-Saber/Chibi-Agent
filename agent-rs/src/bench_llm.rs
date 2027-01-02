@@ -166,7 +166,7 @@ pub async fn run(cfg: &Value, target: &str, runs: usize) -> anyhow::Result<()> {
             if let Some(n) = r.num_gpu {
                 options["num_gpu"] = json!(n);
             }
-            Some(format!("http://127.0.0.1:{}", r.local_port))
+            Some(r.url())
         }
         _ => None,
     };

@@ -1,11 +1,11 @@
 # Handoff: Raphael's LLM on the home server (2026-12-08)
 
-**Goal:** run her chat model and embeddings on the home server (`dummy`, RTX 3050 Ti 4 GB) to save laptop RAM and VRAM, with the laptop taking over automatically.
+**Goal:** run her chat model and embeddings on the home server (RTX 3050 Ti 4 GB) to save laptop RAM and VRAM, with the laptop taking over automatically.
 
 ## Decisions
 - Chat, `complete_json` and embeddings go to the server; vision stays on the laptop (`vision_on = "local"`). On the server vision was 21 tok/s against 60, and it would evict the text model.
 - Model stays `qwen3.5-text:4b` with `num_gpu 99` (100% on the GPU, 53 tok/s). It scored 32/32 on 16 hard turns × 2. Qwen3.5-9B (18/32, made up answers, 10 tok/s) and Gemma 4 E4B (28/32, skipped `remember`) were rejected; their files are deleted.
-- Transport: an SSH tunnel the agent supervises (`127.0.0.1:11436` → server `127.0.0.1:11435`). Hosts: Ethernet `169.254.10.1`, then Wi-Fi `192.168.1.10`, with `HostKeyAlias=192.168.1.10`.
+- Transport: an SSH tunnel the agent supervises (`127.0.0.1:11436` → server `127.0.0.1:11435`). Hosts: Ethernet `192.0.2.1`, then Wi-Fi `192.0.2.20`, with `HostKeyAlias=192.0.2.20`.
 - Fallback to the laptop only before the server starts answering (connect error, timeout, any error status), never mid-stream.
 - The tunnel goes back to the cable once port 22 answers twice, 10 s apart, and no remote request is in flight.
 - colibri on the server is stopped and disabled.
@@ -17,7 +17,7 @@
 - `agent-rs/src/bench_llm.rs`: `--bench-llm remote`.
 - `config.toml` `[ollama.remote]` (off); Saber's copy is `ChibiAgent\config-saber.toml` (on, `num_gpu = 99`).
 - `packaging/homeserver/setup.sh`: idempotent server setup (user unit `raphael-ollama`, linger, models).
-- `D:\HomeLab\server_info\09-raphael-ollama.md`: service, tunnel, all measurements, failover results, models tried.
+- Saber's own server notes (outside git): service, tunnel, all measurements, failover results, models tried.
 - Bench scripts (scratchpad; may be gone): `model_bench.py` (16 hard turns), `summarize.py`, `turns.jsonl`.
 
 ## State

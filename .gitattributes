@@ -1,0 +1,2 @@
+# run on Linux: bash refuses Windows line endings
+*.sh text eol=lf

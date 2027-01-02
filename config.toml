@@ -22,10 +22,12 @@ keep_alive = "120s"
 # embed_keep_alive = "120s"  # the embedding runner (408 MB); default: keep_alive (it was a fixed 30 min)
 
 [ollama.remote]
+# Set in Raphael Studio's Server tab; guide: docs/home-server.md.
 # A second Ollama on another machine (packaging/homeserver/setup.sh): everyday turns and embeddings go
 # there while it answers, the laptop's Ollama when it doesn't. The agent keeps an SSH tunnel to it
 # (ssh.exe, key login, BatchMode) from 127.0.0.1:local_port to its 127.0.0.1:remote_port.
 enabled = false
+connect = "ssh"           # "direct": plain HTTP to the first host, no tunnel (trusted networks only)
 hosts = []                # tried in order, e.g. a direct cable's address first, then the Wi-Fi one
 user = ""
 host_key_alias = ""       # the known_hosts name to check the server's key against, whichever address
