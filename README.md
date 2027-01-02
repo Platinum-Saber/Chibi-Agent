@@ -26,6 +26,7 @@ Current version: **0.2.2** ([changelog](CHANGELOG.md)).
 - **Look at the screen:** say "look at this", or press **Ctrl+Alt+S**.
 - **Right-click her** for the pose wheel; drag and throw her; **Alt+drag** sets her home spot.
 - **The cat** in the bottom-left corner picks one of 12 coats that stands out on what's behind it; double-click it for Raphael Studio, right-click for Go home / Hide cat. `[processes] cat = false` turns it off.
+- **Home server (optional):** another computer at home can run her chat model, so your PC keeps its memory free. Set it up in Raphael Studio → **Server** ([guide](docs/home-server.md)).
 - **Tray icon:** show/hide, mute, gaming mode, outfit, Customize Raphael (moods, look, behaviour, voice), memory, Google accounts, restart, quit.
 - **Settings:** `%APPDATA%\ChibiAgent\config.toml` overrides the defaults in the app's `config.toml` (copy a `[section]` and the keys you want to change).
 
